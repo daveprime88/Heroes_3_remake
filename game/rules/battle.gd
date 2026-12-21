@@ -362,6 +362,7 @@ func _cast(spell: String, target_id: int) -> bool:
 			target["count"] = int(ceil(float(total) / hp))
 			target["top_hp"] = total - (target["count"] - 1) * hp
 			_log("Mend restores %s. %d creatures stand again." % [_name(target), target["count"] - before])
+			ev["count"] = target["count"]
 		"ward":
 			target["ward"] = 2
 			_log("Lantern Ward shields %s for 2 rounds." % _name(target))
@@ -380,7 +381,7 @@ func _spell_damage(target: Dictionary, amount: int) -> Dictionary:
 	_log("%s takes %d damage. %d perish." % [_name(target), dmg, k])
 	if not alive(target):
 		events.append({"t": "death", "id": target["id"]})
-	return {"id": target["id"], "dmg": dmg, "kills": k}
+	return {"id": target["id"], "dmg": dmg, "kills": k, "count": target["count"]}
 
 # --- Actions -------------------------------------------------------------
 

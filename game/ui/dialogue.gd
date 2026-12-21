@@ -1,0 +1,119 @@
+extends Control
+## Story pages at the bottom of the screen: portrait, speaker, text, and choices.
+## A tap on the page advances it. A page with choices waits for a choice button,
+## so a tap that was meant to skip text cannot pick a choice by accident.
+
+signal finished(effect: String)
+
+var pages: Array = []
+var index := 0
+var _box: PanelContainer
+var _portrait_slot: Control
+var _name: Label
+var _text: Label
+var _choices: VBoxContainer
+var _hint: Label
+var _shown_at := 0
+
+func setup(story_pages: Array) -> void:
+	pages = story_pages
+	index = 0
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.35)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	_box = UI.panel(null, Color(0.07, 0.09, 0.15, 0.96))
+	_box.anchor_left = 0.5
+	_box.anchor_right = 0.5
+	_box.anchor_top = 1.0
+	_box.anchor_bottom = 1.0
+	_box.offset_left = -560
+	_box.offset_right = 560
+	_box.offset_top = -250
+	_box.offset_bottom = -16
+	# Pages with several choices are taller. The box grows upward from the
+	# bottom edge, so the last choice stays on screen.
+	_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_box)
+	var row := UI.hbox(20)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box.add_child(row)
+	_portrait_slot = Control.new()
+	_portrait_slot.custom_minimum_size = Vector2(150, 150)
+	_portrait_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_portrait_slot)
+	var col := UI.vbox(8)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(col)
+	_name = UI.label("", 22, UI.GOLD)
+	col.add_child(_name)
+	_text = UI.label("", 23, UI.INK, true)
+	_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_text)
+	_choices = UI.vbox(8)
+	col.add_child(_choices)
+	_hint = UI.label("Tap to continue", 16, UI.DIM)
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	col.add_child(_hint)
+	_show()
+
+func _who_key(who: String) -> String:
+	if who == "hero":
+		return Game.state["hero"]["class"]
+	if who == "companion":
+		return Game.state.get("companion", "")
+	if who in ["hester", "bram", "odile", "callum", "mote"]:
+		return who
+	return ""
+
+func _show() -> void:
+	if index >= pages.size():
+		finished.emit("")
+		queue_free()
+		return
+	var p: Dictionary = pages[index]
+	var who: String = p["who"]
+	var info: Dictionary = World.PEOPLE.get(who, World.PEOPLE["narrator"])
+	if who == "companion":
+		info = World.PEOPLE.get(Game.state.get("companion", ""), World.PEOPLE["narrator"])
+	_name.text = _fill(info["name"])
+	_name.add_theme_color_override("font_color", info["color"])
+	_text.text = _fill(p["text"])
+	for c in _portrait_slot.get_children():
+		c.queue_free()
+	var key := _who_key(who)
+	_portrait_slot.visible = key != "" or who == "memory" or who == "narrator"
+	_portrait_slot.add_child(UI.portrait(key, 150))
+	for c in _choices.get_children():
+		c.queue_free()
+	var choices: Array = p.get("choices", [])
+	_hint.visible = choices.is_empty()
+	for ch in choices:
+		var eff: String = ch["effect"]
+		var b := UI.button(_fill(ch["text"]), func(): _choose(eff))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_choices.add_child(b)
+	_shown_at = Time.get_ticks_msec()
+
+func _fill(s: String) -> String:
+	return s.replace("{hero}", Game.state.get("hero", {}).get("name", "Captain"))
+
+func _choose(effect: String) -> void:
+	finished.emit(effect)
+	queue_free()
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var p: Dictionary = pages[index] if index < pages.size() else {}
+		if p.get("choices", []).is_empty() and Time.get_ticks_msec() - _shown_at > 180:
+			index += 1
+			_show()
+		accept_event()

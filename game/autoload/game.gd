@@ -11,6 +11,8 @@ signal story(key: String)
 signal battle_requested(object_id: String)
 
 const SAVE_PATH := "user://save.json"
+## The scripted playtest writes its own save, so it never replaces a real game.
+var save_path := SAVE_PATH
 const SAVE_VERSION := 1
 
 var state: Dictionary = {}
@@ -55,6 +57,7 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 		"ending": "",
 		"stats": {"started": Time.get_unix_time_from_system()},
 	}
+	_state_replaced()
 	var s := Progression.stats(state)
 	state["hero"]["mana"] = s["max_mana"]
 	state["hero"]["mp"] = s["max_mp"]
@@ -64,36 +67,37 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 	changed.emit()
 
 func has_save() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+	return FileAccess.file_exists(save_path)
 
 ## Writes to a temporary file first and then renames it, so a process killed
 ## mid-write leaves the previous save intact.
 func save() -> void:
 	if not save_enabled or state.is_empty():
 		return
-	var tmp := SAVE_PATH + ".tmp"
+	var tmp := save_path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		push_warning("Could not write save: %s" % FileAccess.get_open_error())
 		return
 	f.store_string(JSON.stringify(_to_json(state)))
 	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(SAVE_PATH))
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(save_path))
 
 func load_game() -> bool:
 	if not has_save():
 		return false
-	var text := FileAccess.get_file_as_string(SAVE_PATH)
+	var text := FileAccess.get_file_as_string(save_path)
 	var data = JSON.parse_string(text)
 	if typeof(data) != TYPE_DICTIONARY:
 		return false
 	state = _from_json(data)
+	_state_replaced()
 	changed.emit()
 	return true
 
 func delete_save() -> void:
 	if has_save():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 
 ## JSON has no integer or vector types. Numbers come back as floats, so loading
 ## converts whole floats back to ints for the rules, which compare with ints.
@@ -132,6 +136,7 @@ func snapshot() -> String:
 
 func restore_snapshot(text: String) -> void:
 	state = _from_json(JSON.parse_string(text))
+	_state_replaced()
 	changed.emit()
 
 # --- Hero ----------------------------------------------------------------
@@ -299,21 +304,38 @@ func step_cost(a: Vector2i, b: Vector2i) -> int:
 func sight_radius() -> int:
 	return 4 + (2 if state["town"]["built"].has("lookout") else 0)
 
+# Decoded copy of state["explored"]. The map asks for every visible tile on
+# every frame, so decoding base64 each time would be far too slow.
+var _explored_cache := PackedByteArray()
+var _explored_src := ""
+
 func _explored_bytes() -> PackedByteArray:
-	var s: String = state["explored"]
+	var s: String = state.get("explored", "")
 	if s == "":
 		var b := PackedByteArray()
 		b.resize(World.WIDTH * World.HEIGHT)
 		return b
-	return Marshalls.base64_to_raw(s)
+	if s.length() != _explored_src.length() or s != _explored_src:
+		_explored_src = s
+		_explored_cache = Marshalls.base64_to_raw(s)
+	return _explored_cache
 
 func is_explored(p: Vector2i) -> bool:
 	if p.x < 0 or p.y < 0 or p.x >= World.WIDTH or p.y >= World.HEIGHT:
 		return false
-	return _explored_bytes()[p.y * World.WIDTH + p.x] == 1
+	if _explored_src == "":
+		_explored_bytes()
+	if _explored_cache.size() != World.WIDTH * World.HEIGHT:
+		return false
+	return _explored_cache[p.y * World.WIDTH + p.x] == 1
+
+## Call after `state` is replaced, so the fog cache decodes the new save.
+func _state_replaced() -> void:
+	_explored_src = ""
+	_explored_cache = PackedByteArray()
 
 func _reveal_around(c: Vector2i) -> void:
-	var b := _explored_bytes()
+	var b := _explored_bytes().duplicate()
 	var r := sight_radius()
 	for y in range(c.y - r, c.y + r + 1):
 		for x in range(c.x - r, c.x + r + 1):
@@ -322,6 +344,8 @@ func _reveal_around(c: Vector2i) -> void:
 			if Vector2(x - c.x, y - c.y).length() <= r + 0.5:
 				b[y * World.WIDTH + x] = 1
 	state["explored"] = Marshalls.raw_to_base64(b)
+	_explored_src = state["explored"]
+	_explored_cache = b
 
 ## Moves the hero one step. Returns what happened: "moved", "guard", "blocked" or "tired".
 func step_to(p: Vector2i, cost: int) -> String:
@@ -581,6 +605,7 @@ func finish_battle(b: Battle) -> Dictionary:
 		var cp: String = state["battle"]["checkpoint"]
 		var lost_count := int(state["battles_lost"]) + 1
 		state = _from_json(JSON.parse_string(cp))
+		_state_replaced()
 		state["battles_lost"] = lost_count
 		state["battle"] = {}
 		result["story"] = "defeat_hint_" + id if World.STORY.has("defeat_hint_" + id) else "defeat_hint_default"

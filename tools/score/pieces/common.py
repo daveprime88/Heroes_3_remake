@@ -1,0 +1,239 @@
+"""Shared themes, orchestra seating and accompaniment patterns.
+
+All four music tracks and the musical effects grow from one idea, the
+lantern motif. See ``README.md`` for how each track transforms it.
+"""
+
+from __future__ import annotations
+
+from engine import Part
+from notation import Chord, Note, bass_pitch, progression, seq, voice
+
+# The lantern motif, in D major and 4/4. Bars 1-2 are the core: a rising
+# fifth and sixth (D A B, "a light is lit"), then a fluttering turn through
+# G sharp, the raised fourth, which stands for the moths (A G# A F# E).
+# Bars 3-8 complete an eight-bar theme that ends on the home note.
+LANTERN_THEME = (
+    "D4:1.5 A4:.5 B4:2 | A4:.5 G#4:.5 A4:.5 F#4:.5 E4:2 | D4:1.5 A4:.5 B4:1 D5:1 | "
+    "C#5:1.5 B4:.5 A4:2 | F#4:1.5 E4:.5 D4:1 B3:1 | D4:1 E4:1 F#4:1 A4:1 | "
+    "G4:1.5 F#4:.5 E4:1 C#4:.5 E4:.5 | D4:4"
+)
+LANTERN_CHORDS = ("D:2 G/D:2 | E/D:4 | Bm7:2 Gmaj7:2 | F#m7:2 Asus4:1 A:1 | Gmaj7:2 Em7:2 | "
+                  "Bm:2 D/A:2 | Em7:2 A7:2 | D:4")
+
+# The moth flutter on its own, used as a sparkle figure on celesta or flute.
+FLUTTER = "A5:.25 G#5:.25 A5:.25 F#5:.25"
+
+
+def _make(kw: dict, name: str, program: int, **defaults) -> Part:
+    """Build a part from seating defaults; keyword arguments override them."""
+    kw = dict(kw)
+    return Part(name, kw.pop("program", program), **{**defaults, **kw})
+
+
+# Gains bring each preset to a common level. MuseScore_General renders
+# plucked and struck presets 10-15 dB quieter than sustained ones, measured
+# with ``render.py --stems``.
+#
+# Seating: violins on the left, cellos and basses on the right, winds in the
+# middle and brass and percussion further back (more reverb, less treble).
+def violins(**kw) -> Part:
+    return _make(kw, "violins", 48, expressive=True, pan=-0.45, reverb=0.32, legato=0.08,
+                swell=0.10, hp=180)
+
+
+def violins2(**kw) -> Part:
+    return _make(kw, "violins2", 49, expressive=True, pan=-0.2, reverb=0.32, legato=0.08,
+                swell=0.06, hp=160)
+
+
+def violas(**kw) -> Part:
+    return _make(kw, "violas", 49, expressive=True, pan=0.15, reverb=0.32, legato=0.06,
+                hp=120)
+
+
+def cellos(**kw) -> Part:
+    return _make(kw, "cellos", 42, expressive=True, pan=0.4, reverb=0.3, legato=0.08,
+                swell=0.10, hp=55)
+
+
+def basses(**kw) -> Part:
+    return _make(kw, "basses", 43, expressive=True, pan=0.55, gain_db=4, reverb=0.28, legato=0.05,
+                hp=32, lp=2500)
+
+
+def flute(**kw) -> Part:
+    return _make(kw, "flute", 73, expressive=True, pan=-0.1, reverb=0.38, legato=0.05,
+                swell=0.14, hp=250)
+
+
+def oboe(**kw) -> Part:
+    return _make(kw, "oboe", 68, expressive=True, pan=0.1, reverb=0.38, legato=0.05,
+                swell=0.12, hp=200, lp=9000)
+
+
+def clarinet(**kw) -> Part:
+    return _make(kw, "clarinet", 71, expressive=True, pan=-0.18, gain_db=3, reverb=0.38, legato=0.05,
+                swell=0.12, hp=120)
+
+
+def bassoon(**kw) -> Part:
+    return _make(kw, "bassoon", 70, expressive=True, pan=0.2, reverb=0.36, legato=0.04,
+                swell=0.08, hp=50)
+
+
+def horns(**kw) -> Part:
+    return _make(kw, "horns", 60, expressive=True, pan=-0.3, reverb=0.48, legato=0.06,
+                swell=0.10, hp=60, lp=6000)
+
+
+def trumpets(**kw) -> Part:
+    return _make(kw, "trumpets", 56, expressive=True, pan=0.2, reverb=0.45, legato=0.03,
+                swell=0.06, hp=150, lp=7000)
+
+
+def trombones(**kw) -> Part:
+    return _make(kw, "trombones", 57, expressive=True, pan=0.35, reverb=0.45, legato=0.04,
+                hp=45, lp=5000)
+
+
+def harp(**kw) -> Part:
+    return _make(kw, "harp", 46, pan=-0.55, gain_db=10, reverb=0.4, humanize=0.008, vel=(45, 100), hp=60)
+
+
+def celesta(**kw) -> Part:
+    return _make(kw, "celesta", 8, pan=0.45, gain_db=13, reverb=0.5, vel=(35, 95), hp=300)
+
+
+def glock(**kw) -> Part:
+    return _make(kw, "glock", 9, pan=0.3, gain_db=18, reverb=0.5, vel=(25, 80), hp=500, lp=10000)
+
+
+def pizz(**kw) -> Part:
+    return _make(kw, "pizz", 45, pan=0.35, gain_db=17, reverb=0.35, vel=(40, 105), hp=45)
+
+
+def timpani(**kw) -> Part:
+    return _make(kw, "timpani", 47, pan=0.05, gain_db=11, reverb=0.5, vel=(35, 110), hp=35, lp=5000)
+
+
+def choir(**kw) -> Part:
+    return _make(kw, "choir", 53, expressive=True, pan=0.0, reverb=0.55, legato=0.1,
+                hp=150, lp=7000, width=1.3)
+
+
+def bass_drum(**kw) -> Part:
+    return _make(kw, "bass_drum", 116, bank=8, pan=0.0, gain_db=9, reverb=0.45, vel=(40, 110), hp=30,
+                lp=3000)
+
+
+def kit(**kw) -> Part:
+    """General MIDI percussion, orchestra kit: 38 snare, 49/57 cymbals, 81 triangle."""
+    return _make(kw, "kit", 48, drum=True, pan=0.1, gain_db=9, reverb=0.45, vel=(30, 100), lp=10000)
+
+
+# --- Accompaniment patterns --------------------------------------------------
+
+def pad(chords: list[Chord], low: int, high: int, n: int, hold: bool = True) -> list[Note]:
+    """Sustained voiced chords. With ``hold``, a common tone continues unbroken."""
+    out: list[Note] = []
+    prev: list[int] | None = None
+    sounding: dict[int, Note] = {}
+    for c in chords:
+        v = voice(c, low, high, n, prev)
+        new_sounding = {}
+        for p in v:
+            if hold and p in sounding and abs(sounding[p].t + sounding[p].d - c.t) < 1e-6:
+                sounding[p].d += c.d
+                new_sounding[p] = sounding[p]
+            else:
+                note = Note(c.t, c.d, p)
+                out.append(note)
+                new_sounding[p] = note
+        sounding, prev = new_sounding, v
+    return out
+
+
+def arpeggio(chords: list[Chord], pattern: list[int], step: float, low: int, high: int,
+             ring: float = 3.0, start_from_bass: bool = True) -> list[Note]:
+    """Broken chords. ``pattern`` indexes the chord tones counted upward from ``low``."""
+    out = []
+    for c in chords:
+        if start_from_bass:
+            base = bass_pitch(c, low, low + 11)
+        else:
+            base = low
+        tones = [p for p in range(base, high + 1) if p % 12 in c.pcs]
+        t = c.t
+        i = 0
+        while t < c.t + c.d - 1e-6:
+            idx = pattern[i % len(pattern)]
+            if idx is not None:
+                out.append(Note(t, min(ring, c.t + c.d - t + ring * 0.5), tones[min(idx, len(tones) - 1)]))
+            t += step
+            i += 1
+    return out
+
+
+def roots(chords: list[Chord], low: int, high: int, rhythm: list[float] | None = None,
+          octave_up: bool = False) -> list[Note]:
+    """Bass notes on the chord bass. ``rhythm`` lists note lengths that repeat in each chord."""
+    out = []
+    for c in chords:
+        p = bass_pitch(c, low, high)
+        if rhythm is None:
+            out.append(Note(c.t, c.d, p))
+            continue
+        t, i = c.t, 0
+        while t < c.t + c.d - 1e-6:
+            d = rhythm[i % len(rhythm)]
+            q = p + 12 if octave_up and i % 2 == 1 and p + 12 <= high + 12 else p
+            out.append(Note(t, min(d, c.t + c.d - t), q))
+            t += d
+            i += 1
+    return out
+
+
+def at(text: str, bar: int, beats_per_bar: float, **kw) -> list[Note]:
+    """Melody text starting at a 1-based bar number."""
+    return seq(text, start=(bar - 1) * beats_per_bar, bar=beats_per_bar, **kw)
+
+
+def bars(text: str, first: int, last: int) -> str:
+    """Bars ``first`` to ``last`` (1-based, inclusive) of melody or chord text."""
+    return "|".join(text.split("|")[first - 1:last])
+
+
+def chords_at(text: str, bar: int, beats_per_bar: float) -> list[Chord]:
+    return progression(text, start=(bar - 1) * beats_per_bar)
+
+
+def breathe(bpm: float, beats_per_bar: float, bars: list[int], depth: float,
+            span: float = 1.0) -> list[tuple[float, float]]:
+    """A tempo map that relaxes over the last ``span`` beats of each listed bar.
+
+    The tempo eases down by ``depth`` (0.06 is 6%) in three steps and returns
+    to ``bpm`` at the next bar line, like a player taking a breath at the end
+    of a phrase.
+    """
+    pts = [(0.0, bpm)]
+    for bar in sorted(bars):
+        end = bar * beats_per_bar
+        for k, frac in enumerate((0.35, 0.7, 1.0)):
+            pts.append((end - span + k * span / 3, bpm * (1 - depth * frac)))
+        pts.append((end, bpm))
+    return pts
+
+
+def roll(t: float, d: float, p: int, rate: float = 0.125, v0: int = 40, v1: int = 90) -> list[Note]:
+    """A drum or timpani roll from velocity ``v0`` to ``v1``."""
+    n = max(1, int(round(d / rate)))
+    return [Note(t + i * rate, rate * 0.9, p, int(v0 + (v1 - v0) * i / max(1, n - 1)))
+            for i in range(n)]
+
+
+def gliss(t: float, d: float, low: int, high: int, pcs: set[int]) -> list[Note]:
+    """A harp glissando over the given pitch classes."""
+    tones = [p for p in range(low, high + 1) if p % 12 in pcs]
+    step = d / len(tones)
+    return [Note(t + i * step, 2.0, p) for i, p in enumerate(tones)]

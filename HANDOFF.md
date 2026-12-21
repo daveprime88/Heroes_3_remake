@@ -6,11 +6,13 @@ David wants an Android game for Christmas 2026. Build one complete, warm fantasy
 
 ## Decisions from David
 
-- Make the world self-contained. Leave personal names, dedications and references to the couple out of the story.
+- Make the world self-contained. Leave personal dedications and references to the couple out of the story.
 - Keep the adventure map familiar. David usually gives the army to one hero and levels that hero to unlock stronger spells. Let her keep that army together.
 - Put the largest changes into town automation and combat. Keep exploration, roleplay and levelling under the player's control.
 - Favour a casual pace and understandable consequences. Borrow selected ideas from D&D 5.5e. Retain tactical battles between groups of creatures.
-- Use the Mac for development. Android now takes priority over Windows. Preserve a route to desktop controls.
+- Design for landscape on her Google Pixel 6a first and his Samsung Galaxy A55 5G second. Use the Mac for development. Preserve a route to Windows.
+- Enable automatic building and recruitment from the start. Keep a gold reserve. Let the player change the town plan at any time.
+- In the first adventure, only melee attacks can trigger retaliation. Moving past or away from an enemy is safe. This decision supersedes the movement reactions suggested in the recordings.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
 ## Proposed adventure
@@ -31,7 +33,7 @@ Aim for a 15–25 minute first playthrough with breaks at each lantern. This is 
 | --- | --- | --- |
 | 1 | One persistent hero | Choose a guardian or a spellcaster. Both can cast early. A hero keeps level, equipment and a spellbook across chapters. Companions travel with the army and need no separate turns. |
 | 2 | Legible growth | At each level, offer two useful upgrades and show what each would change in the next encounter. Let the player retrain in town. Avoid skills with no use on this map. |
-| 3 | Town steward | Show the next building, benefit, cost and reason. Offer growth, defence and magic plans, a pause switch and a gold reserve. Keep story choices manual. |
+| 3 | Town steward | Start with automatic building and recruitment. Show the next building, benefit, cost and reason. Offer plans the player can change at any time. Protect the reserve across both purchases. Keep story choices manual. |
 | 4 | Reinforcements | Recruit into the garrison. Let the hero call for surplus troops from a safe waypoint in one action. Show who stays to defend the town. Test whether delivery makes defending a road worthwhile. |
 | 5 | Tactical combat | Show reachable hexes, blocked paths, turn order, predicted losses, retaliation and spell targets before confirmation. Give the player time to reconsider. |
 | 6 | Pacing | A tap during enemy movement finishes the animation up to the next decision. Keep the event log, morale, luck and casualties. Never let that tap issue the next order. |
@@ -41,7 +43,7 @@ Aim for a 15–25 minute first playthrough with breaks at each lantern. This is 
 
 - Start with a guard, a shooter and a fast flanker. Teach one counter at a time. Use obstacles to create two useful routes.
 - Preserve speed-based turns, waiting, defending, melee retaliation, ranged attacks and a hero spell per round. A stack is a group of identical creatures that acts as one unit.
-- Try one shared reaction per stack per round for retaliation or a strike when an enemy leaves its reach. Mark risky path segments before the move. Prevent chains of reactions. Test passing beside a guard, moving within reach, leaving reach and defeating the guard first.
+- Allow a surviving stack to retaliate once per round against a melee attacker. Retaliation cannot trigger another retaliation. Test that movement, ranged shots and spells never draw a counterattack.
 - Let morale and luck produce visible, explained events. Test a cap of one bonus action per stack per round. Keep the opening battle winnable without a lucky roll.
 - Give a fresh player a checkpoint before every fight. On defeat, offer a retry and one specific hint. Preserve the option to change spells or formation.
 - Test the strongest spell build against the strongest troop build. If one always wins, vary terrain and enemy roles before raising health totals.
@@ -100,7 +102,14 @@ The [creature table](https://heroes3.evergamer.com/creatures) lists seven tiers 
 
 ## Build and playtest plan
 
-I recommend Godot 4 with GDScript and a 2D landscape layout. The hex field needs horizontal space. Test label size and thumb reach on the target phone before fixing the layout. Use tap to inspect and preview, then tap again to commit. Give every hover detail a visible touch equivalent. Keep the minimap and resources accessible without shrinking the original desktop sidebar onto a phone.
+Use Godot 4 with GDScript and a 2D landscape layout. Test label size and thumb reach on both phones. Use tap to inspect and preview, then tap again to commit. Give every hover detail a visible touch equivalent. Keep the minimap and resources accessible without shrinking the original desktop sidebar onto a phone.
+
+| Landscape test | Full panel in pixels | Logical canvas at 720 units high, before safe insets |
+| --- | --- | --- |
+| [Google Pixel 6a](https://support.google.com/pixelphone/answer/7158570?hl=en) | 2400 × 1080 | 1600 × 720 |
+| [Samsung Galaxy A55 5G](https://www.samsung.com/au/business/smartphones/galaxy-a/galaxy-a55-5g-awesome-navy-128gb-sm-a556ezkbats/) | 2340 × 1080 | 1560 × 720 |
+
+The logical width is the physical width multiplied by 720 / 1080. Read the actual safe area at runtime. Check both landscape directions so a cutout on either side cannot block movement, spell selection or ending a turn. A resolution match alone does not verify touch or performance on a physical phone.
 
 The Mac lacked Godot, a Java runtime and Android SDK tools on the initial path. Check the [Android export instructions](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_android.html) and [Windows export instructions](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html). Pin the engine and matching export templates. Verify a signed test APK early. Keep the keystore outside the repository. Distribution to a store is outside the current brief.
 
@@ -118,7 +127,8 @@ Separate combat and town rules from animation. Given a saved random seed and the
 | Exploration | In 23-05-21 at 2:50 the chest offers 1,000 gold or 500 experience. Give both options an immediate, visible use. Show the next objective through fog without revealing a hidden enemy. |
 | Battle opening | In 23-11-29, 21 Imps and 7 Gogs face six Halberdier groups of 5, 5, 5, 5, 5 and 4. The first player movement overlay appears around 0:24. With fast-forward, aim for under one second from tap to the next decision. Measure on hardware. |
 | Outcome | At 3:17 the result reports 9 Imps, 4 Gogs and 29 Halberdiers lost, with 290 experience earned. Reconcile the two surviving groups of 12 and 3 with the log. In our own battle compare normal and skipped results, including the next random draw. |
-| Town | At 6:30 a building costs 1,000 gold and adds 8 troops a week. Surface both figures before opening details. Simulate two towns competing for one budget. Never spend the reserve or recruit twice on reload. |
+| Town | At 6:30 a building costs 1,000 gold and adds 8 troops a week. Surface both figures before opening details. Test with gold one below, exactly at and one above the reserve plus cost. Change plans, end the day and reload. Never spend the reserve or recruit twice. |
+| Combat | Walk past and away from an adjacent enemy. Check health and retaliation availability. Target the same defender with a ranged shot, a spell and two melee attacks in one round. If it survives, it retaliates only against the first melee attack. |
 | Phone | Play from a cold launch to the ending offline. Suspend during a fight and restart. Verify no lost reward, repeated charge or accidental order. Check audio after resuming. |
 | Enjoyment | Play once with a spellcaster, once with a guardian and once after losing an early fight. Record a decision that changed each run. Remove a repetitive tap and replay the same section. Separate developer impressions from feedback by a beginner. |
 

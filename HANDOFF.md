@@ -1,10 +1,10 @@
 # The Three Lanterns | Campaign handoff
 
-David wants an Android game for Christmas 2026. Build one complete, warm fantasy mystery with companions and a town to restore. Give the adventure an ending before adding more maps. The title and story below are proposals.
+The Three Lanterns is an original, offline fantasy adventure for Christmas 2026. Restore Saltmere with one hero and a companion. The first release targets Android phones in landscape. Finish this story before adding more maps.
 
 ## Resume here
 
-**22 December 2026, Brisbane.** Development is in progress on `agent/three-lanterns-build`. No playable APK has passed a launch test yet. The next milestone is a playable first lantern and a verified offline save on Android.
+**22 December 2026, Brisbane.** The latest checkpoint on `agent/three-lanterns-build` is `backup/04-painted-campaign` at `74b43dd`. This includes the game, the original art and audio, and the Android builder. The next milestone is to finish both stories on the emulator, check the new controls with simulated cutouts and package a tested release.
 
 1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
 2. Check which work below still has an active owner before editing.
@@ -17,17 +17,23 @@ David wants an Android game for Christmas 2026. Build one complete, warm fantasy
 | --- | --- | --- |
 | 1. Reference review | Complete | The [offline comparison viewer](tools/reference.html) passed checks for 16 images and 19 video bookmarks. See the capture index below. |
 | 2. Campaign design | Agreed direction | David confirmed the device, story, controls and rules below. The title, character names and encounters are working designs. |
-| 3. Game rules | In progress | The game developer is writing `game/rules/`. Test movement, melee retaliation, hero choices, automatic building and recruitment. |
-| 4. Android packaging | In progress | The packaging developer owns `game/export_presets.cfg` and `tools/android*`. Verify a signed arm64 APK, its permissions and offline launch. |
-| 5. Art and controls | In progress | The coordinator supplies `game/assets/art/`. The game developer owns the UI, music and integration. Review the actual screens at both phone sizes. |
-| 6. First adventure | Pending playtest | Play from the first clue through a fight, return to town and resume after closing. Then verify all three lanterns and the ending. |
-| 7. Balance and delivery | Pending | Replay with both heroes, test a defeat and fix tedious steps. Record remaining risks, the APK path and how to install it. |
+| 3. Game rules | Playable | 46 game tests and 7 battle screen tests passed in the combined development build. The second suite reported leaked audio streams on shutdown. |
+| 4. Android packaging | Verified on emulator | The signed APK passed 14 checks and opened in airplane mode. The Pixel 6a profile needs OpenGL ES in this emulator. Vulkan started with a black screen. See [Android builds](tools/android-README.md). |
+| 5. Art and controls | In progress | The adventure map, mounted heroes and three battlefields are in Git. Town, sidebar, story, sound transitions and presentation are in development. |
+| 6. First adventure | In playtest | Thea reached and won the market fight on the emulator. I stopped the app during the first battle. Continue restored the next decision and the correct mana. Test interruptions at lanterns and the ending next. |
+| 7. Balance and delivery | In progress | All 96 beginner simulations reached the ending after adjusting support magic, protection and reinforcements. No run lost more than two fights. These runs used scripted choices. A first-time player has yet to test them. |
+
+### Work in progress
+
+The narrative developer owns the story, companion dialogue, home preparations, rewards and interrupted decisions. Separate developers are testing the town view, travel controls and audio transitions in temporary copies. The coordinator integrates these patches, reviews captures and runs Android tests. Preserve uncommitted desktop build tools, town art and fonts.
+
+The playtests exposed three defects worth checking on any new build. The battle confirmation could close the app, the chest could postpone a level-up until restart, and two panels could appear together after the first lantern. See [the playtest record](docs/PLAYTEST.md).
 
 ### Local recovery
 
-The repository started empty. GitHub rejected the push from the active account. David asked for signed local commits and backup branches while he sleeps. Leave SSH credentials alone. The first recovery point is `backup/01-android-brief` at `2d00152`. Run `git branch --list 'backup/*' -vv` for later checkpoints. Keep working on the development branch.
+The repository started empty. GitHub rejected the push from the active SSH account. David asked for signed local commits and backup branches. Leave SSH credentials alone. Run `git branch --list 'backup/*' -vv` to see the brief, rules, first playable UI and later checkpoints. Keep working on the development branch.
 
-The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. Do not install on either personal phone without selecting the device with David.
+The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. The dedicated Android 36 test device is `LanternPixel6a` on `emulator-5580`. Preserve the existing release key and password folder at `~/.local/share/three-lanterns-signing/`. Never commit that folder.
 
 ## Decisions from David
 
@@ -40,7 +46,7 @@ The toolchain lives outside the repository under `~/.local/share/three-lanterns-
 - In the first adventure, only melee attacks can trigger retaliation. Moving past or away from an enemy is safe. This decision supersedes the movement reactions suggested in the recordings.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
-## Proposed adventure
+## Adventure outline
 
 **The mystery.** The harbour lanterns have gone dark, yet every morning someone leaves a lit candle on the steps of a different empty house. The town suspects the ferryman. He refuses to leave his boat. The first candle burns with a cold blue flame that the hero can carry.
 
@@ -163,6 +169,6 @@ The viewer passed a local Chrome test on macOS with all 19 video bookmarks, all 
 
 Use Claude Opus 5.5 for implementation and Claude Fable 5.2 on high effort for design decisions. Give each agent the relevant capture times and the latest decisions. Review the results against the actual media. The full-resolution battle opening resolves a thumbnail miscount and the audio confirms the importance of morale and luck.
 
-Use short signed commits on a dedicated branch. Read the user's agent identity instructions before committing. Verify each signature and push each milestone. The remote was empty at discovery. Check its current state before choosing a base. Do not publish source recordings, private keys or local transcripts.
+Use short signed commits on a dedicated branch. Read the user's agent identity instructions before committing. Verify each signature and create local backup branches while remote access is unavailable. Keep source recordings, private keys and local transcripts out of Git.
 
 Keep a short playtest log and update the priorities above as evidence changes. Record the next unresolved decision, the last build that ran and any untested device assumptions here.

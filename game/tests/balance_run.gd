@@ -1,0 +1,97 @@
+extends SceneTree
+## Headless balance playtest. Plays the whole adventure once for every
+## combination of hero, companion, play style and seed, and writes one JSON
+## line per run. tools/balance_report.py turns the lines into tables.
+##
+## Run from the game folder, with HOME pointing at a scratch folder so the
+## real save is never touched:
+##   Godot --headless --path . --script res://tests/balance_run.gd -- \
+##     --out=/tmp/runs.jsonl --seeds=1-24 --styles=beginner,bot,careful
+##
+## Arguments after "--":
+##   --out=PATH          JSON lines output. Required.
+##   --seeds=A-B         Inclusive seed range. Default 1-24.
+##   --heroes=a,b        Default guardian,spellcaster.
+##   --companions=a,b    Default bram,odile.
+##   --styles=a,b        Names from STYLES below. Default: all of them.
+##   --label=TEXT        Copied into every line, to tell rule variants apart.
+
+const Player := preload("res://tests/balance_player.gd")
+
+## Play styles. Each one is a profile for balance_player.gd. Keys that a style
+## leaves out keep the defaults in balance_player.gd.
+const STYLES := {
+	# A first-time player: quick combat, no detours for chests or gold, takes a
+	# random level-up offer and never calls reinforcements.
+	"beginner": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},
+	# The same beginner, who follows the defeat hint and fetches troops after a loss.
+	"beginner_hint": {"chest": "skip", "reinforce": "after_defeat", "pickups": "none", "level": "random", "combat": "auto"},
+	# The route of the original test bot: chest for experience, troops before
+	# each lantern, first level offer, quick combat.
+	"bot": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
+	# A thorough player who uses quick combat: takes every pickup on the way and
+	# fetches troops before every fight.
+	"thorough_auto": {"chest": "xp", "reinforce": "always", "pickups": "near", "level": "first", "combat": "auto"},
+	# A careful player who plays each battle by hand, with the bot's route.
+	"careful": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "careful"},
+	# A beginner's route, but each battle played by hand.
+	"beginner_manual": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "careful"},
+	# Strategy variants of the bot route, one change each.
+	"bot_gold_chest": {"chest": "gold", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
+	"bot_second_pick": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "second", "combat": "auto"},
+	"bot_defence_plan": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto", "plan": "defence"},
+	"bot_magic_plan": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto", "plan": "magic"},
+}
+
+func _args() -> Dictionary:
+	var a := {"seeds": "1-24", "heroes": "guardian,spellcaster", "companions": "bram,odile",
+		"styles": ",".join(STYLES.keys()), "label": "", "out": ""}
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--") and arg.contains("="):
+			var kv := arg.substr(2).split("=", true, 1)
+			a[kv[0]] = kv[1]
+	return a
+
+func _initialize() -> void:
+	var a := _args()
+	var game := root.get_node("Game")
+	game.save_enabled = false
+	if a["out"] == "":
+		push_error("--out is required")
+		quit(2)
+		return
+	var f := FileAccess.open(a["out"], FileAccess.WRITE)
+	var lo := int(a["seeds"].split("-")[0])
+	var hi := int(a["seeds"].split("-")[-1])
+	var n := 0
+	for style in a["styles"].split(","):
+		if not STYLES.has(style):
+			push_error("unknown style " + style)
+			quit(2)
+			return
+		for hero in a["heroes"].split(","):
+			for comp in a["companions"].split(","):
+				for seed_value in range(lo, hi + 1):
+					f.store_line(JSON.stringify(_one(game, hero, comp, style, seed_value, a["label"])))
+					n += 1
+	f.close()
+	print("wrote %d runs to %s" % [n, a["out"]])
+	quit(0)
+
+func _one(game: Node, hero: String, comp: String, style: String, seed_value: int, label: String) -> Dictionary:
+	game.new_game(hero, seed_value)
+	var p = Player.new(game, comp, STYLES[style])
+	var ok: bool = p.play()
+	var defeats := 0
+	for bt in p.battles:
+		if bt["outcome"] != "win":
+			defeats += 1
+	return {
+		"label": label, "hero": hero, "companion": comp, "style": style, "seed": seed_value,
+		"ending": ok, "stuck": p.stuck_reason, "day": int(game.state["day"]), "level": game.level(),
+		"battles": p.battles, "defeats": defeats, "steps": p.steps,
+		"reinforce_calls": p.reinforce_calls, "troops_called": p.troops_called,
+		"picks": p.picked, "pickups": p.pickups_taken, "army_end": game.state["army"],
+		"gold_end": int(game.state["gold"]), "built": game.state["town"]["built"].keys(),
+		"log": p.log_lines if not ok else [],
+	}

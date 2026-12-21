@@ -1,0 +1,70 @@
+extends "res://tests/test_case.gd"
+## Rules that keep a beginner's campaign winnable with quick combat.
+
+## A Guardian starts without a damage spell. Quick combat must still use
+## the hero's mana to protect allies and mark enemies.
+func test_quick_combat_guardian_casts_support_spells() -> void:
+	game.new_game("guardian", 4)
+	var b: Battle = game.begin_battle("lantern_market")
+	b.apply({"t": "auto"})
+	var cast := {}
+	for e in b.events:
+		if e["t"] == "spell":
+			cast[e["spell"]] = true
+	check(cast.has("ward"), "quick combat casts Lantern Ward")
+	check(cast.has("glimmer") or int(b.hero["mana"]) < 2, "quick combat casts Glimmer when mana remains")
+
+## Losing the moths ends the battle, so quick combat shields them before
+## spending mana on stronger allies.
+func test_quick_combat_wards_the_protected_moths_first() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 30}, {"type": "moth_swarm", "count": 20}],
+		"enemy": [{"type": "fog_wisp", "count": 2}], "hero": {"mana": 10, "spells": ["ward"]},
+		"seed": 3, "obstacles": 0, "protect": "moth_swarm"})
+	b.stacks[1]["ward"] = 0
+	b.round_no = 1
+	b._ai_cast()
+	eq(int(b.stacks[1]["ward"]), 2, "ward on the moths")
+	eq(int(b.stacks[0]["ward"]), 0, "no ward on the guards")
+
+## The moths get four rounds of protection to give a small army time to
+## reach the enemy. Normal casts still last two rounds.
+func test_protected_moths_start_with_a_four_round_ward() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 5}, {"type": "moth_swarm", "count": 20}],
+		"enemy": [{"type": "fog_wisp", "count": 1}], "hero": {}, "seed": 2, "obstacles": 0, "protect": "moth_swarm"})
+	eq(int(b.stacks[1]["ward"]), Battle.PROTECT_WARD_ROUNDS, "ward at the start")
+	eq(Battle.PROTECT_WARD_ROUNDS, 4, "ward rounds")
+	for r in range(4):
+		b._new_round()
+	check(int(b.stacks[1]["ward"]) > 0, "the moths are still warded in round 4")
+	b._new_round()
+	eq(int(b.stacks[1]["ward"]), 0, "the ward ends before round 5")
+
+## After a defeat, Hester sends the troops the garrison can spare into the
+## restored army. A player who never visits a signal post still retries with
+## more troops, instead of replaying the same losing fight.
+func test_defeat_sends_spare_garrison_troops_to_the_army() -> void:
+	game.new_game("spellcaster", 10)
+	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	var b: Battle = game.begin_battle("lantern_market")
+	b.apply({"t": "auto"})
+	eq(b.outcome, "lose", "one guard loses")
+	var res: Dictionary = game.finish_battle(b)
+	# The default keep setting holds back a quarter (2 of 8) to defend Saltmere.
+	eq(res.get("reinforced", {}), {"quay_guard": 6}, "troops sent")
+	eq(int(game.state["army"][0]["count"]), 7, "army after the defeat")
+	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "troops kept in Saltmere")
+	eq(int(game.state["battles_lost"]), 1, "defeat counted")
+
+## A defeat with an empty garrison sends nothing and leaves the restored army
+## exactly as it was before the battle.
+func test_defeat_with_an_empty_garrison_keeps_the_checkpoint_army() -> void:
+	game.new_game("guardian", 11)
+	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	var b: Battle = game.begin_battle("lantern_market")
+	b.apply({"t": "auto"})
+	var res: Dictionary = game.finish_battle(b)
+	eq(res.get("reinforced", {}), {}, "troops sent")
+	eq(game.state["army"], [{"type": "quay_guard", "count": 1}], "army after the defeat")

@@ -1,0 +1,32 @@
+extends "res://tests/test_case.gd"
+## Whole-campaign checks with the balance player.
+
+const Player := preload("res://tests/balance_player.gd")
+const Run := preload("res://tests/balance_run.gd")
+
+func _play(hero: String, companion: String, style: String, seed_value: int) -> Object:
+	game.new_game(hero, seed_value)
+	var p = Player.new(game, companion, Run.STYLES[style])
+	p.play()
+	return p
+
+## A Guardian can reach the ending on both routes even if the player uses
+## quick combat, skips the chest and never asks the town for troops.
+func test_beginner_guardian_reaches_the_ending_without_reinforcements() -> void:
+	for companion in ["bram", "odile"]:
+		for seed_value in [1, 2, 3]:
+			var p = _play("guardian", companion, "beginner", seed_value)
+			check(p.stuck_reason == "", "guardian/%s seed %d: %s" % [companion, seed_value, p.stuck_reason])
+			eq(game.state["ending"], "beacon", "guardian/%s seed %d ending" % [companion, seed_value])
+
+## Both heroes can finish this seed without a defeat when the test player
+## chooses individual orders. This keeps tactical play worth the extra time.
+func test_careful_player_wins_every_fight_first_time() -> void:
+	for hero in ["guardian", "spellcaster"]:
+		var p = _play(hero, "bram", "careful", 5)
+		var losses := 0
+		for b in p.battles:
+			if b["outcome"] != "win":
+				losses += 1
+		eq(losses, 0, "%s defeats" % hero)
+		eq(game.state["ending"], "beacon", "%s ending" % hero)

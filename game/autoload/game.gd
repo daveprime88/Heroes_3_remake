@@ -607,6 +607,8 @@ func finish_battle(b: Battle) -> Dictionary:
 		state = _from_json(JSON.parse_string(cp))
 		_state_replaced()
 		state["battles_lost"] = lost_count
+		# Use only spare troops. A retry respects the garrison share the player chose.
+		result["reinforced"] = Town.call_reinforcements(state)
 		state["battle"] = {}
 		result["story"] = "defeat_hint_" + id if World.STORY.has("defeat_hint_" + id) else "defeat_hint_default"
 	save()

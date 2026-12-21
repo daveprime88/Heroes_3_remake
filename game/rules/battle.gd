@@ -16,6 +16,8 @@ const DEFEND_FACTOR := 0.7
 const WARD_FACTOR := 0.6
 const LUCK_CHANCE_PER_POINT := 0.08
 const MORALE_CHANCE_PER_POINT := 0.08
+## The moths need cover while the slowest guards cross the field.
+const PROTECT_WARD_ROUNDS := 4
 
 var stacks: Array = []
 var obstacles := {}
@@ -55,10 +57,9 @@ func setup(data: Dictionary) -> void:
 	_place(data.get("player", []), "player", 0)
 	_place(data.get("enemy", []), "enemy", Hex.COLS - 1)
 	_make_obstacles(int(data.get("obstacles", 4)))
-	# The protected moths start behind the line under a Lantern Ward.
 	for st in stacks:
 		if st["type"] == protect_type and st["side"] == "player":
-			st["ward"] = 2
+			st["ward"] = PROTECT_WARD_ROUNDS
 
 func _place(army: Array, side: String, col: int) -> void:
 	var rows: Array = PLACEMENT[clampi(army.size(), 1, 7)]
@@ -623,16 +624,38 @@ func _ai_turn(s: Dictionary) -> void:
 		_do_move(s, goal_cell)
 	_end_turn(s, true)
 
-## Quick combat casts the strongest affordable damage spell once per round.
+## Quick combat casts once a round. A Guardian starts with support spells
+## only, so it can shield allies or mark a target when direct damage is unavailable.
 func _ai_cast() -> void:
+	var targets := side_alive("enemy")
+	if targets.is_empty():
+		return
 	for spell in ["starfall", "ember"]:
 		if can_cast(spell):
-			var targets := side_alive("enemy")
-			if targets.is_empty():
-				return
 			targets.sort_custom(func(a, b): return total_hp(a) > total_hp(b))
 			_cast(spell, targets[0]["id"])
 			return
+	if can_cast("ward"):
+		# Shield the stack the player must protect first, then the largest stack.
+		var best: Dictionary = {}
+		for s in side_alive("player"):
+			if s["ward"] > 0:
+				continue
+			if s["type"] == protect_type:
+				best = s
+				break
+			if best.is_empty() or total_hp(s) > total_hp(best):
+				best = s
+		if not best.is_empty():
+			_cast("ward", best["id"])
+			return
+	if can_cast("glimmer"):
+		# Weight armour by health so a nearly defeated enemy rarely takes the mark.
+		targets.sort_custom(func(a, b): return _defense_stat(a) * total_hp(a) > _defense_stat(b) * total_hp(b))
+		for t in targets:
+			if not t["marked"]:
+				_cast("glimmer", t["id"])
+				return
 
 # --- Results -------------------------------------------------------------
 

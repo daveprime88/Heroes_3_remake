@@ -6,7 +6,7 @@ config_version=5
 config/name="The Three Lanterns"
 config/description="A warm fantasy mystery: restore a harbour town and relight its lanterns."
 run/main_scene="res://ui/main.tscn"
-config/features=PackedStringArray("4.7", "Mobile")
+config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 run/low_processor_mode=true
 
@@ -31,6 +31,9 @@ pointing/emulate_mouse_from_touch=true
 
 [rendering]
 
-renderer/rendering_method="mobile"
+; The Android software renderer can launch Vulkan without presenting a frame.
+; The 2D canvas only needs OpenGL ES 3, which also works on the test device.
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.07, 0.08, 0.12, 1)

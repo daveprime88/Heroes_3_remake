@@ -1,0 +1,2 @@
+# SHA-256 of the public release certificate. tools/android-verify.py rejects an APK signed by any other key.
+cb2305b10ee3c3f5d4c2eeb5be90c9251b9034cc3e0010be6984dfa563eca973

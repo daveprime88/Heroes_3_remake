@@ -3,6 +3,9 @@ extends RefCounted
 const HARBOUR := preload("res://assets/art/harbour.png")
 const TROOPS := preload("res://assets/art/troops.png")
 const PORTRAITS := preload("res://assets/art/portraits.png")
+const LANDMARKS := preload("res://assets/art/landmarks.png")
+const JOURNEY := preload("res://assets/art/journey.png")
+const FIELDS := preload("res://assets/art/battlefields.png")
 
 # Source pixels measured from the top left. The wings and spears extend past
 # nominal grid lines, so equal-sized cells would clip the painted silhouettes.
@@ -22,7 +25,45 @@ const FACES := {
 	"guardian": Vector2i(0, 0), "spellcaster": Vector2i(1, 0), "hester": Vector2i(2, 0),
 	"bram": Vector2i(0, 1), "odile": Vector2i(1, 1), "callum": Vector2i(2, 1),
 }
+const SCENERY := {
+	"town": Rect2(0, 0, 445, 442),
+	"cottage": Rect2(449, 8, 432, 428),
+	"fishery": Rect2(886, 60, 447, 374),
+	"mill": Rect2(1349, 0, 412, 442),
+	"pines": Rect2(4, 444, 428, 430),
+	"oak": Rect2(439, 457, 446, 412),
+	"cliffs": Rect2(886, 463, 446, 403),
+	"lighthouse": Rect2(1333, 444, 441, 443),
+}
+const ITEMS := {
+	"chest": Rect2(55, 45, 283, 301),
+	"gold": Rect2(369, 64, 335, 272),
+	"well": Rect2(745, 0, 314, 366),
+	"scholar": Rect2(1093, 0, 340, 357),
+	"mine": Rect2(0, 371, 370, 322),
+	"shrine": Rect2(370, 375, 355, 318),
+	"waypoint": Rect2(775, 365, 271, 328),
+	"candle": Rect2(1122, 358, 293, 335),
+	"lantern": Rect2(70, 694, 246, 379),
+	"boat": Rect2(365, 707, 328, 343),
+	"guardian": Rect2(703, 694, 366, 377),
+	"spellcaster": Rect2(1082, 694, 348, 378),
+}
 static var _regions: Dictionary = {}
+
+## The mounted hero and the portrait share a class name. Separate cache keys
+## keep the first screen visited from choosing the art on later screens.
+static func scenery(key: String) -> Texture2D:
+	if SCENERY.has(key):
+		return _region("map/" + key, LANDMARKS, SCENERY[key])
+	if ITEMS.has(key):
+		return _region("map/" + key, JOURNEY, ITEMS[key])
+	return null
+
+static func battlefield(terrain: String) -> Texture2D:
+	# Omit the two transition pixels along each painted horizon.
+	var y := 419 if terrain == "market" else (837 if terrain == "shore" else 1)
+	return _region("field/" + str(y), FIELDS, Rect2(0, y, 1254, 414))
 
 static func troop(type_key: String) -> Texture2D:
 	if not BOUNDS.has(type_key):

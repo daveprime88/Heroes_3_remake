@@ -1,15 +1,33 @@
 extends Control
-## The adventure map. Draws tiles, objects, fog and the hero, and turns taps into
-## paths. The first tap on a tile previews the path. A second tap on the same
-## tile walks it. Dragging pans the view.
+## The adventure map. Draws the land, objects, fog and the hero, and turns taps
+## into paths. The first tap on a tile previews the path. A second tap on the
+## same tile walks it. Dragging pans the view.
+##
+## The map draws in four layers:
+## 1. The ground: a texture baked once from `map/paint.gd` (meadow, water,
+##    roads, trees, cliffs and buildings). A shader moves light on the water.
+## 2. This control: everything that changes with the story, the objects, the
+##    hero and small ambient details.
+## 3. The fog: a starfield shader with soft edges round the explored tiles.
+## 4. The path preview and the objective marker, which show through the fog.
+## With Sound.reduced_motion on, the ambient animation stops and the map only
+## redraws when something changes.
 
 signal walk_requested(path: Array, costs: Array, target: Dictionary)
 signal object_tapped(obj: Dictionary)
 signal info(text: String)
 
-const UIArt := preload("res://assets/art/art.gd")
+const MapPaint := preload("res://ui/map/paint.gd")
+const MapArt := preload("res://ui/map/sprites.gd")
+const GROUND := preload("res://ui/map/ground.gdshader")
+const FOG := preload("res://ui/map/fog.gdshader")
 const TILE := 72.0
 const DRAG_START := 14.0
+## The bake follows the screen density up to this scale. At 1.49 the baked
+## ground stays under 4096 pixels wide, the safe texture limit for GLES 3.
+const MAX_BAKE_SCALE := 1.49
+## Unexplored texels round the fog mask, so the world edge is always dark.
+const FOG_PAD := 2
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
@@ -21,22 +39,87 @@ var _press_cam := Vector2.ZERO
 var _pressed := false
 var _dragging := false
 var _time := 0.0
+## Animation clock. It stops while reduced motion is on.
+var _anim := 0.0
+var _since_draw := 0.0
+var _dirty := true
+var _centred := false
+
+var _ground: Node2D
+var _fog: Node2D
+var _top: Node2D
+var _bake_vp: SubViewport
+var _mask_vp: SubViewport
+var _bake_scale := 1.0
+var _ground_mat: ShaderMaterial
+var _fog_mat: ShaderMaterial
+var _fog_img: Image
+var _fog_tex: ImageTexture
+var _fog_src := "unset"
+var _facing := 1.0
+var _last_hero := Vector2.ZERO
+var _dust: Array = []
+var _dust_t := 0.0
+var _font: Font
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_font = get_theme_default_font()
 	hero_px = _center(Game.hero_pos())
+	_last_hero = hero_px
+	_build_layers()
 	center_on(hero_px, true)
+	resized.connect(_on_resized)
+	if not Game.changed.is_connected(_mark_dirty):
+		Game.changed.connect(_mark_dirty)
 
-var _since_draw := 0.0
+func _exit_tree() -> void:
+	if Game.changed.is_connected(_mark_dirty):
+		Game.changed.disconnect(_mark_dirty)
+
+func _notification(what: int) -> void:
+	# A lost GL context on resume would empty the baked ground. Baking again
+	# costs one frame, so it is cheaper than detecting the loss.
+	if what == NOTIFICATION_APPLICATION_RESUMED and _bake_vp:
+		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_mask_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _on_resized() -> void:
+	if not _centred and size.x > 0 and size.y > 0:
+		_centred = true
+		center_on(hero_px, true)
+	cam = _clamp_cam(cam)
+	_mark_dirty()
+
+func _mark_dirty() -> void:
+	_dirty = true
+
+func _still() -> bool:
+	var s := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Sound")
+	return s != null and bool(s.get("reduced_motion"))
 
 func _process(delta: float) -> void:
 	_time += delta
+	var still := _still()
+	if not still:
+		_anim += delta
+	if absf(hero_px.x - _last_hero.x) > 0.5:
+		_facing = signf(hero_px.x - _last_hero.x)
+	if hero_px != _last_hero:
+		_dirty = true
+	_update_dust(delta, still)
+	_last_hero = hero_px
+	_sync_layers()
 	_since_draw += delta
 	# Ambient animation runs at about 30 frames a second to save battery.
-	if _since_draw >= 0.033 or walking:
+	# With reduced motion the map redraws only after a change.
+	if walking or (_since_draw >= 0.033 and (_dirty or not still)):
 		_since_draw = 0.0
+		_dirty = false
 		queue_redraw()
+		_top.queue_redraw()
 
 func _center(p: Vector2i) -> Vector2:
 	return Vector2(p.x + 0.5, p.y + 0.5) * TILE
@@ -47,6 +130,7 @@ func center_on(px: Vector2, instant: bool = false) -> void:
 		cam = _clamp_cam(target)
 	else:
 		cam = cam.lerp(_clamp_cam(target), 0.25)
+	_dirty = true
 
 func _clamp_cam(c: Vector2) -> Vector2:
 	var world := Vector2(World.WIDTH, World.HEIGHT) * TILE
@@ -60,6 +144,7 @@ func follow_hero() -> void:
 func clear_preview() -> void:
 	preview = {}
 	preview_goal = Vector2i(-1, -1)
+	_dirty = true
 
 # --- Input ---------------------------------------------------------------
 
@@ -80,13 +165,16 @@ func _gui_input(event: InputEvent) -> void:
 			_dragging = true
 		if _dragging:
 			cam = _clamp_cam(_press_cam - (event.position - _press_pos))
+			_dirty = true
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		cam = _clamp_cam(cam + Vector2(0, -60 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 60))
+		_dirty = true
 
 func _tap(pos: Vector2) -> void:
 	if walking:
 		return
+	_dirty = true
 	var cell := Vector2i(((pos + cam) / TILE).floor())
 	if cell.x < 0 or cell.y < 0 or cell.x >= World.WIDTH or cell.y >= World.HEIGHT:
 		return
@@ -160,290 +248,740 @@ func _describe(o: Dictionary) -> String:
 		"sign": return "A sign"
 	return "Something"
 
+# --- Layers --------------------------------------------------------------
+
+func _build_layers() -> void:
+	var density := 1.0
+	if is_inside_tree():
+		var vh := get_viewport_rect().size.y
+		if vh > 0.0:
+			density = float(get_window().size.y) / vh
+	_bake_scale = clampf(density, 1.0, MAX_BAKE_SCALE)
+	var rect := MapPaint.bake_rect()
+	var textures := MapPaint.tile_textures()
+
+	_bake_vp = _make_bake(rect, _bake_scale, MapPaint.terrain_material(0, textures), false)
+	_mask_vp = _make_bake(rect, 0.25, MapPaint.terrain_material(1, textures), true)
+
+	_ground_mat = ShaderMaterial.new()
+	_ground_mat.shader = GROUND
+	_ground_mat.set_shader_parameter("water_mask", _mask_vp.get_texture())
+	_ground = Node2D.new()
+	_ground.name = "Ground"
+	_ground.show_behind_parent = true
+	_ground.material = _ground_mat
+	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_ground.draw.connect(func(): _ground.draw_texture_rect(_bake_vp.get_texture(), rect, false))
+	add_child(_ground)
+
+	_fog_img = Image.create(World.WIDTH + FOG_PAD * 2, World.HEIGHT + FOG_PAD * 2, false, Image.FORMAT_L8)
+	_fog_tex = ImageTexture.create_from_image(_fog_img)
+	_fog_mat = ShaderMaterial.new()
+	_fog_mat.shader = FOG
+	_fog_mat.set_shader_parameter("fog_mask", _fog_tex)
+	_fog_mat.set_shader_parameter("grid", Vector2(_fog_img.get_width(), _fog_img.get_height()))
+	_fog_mat.set_shader_parameter("pad", float(FOG_PAD))
+	_fog_mat.set_shader_parameter("tile", TILE)
+	_fog = Node2D.new()
+	_fog.name = "Fog"
+	_fog.material = _fog_mat
+	var fog_rect := Rect2(Vector2(-10, -10) * TILE, (Vector2(World.WIDTH, World.HEIGHT) + Vector2(20, 20)) * TILE)
+	_fog.draw.connect(func(): _fog.draw_rect(fog_rect, Color.WHITE))
+	add_child(_fog)
+
+	_top = Node2D.new()
+	_top.name = "PathAndObjective"
+	_top.draw.connect(func():
+		_draw_preview(_top)
+		_draw_objective())
+	add_child(_top)
+	_sync_layers()
+
+## A SubViewport that renders the static map once. `silhouette` draws the
+## sprites in black over the water mask, so water light never shows on them.
+func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhouette: bool) -> SubViewport:
+	var vp := SubViewport.new()
+	vp.size = Vector2i((rect.size * scale_v).ceil())
+	vp.disable_3d = true
+	vp.transparent_bg = false
+	vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var root := Node2D.new()
+	root.position = -rect.position * scale_v
+	root.scale = Vector2(scale_v, scale_v)
+	var base := Node2D.new()
+	base.material = mat
+	base.draw.connect(func(): base.draw_rect(rect, Color.WHITE))
+	root.add_child(base)
+	var decor := Node2D.new()
+	decor.draw.connect(func(): MapPaint.draw_decor(decor, silhouette))
+	root.add_child(decor)
+	vp.add_child(root)
+	add_child(vp)
+	return vp
+
+func _sync_layers() -> void:
+	_ground.position = -cam
+	_fog.position = -cam
+	_ground_mat.set_shader_parameter("anim_time", _anim)
+	_fog_mat.set_shader_parameter("anim_time", _anim)
+	var src: String = Game.state.get("explored", "")
+	if src != _fog_src:
+		_fog_src = src
+		_fog_img.fill(Color(0, 0, 0))
+		for y in range(World.HEIGHT):
+			for x in range(World.WIDTH):
+				if Game.is_explored(Vector2i(x, y)):
+					_fog_img.set_pixel(x + FOG_PAD, y + FOG_PAD, Color(1, 1, 1))
+		_fog_tex.update(_fog_img)
+		_dirty = true
+
 # --- Drawing -------------------------------------------------------------
 
 func _hash(x: int, y: int, k: int = 0) -> float:
-	var h := (x * 374761393 + y * 668265263 + k * 1442695040) & 0x7fffffff
-	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
-	return float(h % 1000) / 1000.0
-
-func _draw() -> void:
-	var x0 := maxi(0, int(cam.x / TILE) - 1)
-	var y0 := maxi(0, int(cam.y / TILE) - 1)
-	var x1 := mini(World.WIDTH - 1, int((cam.x + size.x) / TILE) + 1)
-	var y1 := mini(World.HEIGHT - 1, int((cam.y + size.y) / TILE) + 1)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.12))
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			_draw_tile(Vector2i(x, y))
-	for o in Game.visible_objects():
-		var p: Vector2i = o["pos"]
-		if p.x < x0 or p.x > x1 or p.y < y0 or p.y > y1:
-			continue
-		if Game.is_explored(p):
-			_draw_object(o)
-	_draw_preview()
-	_draw_hero()
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			_draw_fog(Vector2i(x, y))
-	_draw_objective()
+	return MapPaint.hash01(x, y, k)
 
 func _o(p: Vector2i) -> Vector2:
 	return Vector2(p) * TILE - cam
 
-func _draw_tile(p: Vector2i) -> void:
-	var t := World.tile(p)
-	var o := _o(p)
-	var r := Rect2(o, Vector2(TILE, TILE))
-	var v := _hash(p.x, p.y) * 0.06
-	var grass := Color(0.24 + v, 0.4 + v, 0.22)
-	match t:
-		"f":
-			if Game.flag("moth"):
-				draw_rect(r, grass)
-				_draw_road(p, o)
-			else:
-				draw_rect(r, Color(0.16, 0.14, 0.3))
-				for i in range(5):
-					var sp := o + Vector2(_hash(p.x, p.y, i), _hash(p.x, p.y, i + 9)) * TILE
-					var tw := 0.5 + 0.5 * sin(_time * 2.0 + i + p.x)
-					draw_circle(sp, 1.5 + tw, Color(0.8, 0.85, 1.0, 0.5 + 0.4 * tw))
-		"~":
-			draw_rect(r, Color(0.1, 0.22 + v, 0.38 + v))
-			var wy := o.y + TILE * (0.3 + _hash(p.x, p.y, 3) * 0.4)
-			var shift := sin(_time * 1.2 + p.x * 0.7 + p.y) * 4.0
-			draw_line(Vector2(o.x + 14 + shift, wy), Vector2(o.x + 34 + shift, wy - 3), Color(0.5, 0.7, 0.9, 0.35), 2.0)
-		"^":
-			draw_rect(r, Color(0.3, 0.28, 0.27))
-			var c := o + Vector2(TILE / 2, TILE * 0.7)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 14), c + Vector2(-4, -44 - v * 80), c + Vector2(28, 14)]), Color(0.45, 0.42, 0.4))
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-4, -44 - v * 80), c + Vector2(28, 14), c + Vector2(6, 14)]), Color(0.36, 0.33, 0.32))
-		"F", "T":
-			draw_rect(r, grass.darkened(0.25 if t == "F" else 0.08))
-			var n := 4 if t == "F" else 2
-			for i in range(n):
-				var tp := o + Vector2(14 + _hash(p.x, p.y, i) * 44, 22 + _hash(p.x, p.y, i + 5) * 36)
-				draw_rect(Rect2(tp + Vector2(-3, 6), Vector2(6, 12)), Color(0.3, 0.2, 0.12))
-				draw_circle(tp, 15, Color(0.12, 0.3, 0.16))
-				draw_circle(tp + Vector2(-4, -4), 10, Color(0.18, 0.4, 0.22))
-		"=":
-			draw_rect(r, grass)
-			_draw_road(p, o)
-		"s":
-			draw_rect(r, Color(0.72 + v, 0.64 + v, 0.46))
-		"m":
-			draw_rect(r, Color(0.22, 0.32, 0.26))
-			for i in range(4):
-				var rp := o + Vector2(10 + _hash(p.x, p.y, i) * 52, 50)
-				draw_line(rp, rp + Vector2(2, -22), Color(0.5, 0.55, 0.3), 2.0)
-			draw_circle(o + Vector2(36, 36), 12, Color(0.15, 0.25, 0.3, 0.6))
-		"b":
-			draw_rect(r, Color(0.1, 0.22, 0.38))
-			var ok := Game.flag("bridge_mended")
-			for i in range(6):
-				if not ok and i in [2, 3]:
-					continue
-				draw_rect(Rect2(o + Vector2(i * 12 + 1, 20), Vector2(10, 32)), Color(0.5, 0.36, 0.22))
-		"w":
-			draw_rect(r, Color(0.1, 0.24, 0.4))
-			var up := int(Game.state["lanterns"]) >= 2
+func _view_tiles() -> Rect2i:
+	var x0 := maxi(0, int(cam.x / TILE) - 2)
+	var y0 := maxi(0, int(cam.y / TILE) - 1)
+	var x1 := mini(World.WIDTH - 1, int((cam.x + size.x) / TILE) + 2)
+	var y1 := mini(World.HEIGHT - 1, int((cam.y + size.y) / TILE) + 3)
+	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+func _in_view(r: Rect2) -> bool:
+	return Rect2(cam - Vector2(40, 40), size + Vector2(80, 80)).intersects(r)
+
+func _lanterns() -> int:
+	return int(Game.state["lanterns"])
+
+## Objects on explored tiles in view, back to front. Objects under the fog
+## are never drawn, so the map does not reveal unknown enemies.
+func _objects_to_draw(v: Rect2i) -> Array:
+	var objs: Array = []
+	for o in Game.visible_objects():
+		var p: Vector2i = o["pos"]
+		if v.has_point(p) and Game.is_explored(p):
+			objs.append(o)
+	objs.sort_custom(func(a, b): return a["pos"].y < b["pos"].y)
+	return objs
+
+## Microseconds the last _draw() took, for performance checks.
+var draw_usec := 0
+
+func _draw() -> void:
+	var t0 := Time.get_ticks_usec()
+	var v := _view_tiles()
+	_draw_starfog(v)
+	_draw_bridge()
+	_draw_causeway()
+	_draw_market()
+	_draw_buildings()
+	_draw_harbour_boats()
+	_draw_labels()
+	var objs := _objects_to_draw(v)
+	_draw_reach_hints(objs)
+	for o in objs:
+		_draw_object(o)
+	_draw_beams()
+	_draw_hero()
+	_draw_ambient(v)
+	draw_usec = Time.get_ticks_usec() - t0
+
+# --- Helpers ---
+
+func _soft_at(c: Vector2, size_v: Vector2, col: Color) -> void:
+	draw_texture_rect(MapPaint.soft(), Rect2(c - size_v / 2.0, size_v), false, col)
+
+func _shadow(foot: Vector2, w: float, a: float = 0.45) -> void:
+	_soft_at(foot, Vector2(w, w * 0.32), Color(0, 0, 0, a))
+
+## Draws `tex` standing on `foot`, `h` pixels tall. Returns the drawn rect.
+func _sprite(tex: Texture2D, foot: Vector2, h: float, flip: bool = false, mod: Color = Color.WHITE, shadow: float = 0.45) -> Rect2:
+	if tex == null:
+		return Rect2(foot, Vector2.ZERO)
+	var sz := tex.get_size()
+	var w := h * sz.x / sz.y
+	var r := Rect2(foot.x - w / 2.0, foot.y - h, w, h)
+	if shadow > 0.0:
+		_shadow(foot, w * 0.85, shadow)
+	_tex_rect(tex, r, flip, mod)
+	return r
+
+func _tex_rect(tex: Texture2D, r: Rect2, flip: bool, mod: Color) -> void:
+	if flip:
+		draw_set_transform(Vector2(r.position.x * 2.0 + r.size.x, 0), 0.0, Vector2(-1, 1))
+		draw_texture_rect(tex, r, false, mod)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		draw_texture_rect(tex, r, false, mod)
+
+func _ellipse(c: Vector2, rx: float, ry: float, col: Color, width: float = -1.0) -> void:
+	draw_set_transform(c, 0.0, Vector2(1.0, ry / rx))
+	if width < 0.0:
+		draw_circle(Vector2.ZERO, rx, col)
+	else:
+		draw_arc(Vector2.ZERO, rx, 0.0, TAU, 40, col, width * rx / ry, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+func _flicker(seed_v: float) -> float:
+	return 0.85 + 0.1 * sin(_anim * 7.0 + seed_v) + 0.05 * sin(_anim * 13.0 + seed_v * 3.0)
+
+## A point inside a baked sprite, given as fractions of its rect.
+func _prop_point(pr: Dictionary, fx: float, fy: float) -> Vector2:
+	var r: Rect2 = pr["rect"]
+	if pr["flip"]:
+		fx = 1.0 - fx
+	return r.position + Vector2(fx * r.size.x, fy * r.size.y) - cam
+
+# --- State on the land ---
+
+## Starry fog on the old market road, until the moth opens it.
+func _draw_starfog(v: Rect2i) -> void:
+	if Game.flag("moth"):
+		return
+	for y in range(v.position.y, v.end.y):
+		for x in range(v.position.x, v.end.x):
+			var p := Vector2i(x, y)
+			if World.tile(p) != "f" or not Game.is_explored(p):
+				continue
+			var c := _o(p) + Vector2(TILE, TILE) / 2.0
+			for i in range(5):
+				var off := (Vector2(_hash(x, y, i + 70), _hash(x, y, i + 80)) - Vector2(0.5, 0.5)) * 64.0
+				var breathe := 1.0 + 0.05 * sin(_anim * 0.7 + i * 2.0 + x)
+				var bs := lerpf(96.0, 150.0, _hash(x, y, i + 90)) * breathe
+				_soft_at(c + off, Vector2(bs, bs * 0.9), Color(0.03, 0.035, 0.09, 0.9))
+			_soft_at(c + Vector2(0, -4), Vector2(110, 90), Color(0.18, 0.13, 0.34, 0.3))
+			for i in range(9):
+				var sp := c + (Vector2(_hash(x, y, i + 40), _hash(x, y, i + 50)) - Vector2(0.5, 0.5)) * 76.0
+				var tw := 0.5 + 0.5 * sin(_anim * (1.2 + i * 0.4) + i * 2.1 + x)
+				draw_circle(sp, 0.8 + tw * 1.0, Color(0.82, 0.86, 1.0, 0.4 + 0.55 * tw))
+
+func _draw_bridge() -> void:
+	var b := World.object_by_id("bridge")
+	var cell: Vector2i = b["pos"] if not b.is_empty() else Vector2i(14, 10)
+	if not Game.is_explored(cell):
+		return
+	var c := _o(cell) + Vector2(TILE, TILE) / 2.0
+	if not _in_view(Rect2(c + cam - Vector2(80, 40), Vector2(160, 80))):
+		return
+	var mended := Game.flag("bridge_mended")
+	var x0 := c.x - TILE * 0.62
+	var x1 := c.x + TILE * 0.62
+	var top := c.y - 15.0
+	# Shadow on the water and stone abutments on both banks.
+	_soft_at(Vector2(c.x, c.y + 20), Vector2(TILE * 1.5, 26), Color(0, 0.03, 0.08, 0.45))
+	for sx in [x0 - 6.0, x1 + 6.0]:
+		draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 38)), Color(0.36, 0.33, 0.3))
+		draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 8)), Color(0.55, 0.52, 0.47))
+		draw_rect(Rect2(Vector2(sx - 9, top + 26), Vector2(18, 8)), Color(0.24, 0.22, 0.2))
+	var n := 14
+	var pw := (x1 - x0) / n
+	for i in range(n):
+		var gap := not mended and i >= 5 and i <= 8
+		if gap:
+			continue
+		var shade := 0.85 + 0.25 * _hash(i, 3, 77)
+		var col := Color(0.52, 0.36, 0.2) * shade
+		if mended and i >= 5 and i <= 8:
+			col = Color(0.74, 0.56, 0.34)
+		col.a = 1.0
+		var px := x0 + i * pw
+		var jag := 0.0
+		if not mended and (i == 4 or i == 9):
+			jag = 6.0
+		draw_rect(Rect2(Vector2(px + 0.5, top + jag * 0.5), Vector2(pw - 1.0, 30 - jag)), col)
+		draw_line(Vector2(px + pw - 0.5, top), Vector2(px + pw - 0.5, top + 30), Color(0.2, 0.13, 0.07, 0.8), 1.0)
+	# Rails with posts. A broken bridge loses the middle of both rails.
+	for ry in [top - 2.0, top + 30.0]:
+		if mended:
+			draw_line(Vector2(x0 - 4, ry), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
+		else:
+			draw_line(Vector2(x0 - 4, ry), Vector2(x0 + pw * 4.6, ry + 3), Color(0.3, 0.2, 0.1), 3.5)
+			draw_line(Vector2(x0 + pw * 9.4, ry - 2), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
+		for i in range(0, n + 1, 3):
+			if not mended and i > 4 and i < 9:
+				continue
+			draw_circle(Vector2(x0 + i * pw, ry), 2.8, Color(0.25, 0.16, 0.08))
+	if not mended:
+		# Lost planks drift in the current below the gap.
+		for i in range(2):
+			var drift := Vector2(sin(_anim * 0.8 + i * 2.0) * 3.0, 26 + i * 9 + sin(_anim * 1.3 + i) * 1.5)
+			draw_set_transform(c + drift + Vector2(-6 + i * 12, 0), 0.35 - i * 0.7, Vector2.ONE)
+			draw_rect(Rect2(Vector2(-9, -2.5), Vector2(18, 5)), Color(0.45, 0.3, 0.17, 0.85))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+func _draw_causeway() -> void:
+	var up := _lanterns() >= 2
+	var v := _view_tiles()
+	for y in range(v.position.y, v.end.y):
+		for x in range(v.position.x, v.end.x):
+			if World.tile(Vector2i(x, y)) != "w":
+				continue
+			var p := Vector2i(x, y)
+			if not Game.is_explored(p):
+				continue
+			var o := _o(p)
+			if not _in_view(Rect2(o + cam, Vector2(TILE, TILE))):
+				continue
 			for i in range(3):
-				draw_circle(o + Vector2(14 + i * 22, 36), 10, Color(0.6, 0.6, 0.55) if up else Color(0.2, 0.35, 0.5, 0.6))
-		"h":
-			draw_rect(r, grass)
-			_draw_house(o, p)
-		"H":
-			draw_rect(r, grass)
-			_draw_town(o)
-		_:
-			draw_rect(r, grass)
-			if t == ":":
-				for i in range(5):
-					var fp := o + Vector2(_hash(p.x, p.y, i), _hash(p.x, p.y, i + 3)) * TILE
-					draw_circle(fp, 2.5, [Color(0.95, 0.85, 0.5), Color(0.85, 0.6, 0.9), Color(1, 1, 1)][i % 3])
-			elif _hash(p.x, p.y, 7) > 0.6:
-				var gp := o + Vector2(_hash(p.x, p.y, 8), _hash(p.x, p.y, 9)) * (TILE - 10) + Vector2(5, 5)
-				draw_line(gp, gp + Vector2(-2, -6), Color(0.35, 0.55, 0.3), 1.5)
-				draw_line(gp, gp + Vector2(3, -6), Color(0.35, 0.55, 0.3), 1.5)
+				var sc := o + Vector2(12 + i * 24 + (_hash(x, y, i) - 0.5) * 6, 36 + (_hash(x, y, i + 5) - 0.5) * 10)
+				var rx := 10.0 + _hash(x, y, i + 9) * 3.0
+				if up:
+					_ellipse(sc + Vector2(0, 4), rx + 3, 7, Color(0.85, 0.93, 0.97, 0.55))
+					_ellipse(sc + Vector2(0, 2), rx, 7.5, Color(0.28, 0.27, 0.27))
+					_ellipse(sc, rx, 7, Color(0.62, 0.6, 0.55))
+					_ellipse(sc - Vector2(2, 2), rx * 0.55, 3.5, Color(0.76, 0.74, 0.68))
+				else:
+					_ellipse(sc, rx, 6.5, Color(0.25, 0.4, 0.5, 0.45))
+					var ring := fmod(_anim * 0.5 + i * 0.33 + x * 0.1, 1.0)
+					_ellipse(sc, rx + ring * 8.0, 6.5 + ring * 4.0, Color(0.7, 0.85, 0.95, 0.3 * (1.0 - ring)), 1.2)
 
-func _is_road(p: Vector2i) -> bool:
-	var t := World.tile(p)
-	return t == "=" or t == "b" or (t == "f" and Game.flag("moth")) or t == "w"
+const STALLS := [Vector2(11.55, 19.8), Vector2(12.55, 20.6), Vector2(9.35, 20.65), Vector2(11.6, 17.75)]
+const AWNINGS := [Color(0.85, 0.22, 0.2), Color(0.2, 0.45, 0.75), Color(0.9, 0.7, 0.2), Color(0.3, 0.6, 0.35)]
 
-func _draw_road(p: Vector2i, o: Vector2) -> void:
-	var c := o + Vector2(TILE, TILE) / 2
-	var col := Color(0.62, 0.52, 0.36)
-	draw_circle(c, 13, col)
-	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		if _is_road(p + d) or (World.tile(p + d) == "H"):
-			draw_line(c, c + Vector2(d) * TILE / 2, col, 26.0)
+## Market stalls: folded and grey while the market lantern is dark, open and
+## striped once it burns.
+func _draw_market() -> void:
+	var lit := _lanterns() >= 1
+	for i in range(STALLS.size()):
+		var foot: Vector2 = STALLS[i] * TILE - cam
+		var cell := Vector2i((STALLS[i]).floor())
+		if not Game.is_explored(cell) or not _in_view(Rect2(foot + cam - Vector2(40, 60), Vector2(80, 70))):
+			continue
+		_shadow(foot, 54, 0.4)
+		var wood := Color(0.42, 0.28, 0.16)
+		draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 16)), Color(0.5, 0.35, 0.2))
+		draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 3)), Color(0.62, 0.46, 0.28))
+		draw_line(foot + Vector2(-19, 0), foot + Vector2(-19, -34), wood, 3.0)
+		draw_line(foot + Vector2(19, 0), foot + Vector2(19, -34), wood, 3.0)
+		if lit:
+			var col: Color = AWNINGS[i % AWNINGS.size()]
+			for k in range(6):
+				var x := -24.0 + k * 8.0
+				var c2 := col if k % 2 == 0 else Color(0.96, 0.92, 0.82)
+				draw_colored_polygon(PackedVector2Array([foot + Vector2(x, -36), foot + Vector2(x + 8, -36),
+					foot + Vector2(x + 9, -27), foot + Vector2(x + 1, -27)]), c2)
+			for k in range(6):
+				draw_circle(foot + Vector2(-20 + k * 8, -27), 4.0, AWNINGS[(i + k) % AWNINGS.size()] if k % 2 == 0 else Color(0.96, 0.92, 0.82))
+			var goods := [Color(0.92, 0.45, 0.2), Color(0.85, 0.8, 0.35), Color(0.55, 0.75, 0.3), Color(0.7, 0.35, 0.55)]
+			for k in range(5):
+				draw_circle(foot + Vector2(-14 + k * 7, -19), 3.2, goods[(k + i) % goods.size()])
+		else:
+			draw_colored_polygon(PackedVector2Array([foot + Vector2(-23, -36), foot + Vector2(23, -36),
+				foot + Vector2(21, -30), foot + Vector2(-21, -30)]), Color(0.4, 0.4, 0.45))
+			draw_rect(Rect2(foot + Vector2(-14, -24), Vector2(12, 9)), Color(0.36, 0.26, 0.17))
+			draw_rect(Rect2(foot + Vector2(2, -26), Vector2(10, 11)), Color(0.3, 0.22, 0.15))
+	if lit:
+		# Bunting between two stalls.
+		var a: Vector2 = STALLS[0] * TILE - cam + Vector2(-19, -36)
+		var b: Vector2 = STALLS[3] * TILE - cam + Vector2(-19, -36)
+		if _in_view(Rect2(a + cam, b - a).abs().grow(20)):
+			var mid := (a + b) / 2.0 + Vector2(-14, 0)
+			draw_polyline(PackedVector2Array([a, mid, b]), Color(0.3, 0.22, 0.14), 1.2, true)
+			for k in range(1, 9):
+				var t := k / 9.0
+				var pt := a.lerp(mid, t * 2.0) if t < 0.5 else mid.lerp(b, t * 2.0 - 1.0)
+				draw_colored_polygon(PackedVector2Array([pt + Vector2(-3, 0), pt + Vector2(3, 0), pt + Vector2(0, 6)]), AWNINGS[k % AWNINGS.size()])
 
-func _draw_house(o: Vector2, p: Vector2i) -> void:
-	var base := o + Vector2(14, 30)
-	draw_rect(Rect2(base, Vector2(44, 32)), Color(0.75, 0.68, 0.56))
-	draw_colored_polygon(PackedVector2Array([base + Vector2(-6, 2), base + Vector2(22, -20), base + Vector2(50, 2)]), Color(0.55, 0.25, 0.2))
-	draw_rect(Rect2(base + Vector2(18, 14), Vector2(10, 18)), Color(0.3, 0.2, 0.15))
-	var lit := int(Game.state["lanterns"]) >= 1 and _hash(p.x, p.y, 2) > 0.3
-	draw_rect(Rect2(base + Vector2(5, 8), Vector2(8, 8)), Color(1, 0.8, 0.4) if lit else Color(0.2, 0.22, 0.3))
+## Buildings stay dim until the lantern of their district burns. Once lit they
+## glow, and their chimneys smoke.
+func _draw_buildings() -> void:
+	var lit := _lanterns()
+	for pr in MapPaint.buildings():
+		var r: Rect2 = pr["rect"]
+		if not _in_view(r):
+			continue
+		var cell: Vector2i = pr["cell"]
+		if not Game.is_explored(cell):
+			continue
+		var on := lit >= int(pr["district"])
+		var tex := MapArt.scenery(pr["key"])
+		var sr := Rect2(r.position - cam, r.size)
+		if not on:
+			_tex_rect(tex, sr, pr["flip"], Color(0.07, 0.09, 0.24, 0.55))
+			continue
+		var fl := _flicker(cell.x * 1.3 + cell.y)
+		_soft_at(sr.get_center() + Vector2(0, sr.size.y * 0.15), sr.size * Vector2(1.3, 0.9), Color(1.0, 0.72, 0.35, 0.16 * fl))
+	# The castle shows one beacon on a tower for each lantern relit.
+	var town := _prop_by_kind("town")
+	if not town.is_empty() and Game.is_explored(World.TOWN) and _in_view(town["rect"]):
+		var spots := [Vector2(0.5, 0.12), Vector2(0.2, 0.3), Vector2(0.86, 0.3)]
+		for i in range(3):
+			var sp := _prop_point(town, spots[i].x, spots[i].y)
+			if i < lit:
+				var fl2 := _flicker(i * 2.7)
+				_soft_at(sp, Vector2(46, 46) * fl2, Color(1.0, 0.75, 0.35, 0.55))
+				draw_circle(sp, 4.0, Color(1.0, 0.92, 0.62))
+			else:
+				draw_circle(sp, 3.0, Color(0.35, 0.42, 0.62, 0.9))
 
-func _draw_town(o: Vector2) -> void:
-	var lit := int(Game.state["lanterns"])
-	var c := o + Vector2(TILE / 2, TILE * 0.62)
-	draw_circle(c, 44, Color(1, 0.8, 0.4, 0.08 + 0.06 * lit))
-	draw_rect(Rect2(c + Vector2(-32, -18), Vector2(64, 34)), Color(0.66, 0.6, 0.52))
-	for i in range(3):
-		var tx := c.x - 30 + i * 26
-		draw_rect(Rect2(Vector2(tx, c.y - 40), Vector2(12, 24)), Color(0.72, 0.66, 0.58))
-		draw_colored_polygon(PackedVector2Array([Vector2(tx - 3, c.y - 40), Vector2(tx + 6, c.y - 54), Vector2(tx + 15, c.y - 40)]), Color(0.3, 0.38, 0.6))
-	draw_rect(Rect2(c + Vector2(-8, -2), Vector2(16, 18)), Color(0.3, 0.2, 0.15))
-	for i in range(3):
-		draw_circle(c + Vector2(-22 + i * 22, -8), 3.5, Color(1, 0.82, 0.45) if i < lit + 1 else Color(0.3, 0.35, 0.5))
-	draw_line(c + Vector2(24, -40), c + Vector2(24, -62), Color(0.3, 0.25, 0.2), 2.0)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(24, -62), c + Vector2(40, -56), c + Vector2(24, -50)]), UI.GOLD)
+func _prop_by_kind(kind: String) -> Dictionary:
+	return MapPaint.building(kind)
+
+const MOORINGS := [Vector2(33.55, 12.7), Vector2(34.6, 17.4), Vector2(33.7, 3.4)]
+const HOMECOMING := [Vector2(34.9, 9.3), Vector2(35.2, 14.3), Vector2(34.4, 19.6), Vector2(35.3, 1.8)]
+
+## Boats on the harbour. When the last lantern burns, the families' boats
+## come home and moor along the shore.
+func _draw_harbour_boats() -> void:
+	var tex := MapArt.scenery("boat")
+	var spots: Array = MOORINGS.duplicate()
+	if _lanterns() >= 3:
+		spots.append_array(HOMECOMING)
+	for i in range(spots.size()):
+		var w: Vector2 = spots[i] * TILE
+		var cell := Vector2i((spots[i] as Vector2).floor())
+		if not Game.is_explored(cell) or not _in_view(Rect2(w - Vector2(40, 70), Vector2(80, 80))):
+			continue
+		var bob := sin(_anim * 1.4 + i * 1.9) * 2.0
+		var foot := w - cam + Vector2(0, bob)
+		_ellipse(foot + Vector2(0, -2), 30, 6, Color(0.85, 0.94, 1.0, 0.25), 1.5)
+		_sprite(tex, foot, 58.0, i % 2 == 1, Color.WHITE, 0.0)
+		if i >= MOORINGS.size():
+			var lamp := foot + Vector2(10 if i % 2 == 0 else -10, -38)
+			_soft_at(lamp, Vector2(30, 30), Color(1.0, 0.8, 0.4, 0.5 * _flicker(i)))
+
+## Landmark names under the castle, the market, the mill and the harbour. A
+## small flame appears on the label once its lantern burns.
+func _draw_labels() -> void:
+	var lit := _lanterns()
+	_label("Saltmere", World.TOWN, Vector2(2.55, 8.45), lit >= 1)
+	_label("Market", Vector2i(10, 19), Vector2(10.5, 20.12), lit >= 1)
+	_label("Mill", Vector2i(21, 2), Vector2(21.7, 3.12), lit >= 2)
+	_label("Harbour", Vector2i(32, 6), Vector2(32.35, 7.05), lit >= 3)
+
+func _label(text: String, cell: Vector2i, at: Vector2, flame: bool) -> void:
+	if not Game.is_explored(cell):
+		return
+	var size_px := 15
+	var tw := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+	var w := tw + (34.0 if flame else 20.0)
+	var c := at * TILE - cam
+	var r := Rect2(c - Vector2(w / 2.0, 11), Vector2(w, 22))
+	if not Rect2(Vector2.ZERO, size).grow(40).intersects(r):
+		return
+	draw_rect(Rect2(r.position + Vector2(1.5, 2.5), r.size), Color(0, 0, 0, 0.35))
+	var lx := r.position.x
+	var rx := r.end.x
+	var y0 := r.position.y
+	var tail := Color(0.7, 0.58, 0.38)
+	draw_colored_polygon(PackedVector2Array([Vector2(lx - 10, y0 + 4), Vector2(lx + 4, y0 + 4), Vector2(lx + 4, y0 + 20), Vector2(lx - 10, y0 + 20), Vector2(lx - 5, y0 + 12)]), tail)
+	draw_colored_polygon(PackedVector2Array([Vector2(rx + 10, y0 + 4), Vector2(rx + 10, y0 + 20), Vector2(rx - 4, y0 + 20), Vector2(rx - 4, y0 + 4), Vector2(rx + 5, y0 + 12)]), tail)
+	draw_rect(r, Color(0.94, 0.87, 0.7))
+	draw_rect(r, Color(0.55, 0.4, 0.22), false, 1.5)
+	var tx := r.position.x + (24.0 if flame else 10.0)
+	draw_string(_font, Vector2(tx, r.position.y + 16.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, Color(0.27, 0.17, 0.08))
+	if flame:
+		var fp := r.position + Vector2(13, 11)
+		_soft_at(fp, Vector2(22, 22), Color(1.0, 0.7, 0.3, 0.7 * _flicker(tw)))
+		draw_colored_polygon(PackedVector2Array([fp + Vector2(0, -6), fp + Vector2(3.5, 1), fp + Vector2(0, 4), fp + Vector2(-3.5, 1)]), Color(1.0, 0.78, 0.3))
+
+# --- Objects ---
+
+## A gold ring under each object next to the hero: one tap uses it.
+func _draw_reach_hints(objs: Array) -> void:
+	if walking:
+		return
+	var hero := Game.hero_pos()
+	var pulse := 0.5 + 0.5 * sin(_anim * 3.0)
+	for o in objs:
+		if o["type"] in ["prints", "bridge", "town"]:
+			continue
+		var p: Vector2i = o["pos"]
+		if absi(p.x - hero.x) > 1 or absi(p.y - hero.y) > 1:
+			continue
+		var foot := _o(p) + Vector2(TILE / 2.0, TILE * 0.82)
+		_ellipse(foot, 30, 11, Color(0.08, 0.05, 0.0, 0.35), 4.0)
+		_ellipse(foot, 30, 11, Color(1.0, 0.85, 0.45, 0.55 + 0.35 * pulse), 2.0)
 
 func _draw_object(o: Dictionary) -> void:
 	var p: Vector2i = o["pos"]
-	var c := _o(p) + Vector2(TILE, TILE) / 2
+	var c := _o(p) + Vector2(TILE, TILE) / 2.0
+	var foot := c + Vector2(0, 26)
 	match o["type"]:
 		"candle":
 			var done: bool = Game.flag("memory_" + o["id"])
-			var glow := 0.6 + 0.4 * sin(_time * 3.0 + p.x)
-			draw_circle(c + Vector2(0, -6), 18, Color(0.5, 0.75, 1.0, 0.18 * glow))
-			draw_rect(Rect2(c + Vector2(-5, 0), Vector2(10, 18)), Color(0.92, 0.9, 0.82))
-			draw_circle(c + Vector2(0, -6), 6, Color(1, 0.8, 0.4) if done else Color(0.55, 0.8, 1.0))
+			var r := _sprite(MapArt.scenery("candle"), foot, 46.0)
+			var flame := r.position + Vector2(r.size.x * 0.45, r.size.y * 0.1)
+			var glow := 0.7 + 0.3 * sin(_anim * 3.0 + p.x)
+			if done:
+				_soft_at(flame, Vector2(44, 44) * glow, Color(1.0, 0.75, 0.3, 0.6))
+				draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -9), flame + Vector2(4.5, 1), flame + Vector2(0, 5), flame + Vector2(-4.5, 1)]), Color(1.0, 0.8, 0.35))
+				draw_circle(flame + Vector2(0, 1), 2.2, Color(1, 0.97, 0.8))
+			else:
+				_soft_at(flame, Vector2(48, 48) * glow, Color(0.45, 0.7, 1.0, 0.55))
 		"prints":
 			for i in range(3):
-				var fp := c + Vector2(-14 + i * 14, 8 - i * 8)
-				draw_circle(fp, 4, Color(0.7, 0.85, 1.0, 0.7))
-				draw_circle(fp + Vector2(5, 4), 3, Color(0.7, 0.85, 1.0, 0.6))
-		"guard", "lantern", "moth", "recruit", "ferryman":
-			_draw_figure(o, c)
+				var fp := c + Vector2(-16 + i * 15, 10 - i * 9)
+				_soft_at(fp, Vector2(18, 14), Color(0.55, 0.8, 1.0, 0.35))
+				_ellipse(fp, 3.2, 5.0, Color(0.78, 0.9, 1.0, 0.85))
+				_ellipse(fp + Vector2(6, 5), 2.8, 4.4, Color(0.78, 0.9, 1.0, 0.7))
+		"guard":
+			_draw_guard(o, c)
+		"lantern":
+			_draw_lantern(o, c)
+		"moth":
+			var hover := c + Vector2(0, sin(_anim * 2.0) * 4.0 - 6)
+			_shadow(foot, 34, 0.3)
+			_soft_at(hover, Vector2(84, 84), Color(0.55, 0.8, 1.0, 0.4))
+			_sprite(MapArt.troop("moth_swarm"), hover + Vector2(0, 30), 62.0, false, Color.WHITE, 0.0)
+		"recruit", "ferryman":
+			_draw_person(o, c)
 		"chest":
-			draw_rect(Rect2(c + Vector2(-20, -8), Vector2(40, 26)), Color(0.45, 0.28, 0.14))
-			draw_rect(Rect2(c + Vector2(-20, -14), Vector2(40, 10)), Color(0.55, 0.34, 0.16))
-			draw_rect(Rect2(c + Vector2(-4, -6), Vector2(8, 10)), UI.GOLD)
+			_sprite(MapArt.scenery("chest"), foot, 44.0)
+			_sparkle(c + Vector2(4, -14), p.x)
 		"gold":
-			for i in range(5):
-				draw_circle(c + Vector2(-12 + (i % 3) * 12, 6 - (i / 3) * 9), 8, UI.GOLD.darkened(0.1 * (i % 2)))
-			draw_circle(c + Vector2(6, -14), 3, Color(1, 1, 0.8, 0.5 + 0.5 * sin(_time * 4)))
+			_sprite(MapArt.scenery("gold"), foot, 38.0)
+			_sparkle(c + Vector2(-8, -6), p.y)
 		"scholar":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-26, 22), c + Vector2(0, -26), c + Vector2(26, 22)]), Color(0.55, 0.45, 0.7))
-			draw_rect(Rect2(c + Vector2(-6, 4), Vector2(12, 18)), Color(0.2, 0.15, 0.25))
-			draw_circle(c + Vector2(0, -30), 4, UI.GOLD)
+			_sprite(MapArt.scenery("scholar"), foot, 66.0)
 		"waypoint":
-			draw_line(c + Vector2(0, 26), c + Vector2(0, -28), Color(0.4, 0.3, 0.2), 4.0)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(2, -28), c + Vector2(28, -20), c + Vector2(2, -12)]), Color(0.2, 0.55, 0.55))
-			draw_circle(c + Vector2(-8, -6), 6, UI.GOLD)
+			_sprite(MapArt.scenery("waypoint"), foot, 70.0, true)
 		"well":
-			draw_circle(c, 20, Color(0.5, 0.5, 0.55))
-			draw_circle(c, 13, Color(0.25, 0.45, 0.7))
+			_sprite(MapArt.scenery("well"), foot, 60.0)
+			if int(Game.state["well_day"]) != int(Game.state["day"]):
+				_sparkle(c + Vector2(0, 4), 3.0, Color(0.6, 0.85, 1.0))
 		"mine":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 24), c + Vector2(0, -24), c + Vector2(30, 24)]), Color(0.42, 0.38, 0.35))
-			draw_circle(c + Vector2(0, 14), 12, Color(0.1, 0.08, 0.08))
+			var mr := _sprite(MapArt.scenery("mine"), foot, 56.0)
 			if Game.state["done"].has(o["id"]):
-				draw_line(c + Vector2(20, 10), c + Vector2(20, -24), Color(0.3, 0.25, 0.2), 2.0)
-				draw_colored_polygon(PackedVector2Array([c + Vector2(20, -24), c + Vector2(34, -19), c + Vector2(20, -14)]), UI.GOLD)
+				var pole := Vector2(mr.end.x - 8, mr.position.y + 6)
+				draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
+				var wave := sin(_anim * 4.0) * 2.0
+				draw_colored_polygon(PackedVector2Array([pole + Vector2(1, -16), pole + Vector2(18, -11 + wave), pole + Vector2(1, -5)]), UI.GOLD)
 		"shrine":
-			for i in range(4):
-				var a := TAU * i / 4.0 + 0.4
-				draw_rect(Rect2(c + Vector2(cos(a), sin(a) * 0.6) * 22 + Vector2(-5, -18), Vector2(10, 22)), Color(0.55, 0.55, 0.6))
-			draw_circle(c, 5, Color(0.6, 0.9, 1.0, 0.5 + 0.5 * sin(_time * 2)))
+			var pulse := 0.5 + 0.5 * sin(_anim * 2.0)
+			_soft_at(c + Vector2(0, -6), Vector2(80, 70), Color(0.45, 0.8, 1.0, 0.18 + 0.15 * pulse))
+			_sprite(MapArt.scenery("shrine"), foot, 56.0)
 		"artifact":
-			draw_circle(c, 18, Color(1, 0.85, 0.5, 0.15 + 0.1 * sin(_time * 3)))
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -16), c + Vector2(12, 0), c + Vector2(0, 16), c + Vector2(-12, 0)]), Color(0.6, 0.85, 1.0))
+			_shadow(foot, 26, 0.35)
+			var hov := sin(_anim * 2.2) * 3.0
+			var g := c + Vector2(0, -4 + hov)
+			_soft_at(g, Vector2(54, 54), Color(1.0, 0.85, 0.5, 0.35 + 0.15 * sin(_anim * 3.0)))
+			draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2)]), Color(0.45, 0.75, 1.0))
+			draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, -2)]), Color(0.75, 0.92, 1.0))
+			draw_polyline(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2), g + Vector2(0, -15)]), Color(0.1, 0.2, 0.4), 1.5, true)
+			_sparkle(g + Vector2(8, -12), p.x)
 		"sign":
-			draw_line(c + Vector2(0, 24), c + Vector2(0, -6), Color(0.4, 0.3, 0.2), 4.0)
-			draw_rect(Rect2(c + Vector2(-22, -24), Vector2(44, 20)), Color(0.55, 0.42, 0.26))
-		"bridge":
+			_draw_sign(c)
+		"bridge", "town":
 			pass
 
-func _draw_figure(o: Dictionary, c: Vector2) -> void:
-	var tex: Texture2D = null
-	var h := 62.0
-	match o["type"]:
-		"guard":
-			tex = UIArt.troop(o["army"][0]["type"])
-		"lantern":
-			var lit := int(Game.state["lanterns"]) >= int(o["lantern"])
-			draw_circle(c + Vector2(0, -20), 40 if lit else 22, Color(1, 0.8, 0.4, 0.22) if lit else Color(0.4, 0.6, 1.0, 0.08))
-			draw_line(c + Vector2(0, 30), c + Vector2(0, -12), Color(0.25, 0.22, 0.2), 5.0)
-			draw_rect(Rect2(c + Vector2(-11, -34), Vector2(22, 24)), Color(0.2, 0.18, 0.15))
-			draw_rect(Rect2(c + Vector2(-7, -30), Vector2(14, 16)), Color(1, 0.82, 0.4) if lit else Color(0.15, 0.2, 0.3))
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-13, -34), c + Vector2(0, -44), c + Vector2(13, -34)]), Color(0.25, 0.22, 0.2))
-			if not lit:
-				tex = UIArt.troop(o["army"][0]["type"])
-				c += Vector2(22, 8)
-				h = 46.0
-		"moth":
-			tex = UIArt.troop("moth_swarm")
-			c += Vector2(0, sin(_time * 2.0) * 4.0)
-			draw_circle(c, 30, Color(0.6, 0.85, 1.0, 0.15))
-		"recruit", "ferryman":
-			var who: String = o["companion"] if o["type"] == "recruit" else "callum"
-			if o["type"] == "ferryman":
-				draw_colored_polygon(PackedVector2Array([c + Vector2(20, 4), c + Vector2(80, 4), c + Vector2(70, 22), c + Vector2(30, 22)]), Color(0.4, 0.28, 0.18))
-				draw_line(c + Vector2(50, 4), c + Vector2(50, -36), Color(0.35, 0.25, 0.15), 3.0)
-				draw_circle(c + Vector2(50, -38), 5, Color(0.55, 0.8, 1.0))
-			var ptex: Texture2D = UIArt.portrait(who)
-			if ptex:
-				draw_circle(c, 29, UI.GOLD)
-				draw_texture_rect(ptex, Rect2(c - Vector2(26, 26), Vector2(52, 52)), false)
-			return
+func _sparkle(at: Vector2, seed_v: float, col: Color = Color(1, 0.97, 0.8)) -> void:
+	var t := fmod(_anim * 0.7 + seed_v * 0.37, 1.0)
+	var s := sin(t * PI)
+	if s < 0.05:
+		return
+	var l := 7.0 * s
+	draw_line(at - Vector2(l, 0), at + Vector2(l, 0), Color(col, 0.9 * s), 1.5)
+	draw_line(at - Vector2(0, l), at + Vector2(0, l), Color(col, 0.9 * s), 1.5)
+	draw_circle(at, 1.8 * s, Color(col, s))
+
+func _draw_guard(o: Dictionary, c: Vector2) -> void:
+	var kind: String = o["army"][0]["type"]
+	var flying := kind in ["fog_wisp", "storm_spirit", "dusk_moth", "moth_swarm"]
+	var foot := c + Vector2(0, 26)
+	var lift := (sin(_anim * 2.0 + c.x) * 3.0 - 4.0) if flying else 0.0
+	_soft_at(foot, Vector2(70, 26), Color(0.55, 0.05, 0.02, 0.35))
+	_shadow(foot, 46, 0.45)
+	_sprite(MapArt.troop(kind), foot + Vector2(0, lift), 70.0, true, Color.WHITE, 0.0)
+
+func _draw_lantern(o: Dictionary, c: Vector2) -> void:
+	var lit := _lanterns() >= int(o["lantern"])
+	var foot := c + Vector2(-6, 26)
+	var tex := MapArt.scenery("lantern")
+	if lit:
+		var fl := _flicker(c.x)
+		_soft_at(foot + Vector2(8, -4), Vector2(190, 74), Color(1.0, 0.75, 0.35, 0.38 * fl))
+		var r := _sprite(tex, foot, 80.0)
+		var head := r.position + Vector2(r.size.x * 0.69, r.size.y * 0.44)
+		_soft_at(head, Vector2(170, 170) * fl, Color(1.0, 0.76, 0.36, 0.5))
+		_soft_at(head, Vector2(44, 44), Color(1.0, 0.96, 0.75, 0.9))
+	else:
+		var r2 := _sprite(tex, foot, 80.0, false, Color(0.5, 0.56, 0.72))
+		var head2 := r2.position + Vector2(r2.size.x * 0.69, r2.size.y * 0.44)
+		_soft_at(head2, Vector2(30, 30), Color(0.4, 0.55, 0.9, 0.25))
+		var kind: String = o["army"][0]["type"]
+		_soft_at(c + Vector2(24, 30), Vector2(56, 22), Color(0.55, 0.05, 0.02, 0.3))
+		_sprite(MapArt.troop(kind), c + Vector2(24, 32), 52.0, true)
+
+## A companion or Old Callum: a framed portrait on a post, so faces read at
+## phone size. Callum's boat waits on the water beside him.
+func _draw_person(o: Dictionary, c: Vector2) -> void:
+	var who: String = o["companion"] if o["type"] == "recruit" else "callum"
+	if o["type"] == "ferryman":
+		var bob := sin(_anim * 1.3) * 2.0
+		var bf := c + Vector2(66, 30 + bob)
+		_ellipse(bf + Vector2(0, -2), 32, 6, Color(0.85, 0.94, 1.0, 0.3), 1.5)
+		_sprite(MapArt.scenery("boat"), bf, 64.0, false, Color.WHITE, 0.0)
+		var lamp := bf + Vector2(-4, -50)
+		_soft_at(lamp, Vector2(34, 34), Color(0.5, 0.75, 1.0, 0.6 * _flicker(3.0)))
+	var foot := c + Vector2(0, 26)
+	_shadow(foot, 40, 0.45)
+	draw_line(foot, c + Vector2(0, 4), Color(0.3, 0.2, 0.12), 4.0)
+	var head := c + Vector2(0, -8)
+	draw_circle(head + Vector2(1.5, 2.5), 28, Color(0, 0, 0, 0.35))
+	draw_circle(head, 28, UI.GOLD.darkened(0.35))
+	draw_circle(head, 26, UI.GOLD)
+	var tex := MapArt.portrait(who)
 	if tex:
-		var sz := tex.get_size()
-		var w := h * sz.x / sz.y
-		draw_texture_rect(tex, Rect2(c + Vector2(-w / 2, -h + 24), Vector2(w, h)), false)
+		draw_texture_rect(tex, Rect2(head - Vector2(23, 23), Vector2(46, 46)), false)
+	draw_arc(head, 23.5, 0, TAU, 40, Color(0.3, 0.2, 0.08, 0.8), 1.5, true)
+
+func _draw_sign(c: Vector2) -> void:
+	var foot := c + Vector2(0, 26)
+	_shadow(foot, 34, 0.4)
+	draw_line(foot, foot + Vector2(0, -44), Color(0.18, 0.11, 0.05), 6.0)
+	draw_line(foot, foot + Vector2(0, -44), Color(0.42, 0.29, 0.16), 4.0)
+	var b := foot + Vector2(-24, -50)
+	var board := PackedVector2Array([b, b + Vector2(42, 0), b + Vector2(52, 10), b + Vector2(42, 20), b + Vector2(0, 20)])
+	draw_colored_polygon(board, Color(0.62, 0.46, 0.27))
+	draw_polyline(board + PackedVector2Array([b]), Color(0.25, 0.15, 0.07), 2.0, true)
+	for i in range(3):
+		draw_line(b + Vector2(6, 6 + i * 4.5), b + Vector2(32 - i * 6, 6 + i * 4.5), Color(0.25, 0.15, 0.07, 0.8), 1.5)
+
+## Light beams from the mill and the lighthouse once their lanterns burn.
+func _draw_beams() -> void:
+	var lit := _lanterns()
+	for kind in ["mill", "lighthouse"]:
+		var pr := _prop_by_kind(kind)
+		if pr.is_empty() or lit < int(pr["district"]):
+			continue
+		if not Game.is_explored(pr["cell"]):
+			continue
+		var r: Rect2 = pr["rect"]
+		var src := _prop_point(pr, 0.4 if kind == "lighthouse" else 0.55, 0.15 if kind == "lighthouse" else 0.5)
+		if not Rect2(Vector2.ZERO, size).grow(300).has_point(src):
+			continue
+		var base_angle := 0.25 if kind == "mill" else PI * 0.95
+		var ang := base_angle + sin(_anim * 0.35) * 0.45
+		var dir := Vector2.from_angle(ang)
+		var side := Vector2(-dir.y, dir.x)
+		var reach := 320.0
+		var cols := PackedColorArray([Color(1, 0.88, 0.55, 0.32), Color(1, 0.88, 0.55, 0.0), Color(1, 0.88, 0.55, 0.0)])
+		draw_polygon(PackedVector2Array([src, src + dir * reach + side * 46.0, src + dir * reach - side * 46.0]), cols)
+		_soft_at(src, Vector2(70, 70) * _flicker(r.position.x), Color(1.0, 0.85, 0.5, 0.6))
+
+# --- Hero, path and ambience ---
 
 func _draw_hero() -> void:
 	var c := hero_px - cam
-	draw_circle(c + Vector2(0, 22), 22, Color(0, 0, 0, 0.3))
-	draw_circle(c, 31, Color(1, 0.8, 0.4, 0.2 + 0.08 * sin(_time * 3)))
-	draw_circle(c, 28, UI.GOLD)
-	var tex: Texture2D = UIArt.portrait(Game.state["hero"]["class"])
+	var foot := c + Vector2(0, 24)
+	var bob := 0.0
+	if walking and not _still():
+		bob = -absf(sin(_time * 13.0)) * 3.0
+	var pulse := 0.5 + 0.5 * sin(_anim * 2.5)
+	_ellipse(foot, 34, 13, Color(0.95, 0.75, 0.3, 0.16 + 0.08 * pulse))
+	_ellipse(foot, 34, 13, Color(0.1, 0.06, 0.0, 0.5), 4.5)
+	_ellipse(foot, 34, 13, UI.GOLD, 2.5)
+	_shadow(foot, 58, 0.5)
+	var tex := MapArt.scenery(String(Game.state["hero"]["class"]))
 	if tex:
-		draw_texture_rect(tex, Rect2(c - Vector2(25, 25), Vector2(50, 50)), false)
-	draw_line(c + Vector2(22, -10), c + Vector2(22, -46), Color(0.35, 0.25, 0.15), 3.0)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(23, -46), c + Vector2(44, -40), c + Vector2(23, -32)]), Color(0.18, 0.55, 0.55))
+		_sprite(tex, foot + Vector2(0, bob), 88.0, _facing < 0.0, Color.WHITE, 0.0)
+	else:
+		var face := MapArt.portrait(Game.state["hero"]["class"])
+		draw_circle(c, 28, UI.GOLD)
+		if face:
+			draw_texture_rect(face, Rect2(c - Vector2(25, 25), Vector2(50, 50)), false)
 	if Game.flag("moth"):
-		var mp := c + Vector2(-30 + sin(_time * 2.2) * 6, -30 + cos(_time * 3.1) * 4)
-		draw_circle(mp, 7, Color(0.6, 0.85, 1.0, 0.35))
-		draw_circle(mp, 3, Color(0.8, 0.95, 1.0))
+		var mp := c + Vector2(-34 + sin(_anim * 2.2) * 6, -46 + cos(_anim * 3.1) * 4)
+		_soft_at(mp, Vector2(30, 30), Color(0.6, 0.85, 1.0, 0.55))
+		draw_circle(mp, 3, Color(0.85, 0.96, 1.0))
 
-func _draw_preview() -> void:
+func _update_dust(delta: float, still: bool) -> void:
+	for d in _dust:
+		d["t"] += delta
+	while not _dust.is_empty() and _dust[0]["t"] > 0.6:
+		_dust.pop_front()
+	if walking and not still:
+		_dust_t += delta
+		if _dust_t > 0.07:
+			_dust_t = 0.0
+			_dust.append({"p": hero_px + Vector2(randf_range(-12, 12) - _facing * 14.0, 26), "t": 0.0})
+
+## The path preview draws above the fog, because the hero may walk into it.
+## Arrows show the route. Green steps are reachable today, red ones are not.
+func _draw_preview(ci: CanvasItem) -> void:
 	if preview.is_empty():
 		return
 	var mp: int = Game.state["hero"]["mp"]
 	var path: Array = preview["path"]
 	var costs: Array = preview["costs"]
+	var prev := _center(Game.hero_pos())
+	var outline := Color(0.05, 0.05, 0.03, 0.8)
 	for i in range(path.size()):
-		var c := _o(path[i]) + Vector2(TILE, TILE) / 2
+		var w := _center(path[i])
+		var c := w - cam
 		var ok: bool = int(costs[i]) <= mp
 		var col := UI.GREEN if ok else UI.RED
+		var nxt := _center(path[i + 1]) if i + 1 < path.size() else w + (w - prev)
+		var dir := (nxt - prev).normalized()
+		var side := Vector2(-dir.y, dir.x)
 		if i == path.size() - 1:
-			draw_arc(c, 16, 0, TAU, 24, col, 4.0)
-			draw_circle(c, 6, col)
+			ci.draw_set_transform(c + Vector2(0, 10), 0.0, Vector2(1.0, 0.45))
+			ci.draw_arc(Vector2.ZERO, 20, 0, TAU, 32, Color(0, 0, 0, 0.5), 10.0, true)
+			ci.draw_arc(Vector2.ZERO, 20, 0, TAU, 32, col, 6.0, true)
+			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			ci.draw_line(c + Vector2(-7, 3), c + Vector2(7, 17), Color(0, 0, 0, 0.6), 6.0)
+			ci.draw_line(c + Vector2(7, 3), c + Vector2(-7, 17), Color(0, 0, 0, 0.6), 6.0)
+			ci.draw_line(c + Vector2(-7, 3), c + Vector2(7, 17), col, 3.5)
+			ci.draw_line(c + Vector2(7, 3), c + Vector2(-7, 17), col, 3.5)
 		else:
-			draw_circle(c, 6, col)
+			var arrow := PackedVector2Array([c + dir * 14, c - dir * 9 + side * 12, c - dir * 3, c - dir * 9 - side * 12])
+			ci.draw_colored_polygon(arrow, col)
+			ci.draw_polyline(arrow + PackedVector2Array([arrow[0]]), outline, 2.0, true)
+		prev = w
 	if preview_goal.x >= 0:
-		var gc := _o(preview_goal) + Vector2(TILE, TILE) / 2
-		draw_arc(gc, 30, 0, TAU, 32, Color(1, 1, 1, 0.6), 2.0)
+		var gc := _o(preview_goal) + Vector2(TILE, TILE) / 2.0
+		ci.draw_arc(gc, 31, 0, TAU, 40, Color(0, 0, 0, 0.35), 4.0, true)
+		ci.draw_arc(gc, 31, 0, TAU, 40, Color(1, 1, 1, 0.7), 2.0, true)
 
-func _draw_fog(p: Vector2i) -> void:
-	if Game.is_explored(p):
-		# Soften the edge next to unexplored tiles.
-		var edge := 0
-		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			if not Game.is_explored(p + d) and (p + d).x >= 0 and (p + d).y >= 0 and (p + d).x < World.WIDTH and (p + d).y < World.HEIGHT:
-				edge += 1
-		if edge > 0:
-			draw_rect(Rect2(_o(p), Vector2(TILE, TILE)), Color(0.06, 0.07, 0.16, 0.18 * edge))
-		return
-	var o := _o(p)
-	draw_rect(Rect2(o, Vector2(TILE, TILE)), Color(0.07, 0.08, 0.17, 0.97))
-	for i in range(2):
-		var sp := o + Vector2(_hash(p.x, p.y, i + 20), _hash(p.x, p.y, i + 30)) * TILE
-		draw_circle(sp, 1.2, Color(0.75, 0.8, 1.0, 0.25 + 0.2 * sin(_time + i + p.y)))
+func _draw_ambient(v: Rect2i) -> void:
+	for d in _dust:
+		var k: float = d["t"] / 0.6
+		draw_circle(d["p"] - cam + Vector2(0, -k * 8.0), 4.0 + k * 9.0, Color(0.78, 0.7, 0.52, 0.32 * (1.0 - k)))
+	var lit := _lanterns()
+	# Chimney smoke from lit houses.
+	var smokes := 0
+	for pr in MapPaint.buildings():
+		if pr["kind"] != "house" or lit < int(pr["district"]) or smokes >= 10:
+			continue
+		var r: Rect2 = pr["rect"]
+		if not _in_view(r) or not Game.is_explored(pr["cell"]):
+			continue
+		smokes += 1
+		var top := _prop_point(pr, 0.36 if pr["key"] == "cottage" else 0.34, 0.08)
+		for i in range(4):
+			var t := fmod(_anim * 0.28 + i * 0.25 + r.position.x * 0.01, 1.0)
+			var sp := top + Vector2(sin(t * 4.0 + i) * 4.0 + t * 10.0, -t * 38.0)
+			draw_circle(sp, 3.0 + t * 7.0, Color(0.85, 0.85, 0.88, 0.32 * (1.0 - t)))
+	# Fireflies round lit lanterns, butterflies over flower meadows.
+	for o in Game.visible_objects():
+		if o["type"] != "lantern" or lit < int(o["lantern"]):
+			continue
+		var p: Vector2i = o["pos"]
+		if not v.has_point(p) or not Game.is_explored(p):
+			continue
+		var c := _o(p) + Vector2(TILE / 2.0, TILE / 2.0 - 10)
+		for i in range(6):
+			var a := _anim * (0.5 + i * 0.13) + i * 1.7
+			var fp := c + Vector2(cos(a) * (28 + i * 5), sin(a * 1.3) * 18 - 6)
+			var tw := 0.5 + 0.5 * sin(_anim * 5.0 + i * 2.3)
+			_soft_at(fp, Vector2(10, 10), Color(1.0, 0.9, 0.5, 0.6 * tw))
+			draw_circle(fp, 1.2, Color(1.0, 0.95, 0.7, tw))
+	for y in range(v.position.y, v.end.y):
+		for x in range(v.position.x, v.end.x):
+			if World.tile(Vector2i(x, y)) != ":" or _hash(x, y, 60) > 0.55 or not Game.is_explored(Vector2i(x, y)):
+				continue
+			var base := _o(Vector2i(x, y)) + Vector2(36, 30)
+			var a2 := _anim * (0.35 + _hash(x, y, 61) * 0.3) + x
+			var bp := base + Vector2(cos(a2) * 22.0, sin(a2 * 1.7) * 12.0 - 8.0)
+			var flap := absf(sin(_anim * 14.0 + x)) * 4.0 + 1.0
+			var bc: Color = [Color(1, 0.98, 0.9), Color(1, 0.82, 0.3), Color(0.95, 0.55, 0.3)][int(_hash(x, y, 62) * 3.0)]
+			draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(-flap, -3), bp + Vector2(-flap, 2)]), bc)
+			draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(flap, -3), bp + Vector2(flap, 2)]), bc)
 
 ## The objective glows through the fog: it shows where, not what guards it.
 func _draw_objective() -> void:
@@ -451,13 +989,24 @@ func _draw_objective() -> void:
 		return
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]
-	var c := _o(p) + Vector2(TILE, TILE) / 2
-	var pulse := 0.5 + 0.5 * sin(_time * 2.5)
-	var rect := Rect2(Vector2(30, 30), size - Vector2(60, 60))
+	var c := _o(p) + Vector2(TILE, TILE) / 2.0
+	var pulse := 0.5 + 0.5 * sin(_anim * 2.5)
+	# The inset keeps the edge arrow clear of the objective and info bars.
+	var rect := Rect2(Vector2(34, 84), size - Vector2(68, 168))
+	var ci := _top
 	if rect.has_point(c):
-		draw_arc(c, 34 + pulse * 6, 0, TAU, 40, Color(1, 0.82, 0.4, 0.5 + 0.4 * pulse), 3.0)
-		draw_circle(c + Vector2(0, -46 - pulse * 4), 6, UI.GOLD)
-		draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -40 - pulse * 4), c + Vector2(8, -40 - pulse * 4), c + Vector2(0, -28 - pulse * 4)]), UI.GOLD)
+		var foot := c + Vector2(0, 22)
+		ci.draw_texture_rect(MapPaint.soft(), Rect2(c.x - 22, c.y - 150, 44, 190), false, Color(1.0, 0.85, 0.45, 0.22 + 0.12 * pulse))
+		ci.draw_texture_rect(MapPaint.soft(), Rect2(c.x - 8, c.y - 120, 16, 150), false, Color(1.0, 0.95, 0.75, 0.3))
+		ci.draw_set_transform(foot, 0.0, Vector2(1.0, 0.4))
+		ci.draw_arc(Vector2.ZERO, 34 + pulse * 6, 0, TAU, 40, Color(0.1, 0.06, 0.0, 0.4), 9.0, true)
+		ci.draw_arc(Vector2.ZERO, 34 + pulse * 6, 0, TAU, 40, Color(1, 0.82, 0.4, 0.55 + 0.4 * pulse), 5.0, true)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var m := c + Vector2(0, -62 - pulse * 5)
+		var gem := PackedVector2Array([m + Vector2(0, -12), m + Vector2(9, 0), m + Vector2(0, 14), m + Vector2(-9, 0)])
+		ci.draw_colored_polygon(gem, UI.GOLD)
+		ci.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -12), m + Vector2(9, 0), m + Vector2(0, 0)]), Color(1, 0.93, 0.7))
+		ci.draw_polyline(gem + PackedVector2Array([gem[0]]), Color(0.25, 0.15, 0.02), 2.0, true)
 	else:
 		# Point at an off-screen objective from the edge of the view.
 		var centre := size / 2
@@ -469,4 +1018,7 @@ func _draw_objective() -> void:
 			t = minf(t, absf((rect.size.y / 2) / dir.y))
 		var at := centre + dir * t
 		var side := Vector2(-dir.y, dir.x)
-		draw_colored_polygon(PackedVector2Array([at + dir * 18, at - dir * 10 + side * 12, at - dir * 10 - side * 12]), Color(1, 0.82, 0.4, 0.7 + 0.3 * pulse))
+		var arrow := PackedVector2Array([at + dir * 20, at - dir * 10 + side * 14, at - dir * 4, at - dir * 10 - side * 14])
+		ci.draw_texture_rect(MapPaint.soft(), Rect2(at - Vector2(30, 30), Vector2(60, 60)), false, Color(1.0, 0.8, 0.4, 0.3 + 0.2 * pulse))
+		ci.draw_colored_polygon(arrow, Color(1, 0.82, 0.4, 0.8 + 0.2 * pulse))
+		ci.draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(0.2, 0.12, 0.02, 0.9), 2.0, true)

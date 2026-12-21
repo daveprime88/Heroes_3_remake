@@ -5,34 +5,80 @@ extends Control
 ## counter-strike. A second tap on the same place confirms. While events play, a tap
 ## finishes the animation up to the next decision and is then discarded, so it
 ## can never issue an order.
+##
+## Everything drawn here is cosmetic. The rules decide every number before the
+## animation starts, so playback speed, reduced motion and a skip change only
+## what the player sees, never the result.
 
 signal done(result: Dictionary)
 
 const UIArt := preload("res://assets/art/art.gd")
+const FX := preload("res://ui/battle_fx.gd")
 const R := 50.0
 const STEP_TIME := 0.09
+
+## How each creature fights on screen. `scale` sizes the art, `hit` picks the
+## impact effect, `shot` the projectile and `tint` the colour of its effects.
+## `lunge` is how far a melee blow travels in pixels. A spirit hovers and
+## dissolves when it falls, where a body topples.
+const LOOK := {
+	"quay_guard": {"scale": 1.0, "hit": "thrust", "tint": Color(1.0, 0.92, 0.7), "lunge": 20.0},
+	"briar_scout": {"scale": 0.97, "hit": "thrust", "shot": "arrow", "tint": Color(0.85, 1.0, 0.7), "lunge": 14.0},
+	"hillrunner": {"scale": 1.06, "hit": "slash", "tint": Color(1.0, 0.96, 0.85), "lunge": 32.0},
+	"bell_warden": {"scale": 1.1, "hit": "slam", "tint": Color(1.0, 0.82, 0.4), "lunge": 14.0, "heavy": true},
+	"moth_swarm": {"scale": 0.95, "hit": "dust", "tint": Color(1.0, 0.9, 0.55), "lunge": 22.0, "spirit": true},
+	"fog_wisp": {"scale": 0.92, "hit": "mist", "tint": Color(0.72, 0.95, 1.0), "lunge": 22.0, "spirit": true},
+	"coal_sprite": {"scale": 0.9, "hit": "claw", "shot": "ember", "tint": Color(1.0, 0.6, 0.25), "lunge": 16.0},
+	"dusk_moth": {"scale": 0.98, "hit": "claw", "tint": Color(0.82, 0.5, 1.0), "lunge": 24.0, "spirit": true},
+	"reed_drake": {"scale": 1.05, "hit": "claw", "tint": Color(0.62, 0.92, 0.4), "lunge": 22.0},
+	"storm_spirit": {"scale": 1.1, "hit": "bolt", "tint": Color(0.62, 0.8, 1.0), "lunge": 18.0, "spirit": true},
+}
+## Obstacle art for each battlefield. A cell always gets the same picture.
+const OBSTACLE_ART := {
+	"glade": ["pines", "oak", "pines", "shrine"],
+	"meadow": ["oak", "pines", "oak", "shrine"],
+	"market": ["scholar", "well", "waypoint", "well"],
+	"shore": ["cliffs", "boat", "cliffs", "shrine"],
+}
+## Painted lamps on each backdrop, in backdrop pixels. The screen adds a glow.
+const LIGHTS := {
+	"market": [Vector2(158, 43), Vector2(1143, 68)],
+	"shore": [Vector2(1170, 21)],
+}
+const SPELL_TINT := {
+	"glimmer": Color(0.7, 0.88, 1.0), "ember": Color(1.0, 0.55, 0.2), "mend": Color(0.6, 1.0, 0.6),
+	"ward": Color(0.55, 0.8, 1.0), "haste": Color(0.88, 0.96, 1.0), "starfall": Color(0.8, 0.85, 1.0),
+}
 
 var battle: Battle
 var object_id := ""
 var terrain := "glade"
 var disp := {}
 var field_origin := Vector2.ZERO
+var fx := FX.new()
 var _ev_i := 0
 var _playing := false
 var _skip_release := false
 var _anim: Tween
 var _floaters: Array = []
 var _projectile := {}
-var _sparkles: Array = []
+var _stars: Array = []
+var _star_t := 0.0
 var _banner := ""
 var _banner_t := 0.0
 var _time := 0.0
+var _acting_id := -1
+var _pending_deaths := {}
+var _hero_cast := 0.0
+var _so := Vector2.ZERO
 
 var sel_cell := Vector2i(-1, -1)
 var sel_target := -1
 var sel_kind := ""
 var spell_mode := ""
 var _auto_armed := false
+## Numbers shown on the field for the current preview. Empty when nothing is selected.
+var _pv := {}
 
 var _order_row: HBoxContainer
 var _round_label: Label
@@ -63,13 +109,20 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build_ui()
+	fx.setup_ambient(terrain)
 	for s in battle.stacks:
-		disp[s["id"]] = {"pos": _px(s["pos"]), "count": s["start_count"], "alpha": 1.0, "flash": 0.0, "off": Vector2.ZERO}
+		disp[s["id"]] = {"pos": _px(s["pos"]), "count": s["start_count"], "alpha": 1.0, "flash": 0.0, "white": 0.0,
+			"off": Vector2.ZERO, "lift": 0.0, "face": _rest_face(s), "squash": 0.0, "rot": 0.0, "sink": 0.0, "bump": 0.0}
 	# Stacks that the replay already moved, killed or changed appear in their saved state.
 	_sync_all()
 	_ev_i = battle.events.size()
 	_after_events()
 	Sound.music("battle")
+
+## Dark outline so a label stays readable over the painted field.
+func _outline(l: Label, px: int = 6) -> void:
+	l.add_theme_constant_override("outline_size", px)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 
 func _build_ui() -> void:
 	var top := UI.hbox(8)
@@ -79,17 +132,20 @@ func _build_ui() -> void:
 	top.offset_top = 8
 	top.offset_bottom = 64
 	add_child(top)
-	var ol := UI.label("Next:", 18, UI.DIM)
+	var ol := UI.label("Next:", 18, UI.INK)
 	ol.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_outline(ol)
 	top.add_child(ol)
 	_order_row = UI.hbox(6)
 	_order_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_order_row)
-	_round_label = UI.label("", 18, UI.DIM)
+	_round_label = UI.label("", 18, UI.INK)
 	_round_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_outline(_round_label)
 	top.add_child(_round_label)
 	_mana_label = UI.label("", 18, UI.BLUE)
 	_mana_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_outline(_mana_label)
 	top.add_child(_mana_label)
 	var log_btn := UI.button("Log", _toggle_log, 80)
 	top.add_child(log_btn)
@@ -112,12 +168,21 @@ func _build_ui() -> void:
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# A dark plate keeps the hint readable over bright grass and pale sand.
+	var plate := UI.panel_box(Color(0.05, 0.06, 0.1, 0.78))
+	plate.shadow_size = 0
+	plate.set_border_width_all(0)
+	plate.content_margin_top = 4
+	plate.content_margin_bottom = 4
+	plate.content_margin_left = 12
+	plate.content_margin_right = 12
+	_info.add_theme_stylebox_override("normal", plate)
 	bottom.add_child(_info)
 	bottom.add_child(_btn_auto)
 	bottom.add_child(_btn_speed)
 	_update_speed_label()
 
-	_log_label = UI.label("", 16, UI.DIM, true)
+	_log_label = UI.label("", 16, UI.INK, true)
 	_log_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_log_label.offset_left = 24
 	_log_label.offset_right = -24
@@ -125,6 +190,7 @@ func _build_ui() -> void:
 	_log_label.offset_bottom = -76
 	_log_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_outline(_log_label, 5)
 	add_child(_log_label)
 
 	_log_text = UI.label("", 17, UI.INK, true)
@@ -194,20 +260,87 @@ func _cell_at(pos: Vector2) -> Vector2i:
 		return best
 	return Hex.from_pixel(pos - field_origin, R)
 
+## The direction a stack faces at rest: towards the other army.
+func _rest_face(s: Dictionary) -> float:
+	return 1.0 if s["side"] == "player" else -1.0
+
+func _look(type_key: String) -> Dictionary:
+	return LOOK.get(type_key, {"scale": 1.0, "hit": "thrust", "tint": Color.WHITE, "lunge": 20.0})
+
+func _hovers(type_key: String) -> bool:
+	return Creatures.has_trait(type_key, "flyer") or _look(type_key).get("spirit", false)
+
+## The painted creature's size on the field, before squash and stretch.
+func _sprite_size(type_key: String) -> Vector2:
+	var tex: Texture2D = UIArt.troop(type_key)
+	if tex == null:
+		return Vector2(R, R)
+	var sz := tex.get_size()
+	var k: float = _look(type_key)["scale"]
+	var h := R * 1.62 * k
+	var w := h * sz.x / sz.y
+	if w > R * 1.85 * k:
+		w = R * 1.85 * k
+		h = w * sz.y / sz.x
+	return Vector2(w, h)
+
+## Where a stack's body is, for effects that hit it.
+func _chest(id: int) -> Vector2:
+	var d: Dictionary = disp[id]
+	return d["pos"] + d["off"] + Vector2(0, -R * 0.45 - d["lift"])
+
+func _feet(id: int) -> Vector2:
+	var d: Dictionary = disp[id]
+	return d["pos"] + d["off"] + Vector2(0, R * 0.42)
+
+## The mounted hero beside the player's army. Returns an empty rect when the
+## screen is too narrow to fit the hero next to the field.
+func _hero_rect() -> Rect2:
+	var cls := String(Game.state.get("hero", {}).get("class", ""))
+	var tex: Texture2D = UIArt.scenery(cls) if cls in ["guardian", "spellcaster"] else null
+	var field_left := field_origin.x - sqrt(3.0) * R / 2.0
+	if tex == null or field_left < 110.0:
+		return Rect2()
+	var h := minf(R * 2.5, field_left * 0.95)
+	var w := h * tex.get_size().x / tex.get_size().y
+	var feet := Vector2(field_left - w * 0.55 - 8.0, field_origin.y + R * 1.3)
+	return Rect2(feet - Vector2(w / 2.0, h), Vector2(w, h))
+
+## Where the hero's spells start: the raised hand, or the top corner of the
+## player's side when the hero is not drawn.
+func _hero_hand() -> Vector2:
+	var r := _hero_rect()
+	if r.size == Vector2.ZERO:
+		return Vector2(field_origin.x - R, field_origin.y - R * 1.5)
+	return r.position + Vector2(r.size.x * 0.8, r.size.y * 0.08)
+
+func _bg_rect() -> Rect2:
+	var tex: Texture2D = UIArt.battlefield(terrain)
+	var sz := tex.get_size()
+	var k := maxf(size.x / sz.x, size.y / sz.y)
+	var s := sz * k
+	return Rect2((size - s) / 2.0, s)
+
 # --- Event playback ------------------------------------------------------
 
 func _process(delta: float) -> void:
 	_time += delta
+	fx.update(delta * _speed())
 	if _banner_t > 0:
 		_banner_t -= delta
 	for f in _floaters:
 		f["t"] += delta
 	_floaters = _floaters.filter(func(f): return f["t"] < 1.1)
-	for sp in _sparkles:
-		sp["t"] += delta
-	_sparkles = _sparkles.filter(func(sp): return sp["t"] < 0.7)
 	for id in disp:
-		disp[id]["flash"] = maxf(0.0, disp[id]["flash"] - delta * 3.0)
+		var d: Dictionary = disp[id]
+		d["flash"] = maxf(0.0, d["flash"] - delta * 3.0)
+		d["white"] = maxf(0.0, d["white"] - delta * 7.0)
+		d["bump"] = maxf(0.0, d["bump"] - delta * 4.0)
+	_hero_cast = maxf(0.0, _hero_cast - delta * 1.6 * _speed())
+	if fx.shake > 0.0 and not Sound.reduced_motion:
+		_so = Vector2(sin(_time * 93.0), cos(_time * 71.0)) * fx.shake
+	else:
+		_so = Vector2.ZERO
 	queue_redraw()
 
 func _after_events() -> void:
@@ -216,6 +349,7 @@ func _after_events() -> void:
 		_play_next()
 		return
 	_playing = false
+	_acting_id = -1
 	_sync_all()
 	_refresh_hud()
 	if battle.outcome != "" and not _result_shown:
@@ -238,6 +372,7 @@ func _play_next() -> void:
 			_banner_t = 0.7 / sp
 			_anim.tween_interval(0.35 / sp)
 		"turn":
+			_acting_id = e["id"]
 			_refresh_hud(e["id"])
 			if battle.stack_by_id(e["id"])["side"] == "enemy":
 				Sound.sfx("turn")
@@ -245,81 +380,147 @@ func _play_next() -> void:
 			else:
 				_anim.tween_interval(0.01)
 		"move":
-			var d: Dictionary = disp[e["id"]]
-			var path: Array = e["path"]
-			Sound.sfx("step", 0.1)
-			if reduced:
-				_anim.tween_method(func(v): d["pos"] = v, d["pos"], _px(battle._cell(path.back())), 0.12 / sp)
-			else:
-				for i in range(1, path.size()):
-					var to := _px(battle._cell(path[i]))
-					_anim.tween_method(func(v): d["pos"] = v, _px(battle._cell(path[i - 1])), to, STEP_TIME / sp)
+			_animate_move(e, sp, reduced)
 		"attack":
 			_animate_attack(e, sp, reduced)
 		"spell":
-			Sound.sfx("spell")
-			var ids := []
-			if e["hits"].is_empty():
-				ids.append(e["target"])
-			for h in e["hits"]:
-				ids.append(h["id"])
-			for id in ids:
-				if id >= 0:
-					_sparkles.append({"pos": disp[id]["pos"] + Vector2(0, -R * 0.6), "t": 0.0, "color": UI.BLUE})
-			_anim.tween_interval(0.35 / sp)
-			_anim.tween_callback(func():
-				for h in e["hits"]:
-					disp[h["id"]]["count"] = h["count"]
-					disp[h["id"]]["flash"] = 1.0
-					_float(disp[h["id"]]["pos"], "-%d" % h["kills"] if h["kills"] > 0 else "%d dmg" % h["dmg"], UI.RED)
-				if e["spell"] == "mend":
-					disp[e["target"]]["count"] = e["count"]
-					disp[e["target"]]["alpha"] = 1.0
-					_float(disp[e["target"]]["pos"], "Mended", UI.GREEN)
-				elif e["spell"] in ["ward", "haste", "glimmer"]:
-					_float(disp[e["target"]]["pos"], Creatures.SPELLS[e["spell"]]["name"], UI.BLUE))
-			_anim.tween_interval(0.25 / sp)
+			_animate_spell(e, sp, reduced)
 		"death":
-			var d: Dictionary = disp[e["id"]]
-			_anim.tween_method(func(v): d["alpha"] = v, 1.0, 0.0, 0.3 / sp)
+			if _killed_by_next_spell(e["id"]):
+				# The rules log a spell's deaths before the spell itself. The
+				# stack stays visible until the spell lands, then falls.
+				_pending_deaths[e["id"]] = true
+				_anim.tween_interval(0.01)
+			else:
+				_animate_death(e["id"], sp, reduced)
 		"defend":
 			_float(disp[e["id"]]["pos"], "Defend", UI.BLUE)
 			Sound.sfx("defend")
+			if not reduced:
+				fx.add("dome", _feet(e["id"]), 0.5, Color(0.55, 0.8, 1.0, 0.9), R * 0.75)
 			_anim.tween_interval(0.25 / sp)
 		"wait":
 			_float(disp[e["id"]]["pos"], "Wait", UI.DIM)
 			_anim.tween_interval(0.2 / sp)
 		"morale":
 			_float(disp[e["id"]]["pos"], "Morale! Acts again", UI.GOLD)
+			if not reduced:
+				fx.burst(_feet(e["id"]), Color(1.0, 0.85, 0.4), 16, 90.0, 0.8, 4.0, {"dir": Vector2.UP, "spread": 1.4, "shape": "star", "jitter": 20.0})
+				fx.add("column", _feet(e["id"]), 0.6, Color(1.0, 0.85, 0.45, 0.8), R * 0.6, {"layer": FX.GROUND})
 			_anim.tween_interval(0.45 / sp)
 		_:
 			_anim.tween_interval(0.01)
 	_anim.tween_callback(_play_next)
 
+## True if this death belongs to a spell event that has not played yet.
+func _killed_by_next_spell(id: int) -> bool:
+	var j := _ev_i
+	while j < battle.events.size() and battle.events[j]["t"] == "death":
+		j += 1
+	if j >= battle.events.size() or battle.events[j]["t"] != "spell":
+		return false
+	for h in battle.events[j]["hits"]:
+		if h["id"] == id:
+			return true
+	return false
+
+func _animate_move(e: Dictionary, sp: float, reduced: bool) -> void:
+	var s := battle.stack_by_id(e["id"])
+	var d: Dictionary = disp[e["id"]]
+	var path: Array = e["path"]
+	var first := _px(battle._cell(path[0]))
+	var last := _px(battle._cell(path.back()))
+	Sound.sfx("step", 0.1)
+	if absf(last.x - first.x) > 1.0:
+		d["face"] = signf(last.x - first.x)
+	if reduced:
+		_anim.tween_method(func(v): d["pos"] = v, d["pos"], last, 0.12 / sp)
+	elif Creatures.has_trait(s["type"], "flyer"):
+		# A flyer takes off, arcs over everything in the way and lands.
+		var hexes := maxi(2, Hex.distance(battle._cell(path[0]), battle._cell(path.back())))
+		var dur := STEP_TIME * hexes * 0.8 / sp
+		_anim.tween_callback(func(): _dust(e["id"], 5))
+		_anim.tween_method(func(v):
+			var k: float = ease(v, -1.8)
+			d["pos"] = first.lerp(last, k)
+			d["lift"] = sin(PI * v) * R * 0.7, 0.0, 1.0, dur)
+		_anim.tween_callback(func(): _dust(e["id"], 5))
+	else:
+		for i in range(1, path.size()):
+			var a := _px(battle._cell(path[i - 1]))
+			var b := _px(battle._cell(path[i]))
+			if absf(b.x - a.x) > 1.0:
+				_anim.tween_callback(func(): d["face"] = signf(b.x - a.x))
+			# Each step is a small hop that lands with a puff of dust.
+			_anim.tween_method(func(v):
+				d["pos"] = a.lerp(b, v)
+				d["lift"] = sin(PI * v) * 5.0, 0.0, 1.0, STEP_TIME / sp)
+			_anim.tween_callback(func(): _dust(e["id"], 3))
+	_anim.tween_callback(func():
+		d["lift"] = 0.0
+		d["face"] = _rest_face(s))
+
+## A puff of ground dust or spray at a stack's feet.
+func _dust(id: int, n: int) -> void:
+	if Sound.reduced_motion:
+		return
+	var col := Color(0.62, 0.52, 0.36, 0.55)
+	if terrain == "shore":
+		col = Color(0.75, 0.82, 0.88, 0.5)
+	elif terrain == "market":
+		col = Color(0.55, 0.45, 0.42, 0.5)
+	fx.burst(_feet(id), col, n, 40.0, 0.45, 5.0, {"dir": Vector2.UP, "spread": 2.6, "shape": "soft", "jitter": 12.0, "layer": FX.GROUND})
+
 func _animate_attack(e: Dictionary, sp: float, reduced: bool) -> void:
 	var a: Dictionary = disp[e["id"]]
 	var t: Dictionary = disp[e["target"]]
+	var att := battle.stack_by_id(e["id"])
+	var look := _look(att["type"])
 	var dir: Vector2 = (t["pos"] - a["pos"]).normalized()
+	if absf(dir.x) > 0.05:
+		a["face"] = signf(dir.x)
 	var impact := func():
 		Sound.sfx("melee" if e["kind"] != "ranged" else "arrow", 0.08)
+		var drained: int = e["self_count"] - a["count"]
 		t["count"] = e["count"]
 		t["flash"] = 1.0
+		t["white"] = 1.0
+		t["bump"] = 1.0
 		var txt := "-%d" % e["kills"] if e["kills"] > 0 else "%d dmg" % e["dmg"]
 		if e["lucky"]:
 			txt = "Lucky! " + txt
 		_float(t["pos"], txt, UI.GOLD if e["lucky"] else UI.RED)
 		a["count"] = e["self_count"]
+		if drained > 0:
+			a["bump"] = 1.0
+			_float(a["pos"] + Vector2(0, -R * 0.5), "+%d" % drained, UI.GREEN)
+		if Creatures.has_trait(att["type"], "slow") and e["count"] > 0:
+			_float(t["pos"] + Vector2(0, R * 0.5), "Slowed", UI.BLUE)
+		_impact_fx(e, look, dir, drained, reduced)
 	if e["kind"] == "ranged":
-		var from: Vector2 = a["pos"] + Vector2(0, -R * 0.8)
-		var to: Vector2 = t["pos"] + Vector2(0, -R * 0.6)
-		_anim.tween_method(func(v): a["off"] = -dir * 6.0 * v, 0.0, 1.0, 0.1 / sp)
+		var from: Vector2 = a["pos"] + Vector2(a["face"] * R * 0.3, -R * 0.85)
+		var to: Vector2 = _chest(e["target"])
+		var dist := from.distance_to(to)
+		var kind: String = look.get("shot", "arrow")
+		var arc := minf(90.0, dist * 0.16) if kind == "arrow" else minf(60.0, dist * 0.1)
+		# Draw back, loose, and a visible arc to the target.
 		_anim.tween_method(func(v):
-			_projectile = {"from": from, "to": to, "t": v}, 0.0, 1.0, 0.3 / sp)
+			a["off"] = -dir * 6.0 * v
+			a["squash"] = 0.6 * v, 0.0, 1.0, (0.06 if reduced else 0.12) / sp)
+		_anim.tween_method(func(v):
+			a["off"] = -dir * 6.0 * (1.0 - v)
+			a["squash"] = 0.6 * (1.0 - v)
+			_projectile = {"from": from, "to": to, "t": v, "kind": kind, "arc": arc}
+			if kind == "ember" and not reduced:
+				fx.burst(_projectile_pos(), Color(1.0, 0.55, 0.15), 1, 30.0, 0.35, 3.5, {"grav": -40.0}), 0.0, 1.0, clampf(dist / 1300.0, 0.2, 0.36) / sp)
 		_anim.tween_callback(func():
 			_projectile = {}
 			a["off"] = Vector2.ZERO
+			a["squash"] = 0.0
 			impact.call())
-		_anim.tween_interval(0.25 / sp)
+		_recoil(t, dir, sp, reduced)
+		_anim.tween_interval(0.2 / sp)
+		_anim.tween_callback(func(): a["face"] = _rest_face(att))
 		return
 	if e["kind"] == "retaliate":
 		_float(a["pos"] + Vector2(0, -R * 1.6), "Strikes back", UI.DIM)
@@ -327,13 +528,240 @@ func _animate_attack(e: Dictionary, sp: float, reduced: bool) -> void:
 		_anim.tween_interval(0.1 / sp)
 		_anim.tween_callback(impact)
 		_anim.tween_interval(0.2 / sp)
+		_anim.tween_callback(func(): a["face"] = _rest_face(att))
 		return
 	# Wind-up, contact, recovery: the readable rhythm of every melee blow.
-	_anim.tween_method(func(v): a["off"] = -dir * 10.0 * v, 0.0, 1.0, 0.12 / sp)
-	_anim.tween_method(func(v): a["off"] = dir * 22.0 * v - dir * 10.0 * (1.0 - v), 0.0, 1.0, 0.08 / sp)
+	# A retaliation is a little quicker than the blow that provoked it.
+	var quick := 0.8 if e["kind"] == "retaliate" else 1.0
+	var heavy: bool = look.get("heavy", false)
+	var lunge: float = look["lunge"]
+	var wind := (0.2 if heavy else 0.13) * quick / sp
+	_anim.tween_method(func(v):
+		a["off"] = -dir * 10.0 * v
+		a["squash"] = 0.9 * v
+		a["lift"] = (16.0 * v) if heavy else 0.0, 0.0, 1.0, wind)
+	_anim.tween_method(func(v):
+		a["off"] = dir * lunge * v - dir * 10.0 * (1.0 - v)
+		a["squash"] = 0.9 - 1.6 * v
+		a["lift"] = (16.0 * (1.0 - v)) if heavy else 0.0, 0.0, 1.0, 0.07 * quick / sp)
 	_anim.tween_callback(impact)
-	_anim.tween_method(func(v): a["off"] = dir * 22.0 * (1.0 - v), 0.0, 1.0, 0.16 / sp)
+	# A short hit-stop lets the eye register the contact.
+	_anim.tween_interval(0.05 / sp)
+	_anim.tween_method(func(v):
+		a["off"] = dir * lunge * (1.0 - v)
+		a["squash"] = -0.7 * (1.0 - v), 0.0, 1.0, 0.16 * quick / sp)
+	_recoil(t, dir, sp, reduced)
+	_anim.tween_interval(0.08 / sp)
+	_anim.tween_callback(func(): a["face"] = _rest_face(att))
+
+## The target rocks back from a blow, alongside the attacker's recovery.
+func _recoil(t: Dictionary, dir: Vector2, sp: float, reduced: bool) -> void:
+	if reduced:
+		return
+	_anim.parallel().tween_method(func(v):
+		t["off"] = dir * 9.0 * sin(PI * v)
+		t["squash"] = 0.5 * sin(PI * v), 0.0, 1.0, 0.22 / sp)
+
+## The flash, sparks and shapes at the moment a blow or a shot lands.
+func _impact_fx(e: Dictionary, look: Dictionary, dir: Vector2, drained: int, reduced: bool) -> void:
+	var p := _chest(e["target"])
+	var tint: Color = look["tint"]
+	fx.add("glow", p, 0.25, Color(1, 0.95, 0.8, 0.9), R * 0.7)
+	if reduced:
+		return
+	var big: bool = e["kills"] >= 3 or e["lucky"]
+	if e["kind"] == "ranged":
+		if look.get("shot", "arrow") == "ember":
+			fx.burst(p, Color(1.0, 0.6, 0.2), 16, 160.0, 0.5, 4.0, {"grav": 120.0, "shape": "spark"})
+			fx.add("glow", p, 0.4, Color(1.0, 0.5, 0.15, 1.0), R * 1.1)
+			fx.add("scorch", _feet(e["target"]), 2.6, Color.BLACK, R * 0.45, {"layer": FX.GROUND})
+		else:
+			fx.burst(p, Color(0.95, 0.88, 0.7), 8, 140.0, 0.3, 3.0, {"dir": dir, "spread": 1.6, "shape": "spark"})
+	else:
+		match look["hit"]:
+			"thrust":
+				fx.add("thrust", p, 0.22, tint, 34.0, {"dir": dir})
+				fx.burst(p, Color(1.0, 0.95, 0.75), 8, 170.0, 0.3, 3.0, {"dir": dir, "spread": 1.2, "shape": "spark"})
+			"slash":
+				fx.add("slash", p, 0.26, tint, 38.0, {"dir": dir})
+				fx.burst(p, Color(1.0, 0.95, 0.8), 10, 180.0, 0.3, 3.0, {"dir": dir, "spread": 2.0, "shape": "spark"})
+			"slam":
+				fx.add("ring", _feet(e["target"]), 0.45, tint, R * 1.6, {"layer": FX.GROUND})
+				fx.burst(_feet(e["target"]), Color(0.6, 0.5, 0.35, 0.7), 12, 90.0, 0.6, 6.0, {"dir": Vector2.UP, "spread": 2.8, "shape": "soft", "layer": FX.GROUND})
+				fx.shake = maxf(fx.shake, 7.0)
+			"bolt":
+				fx.add("bolt", p, 0.3, tint, 1.0, {"from": _chest(e["id"]) + Vector2(0, -10)})
+				fx.flash(Color(0.6, 0.75, 1.0, 0.22), 0.18)
+				fx.burst(p, Color(0.8, 0.9, 1.0), 10, 160.0, 0.35, 3.0, {"shape": "spark"})
+			"mist":
+				fx.burst(p, Color(tint, 0.5), 12, 60.0, 0.7, 10.0, {"shape": "soft", "jitter": 10.0})
+			"dust":
+				fx.burst(p, Color(tint, 0.9), 14, 90.0, 0.6, 3.0, {"shape": "star", "jitter": 8.0})
+			_:
+				fx.add("claw", p, 0.24, tint, 30.0, {"dir": dir})
+				fx.burst(p, Color(tint, 0.9), 8, 120.0, 0.35, 3.0, {"dir": dir, "spread": 1.8})
+	if drained > 0:
+		# Stolen strength streams back to the attacker.
+		var back := _chest(e["id"]) - p
+		fx.burst(p, Color(0.85, 0.55, 1.0), 12, back.length() * 2.4, 0.45, 3.5, {"dir": back, "spread": 0.35, "drag": 2.0, "shape": "soft"})
+	if e["lucky"]:
+		fx.burst(p, UI.GOLD, 14, 150.0, 0.7, 6.0, {"shape": "star"})
+		fx.flash(Color(1.0, 0.85, 0.4, 0.18), 0.2)
+	if big:
+		fx.shake = maxf(fx.shake, 4.0)
+
+func _animate_death(id: int, sp: float, reduced: bool) -> void:
+	var d: Dictionary = disp[id]
+	var s := battle.stack_by_id(id)
+	if reduced:
+		_anim.tween_method(func(v): d["alpha"] = v, 1.0, 0.0, 0.3 / sp)
+		return
+	var look := _look(s["type"])
+	if look.get("spirit", false):
+		# A spirit unravels upwards into motes of its own colour.
+		_anim.tween_callback(func(): fx.burst(_chest(id), Color(look["tint"], 0.8), 18, 70.0, 0.8, 4.0, {"dir": Vector2.UP, "spread": 2.0, "shape": "soft", "jitter": 18.0}))
+		_anim.tween_method(func(v):
+			d["alpha"] = 1.0 - v
+			d["lift"] = 22.0 * v
+			d["squash"] = -0.8 * v, 0.0, 1.0, 0.36 / sp)
+	else:
+		# A body topples away from the enemy and sinks into a puff of dust.
+		_anim.tween_callback(func(): _dust(id, 8))
+		_anim.tween_method(func(v):
+			d["alpha"] = 1.0 - v * v
+			d["rot"] = -d["face"] * 0.55 * v
+			d["sink"] = 8.0 * v, 0.0, 1.0, 0.36 / sp)
+
+func _animate_spell(e: Dictionary, sp: float, reduced: bool) -> void:
+	Sound.sfx("spell")
+	var spell: String = e["spell"]
+	var tint: Color = SPELL_TINT.get(spell, UI.BLUE)
+	var ids := []
+	if e["hits"].is_empty() and e["target"] >= 0:
+		ids.append(e["target"])
+	for h in e["hits"]:
+		ids.append(h["id"])
+	var apply := func():
+		for h in e["hits"]:
+			disp[h["id"]]["count"] = h["count"]
+			disp[h["id"]]["flash"] = 1.0
+			disp[h["id"]]["white"] = 1.0
+			disp[h["id"]]["bump"] = 1.0
+			_float(disp[h["id"]]["pos"], "-%d" % h["kills"] if h["kills"] > 0 else "%d dmg" % h["dmg"], UI.RED)
+		if spell == "mend":
+			disp[e["target"]]["count"] = e["count"]
+			disp[e["target"]]["alpha"] = 1.0
+			disp[e["target"]]["bump"] = 1.0
+			_float(disp[e["target"]]["pos"], "Mended", UI.GREEN)
+		elif spell in ["ward", "haste", "glimmer"]:
+			_float(disp[e["target"]]["pos"], Creatures.SPELLS[spell]["name"], UI.BLUE)
+	if reduced:
+		for id in ids:
+			fx.add("glow", _chest(id), 0.45, Color(tint, 0.9), R * 0.9)
+		_anim.tween_interval(0.35 / sp)
+		_anim.tween_callback(apply)
+		_queue_spell_deaths(sp, true)
+		_anim.tween_interval(0.25 / sp)
+		return
+	# The hero raises a hand and the light gathers before it flies.
+	var hand := _hero_hand()
+	_anim.tween_callback(func():
+		_hero_cast = 1.0
+		fx.add("glow", hand, 0.4, Color(tint, 1.0), R * 0.9)
+		fx.burst(hand, tint, 10, 60.0, 0.4, 3.0, {"shape": "star"}))
 	_anim.tween_interval(0.12 / sp)
+	match spell:
+		"starfall":
+			_stars = []
+			for i in ids.size():
+				var to := _chest(ids[i])
+				_stars.append({"from": Vector2(to.x - 120.0, maxf(-20.0, to.y - 340.0)), "to": to, "delay": 0.12 * i, "landed": false})
+			_anim.tween_method(func(v): fx.dim = v, 0.0, 1.0, 0.15 / sp)
+			_anim.tween_method(func(v):
+				_star_t = v
+				for st in _stars:
+					if not st["landed"] and v >= st["delay"] + 0.6:
+						st["landed"] = true
+						fx.burst(st["to"], Color(0.85, 0.9, 1.0), 14, 180.0, 0.5, 4.5, {"shape": "star"})
+						fx.add("glow", st["to"], 0.4, Color(0.75, 0.85, 1.0, 1.0), R)
+						fx.add("ring", st["to"] + Vector2(0, R * 0.85), 0.4, Color(0.8, 0.9, 1.0, 0.8), R * 1.2, {"layer": FX.GROUND}),
+				0.0, 0.6 + 0.12 * maxf(0, ids.size() - 1), (0.36 + 0.07 * ids.size()) / sp)
+			_anim.tween_callback(func():
+				_stars = []
+				fx.shake = maxf(fx.shake, 5.0))
+			_anim.tween_callback(apply)
+			_anim.tween_method(func(v): fx.dim = 1.0 - v, 0.0, 1.0, 0.2 / sp)
+		"ember", "glimmer":
+			var to := _chest(e["target"])
+			var kind := "fireball" if spell == "ember" else "mote"
+			_anim.tween_method(func(v):
+				_projectile = {"from": hand, "to": to, "t": v, "kind": kind, "arc": 70.0}
+				if spell == "ember":
+					fx.burst(_projectile_pos(), Color(1.0, 0.5, 0.15), 2, 40.0, 0.4, 5.0, {"grav": -50.0, "shape": "soft"})
+				else:
+					fx.burst(_projectile_pos(), Color(0.75, 0.9, 1.0), 1, 20.0, 0.4, 2.5, {"shape": "star"}), 0.0, 1.0, 0.3 / sp)
+			_anim.tween_callback(func():
+				_projectile = {}
+				if spell == "ember":
+					fx.burst(to, Color(1.0, 0.6, 0.2), 22, 220.0, 0.55, 4.0, {"grav": 140.0, "shape": "spark"})
+					fx.burst(to, Color(1.0, 0.45, 0.1, 0.6), 10, 60.0, 0.6, 12.0, {"shape": "soft"})
+					fx.add("glow", to, 0.5, Color(1.0, 0.55, 0.2, 1.0), R * 1.4)
+					fx.add("scorch", _feet(e["target"]), 2.6, Color.BLACK, R * 0.55, {"layer": FX.GROUND})
+					fx.flash(Color(1.0, 0.6, 0.3, 0.16), 0.2)
+					fx.shake = maxf(fx.shake, 5.0)
+				else:
+					fx.add("rune", to, 0.7, Color(0.7, 0.9, 1.0, 0.95), R * 0.55)
+					fx.burst(to, Color(0.8, 0.92, 1.0), 10, 110.0, 0.5, 4.0, {"shape": "star"})
+				apply.call())
+		"mend":
+			var feet := _feet(e["target"])
+			_anim.tween_callback(func():
+				fx.add("column", feet, 0.75, Color(0.6, 1.0, 0.65, 0.9), R * 0.8, {"layer": FX.GROUND})
+				fx.burst(feet, Color(0.7, 1.0, 0.6), 18, 80.0, 0.9, 3.5, {"dir": Vector2.UP, "spread": 0.9, "shape": "star", "jitter": 26.0}))
+			_anim.tween_interval(0.3 / sp)
+			_anim.tween_callback(apply)
+		"ward":
+			var feet := _feet(e["target"])
+			_anim.tween_callback(func():
+				fx.add("dome", feet, 0.8, Color(0.55, 0.8, 1.0, 0.95), R * 1.0)
+				fx.burst(_chest(e["target"]), Color(0.7, 0.88, 1.0), 10, 90.0, 0.5, 3.0, {"shape": "star"}))
+			_anim.tween_interval(0.3 / sp)
+			_anim.tween_callback(apply)
+		"haste":
+			var feet := _feet(e["target"])
+			_anim.tween_callback(func():
+				fx.add("swirl", feet + Vector2(0, -R * 0.2), 0.7, Color(0.9, 0.97, 1.0, 0.9), R * 0.8)
+				fx.burst(feet, Color(0.9, 0.97, 1.0, 0.8), 10, 140.0, 0.4, 3.0, {"dir": Vector2.RIGHT * _rest_face(battle.stack_by_id(e["target"])), "spread": 0.6, "shape": "spark"}))
+			_anim.tween_interval(0.3 / sp)
+			_anim.tween_callback(apply)
+		_:
+			for id in ids:
+				fx.add("glow", _chest(id), 0.45, Color(tint, 0.9), R * 0.9)
+			_anim.tween_interval(0.3 / sp)
+			_anim.tween_callback(apply)
+	_queue_spell_deaths(sp, false)
+	_anim.tween_interval(0.25 / sp)
+
+## Fades the stacks that the spell just killed. See _killed_by_next_spell().
+func _queue_spell_deaths(sp: float, reduced: bool) -> void:
+	if _pending_deaths.is_empty():
+		return
+	var ids := _pending_deaths.keys()
+	_pending_deaths.clear()
+	for id in ids:
+		_anim.tween_callback(func():
+			if not reduced:
+				fx.burst(_chest(id), Color(_look(battle.stack_by_id(id)["type"])["tint"], 0.8), 14, 70.0, 0.7, 4.0, {"dir": Vector2.UP, "spread": 2.0, "shape": "soft", "jitter": 16.0}))
+	_anim.tween_method(func(v):
+		for id in ids:
+			disp[id]["alpha"] = 1.0 - v
+			disp[id]["lift"] = 0.0 if reduced else 16.0 * v, 0.0, 1.0, 0.32 / sp)
+
+func _projectile_pos() -> Vector2:
+	if _projectile.is_empty():
+		return Vector2.ZERO
+	var v: float = _projectile["t"]
+	return (_projectile["from"] as Vector2).lerp(_projectile["to"], v) + Vector2(0, -sin(v * PI) * _projectile["arc"])
 
 func _float(pos: Vector2, text: String, color: Color) -> void:
 	_floaters.append({"pos": pos + Vector2(0, -R * 1.2), "text": text, "color": color, "t": 0.0})
@@ -343,6 +771,9 @@ func _skip() -> void:
 	if _anim:
 		_anim.kill()
 	_projectile = {}
+	_stars = []
+	_pending_deaths.clear()
+	fx.clear()
 	_ev_i = battle.events.size()
 	_after_events()
 
@@ -353,6 +784,11 @@ func _sync_all() -> void:
 		d["count"] = s["count"]
 		d["alpha"] = 1.0 if battle.alive(s) else 0.0
 		d["off"] = Vector2.ZERO
+		d["lift"] = 0.0
+		d["squash"] = 0.0
+		d["rot"] = 0.0
+		d["sink"] = 0.0
+		d["face"] = _rest_face(s)
 
 # --- Commands ------------------------------------------------------------
 
@@ -368,6 +804,7 @@ func _command(cmd: Dictionary) -> void:
 	_clear_selection()
 	if battle.apply(cmd):
 		Game.record_command(cmd)
+		_info.text = "Tap anywhere to skip to your next decision."
 		_after_events()
 	else:
 		_info.text = "That is not possible right now."
@@ -390,6 +827,7 @@ func _clear_selection() -> void:
 	sel_kind = ""
 	spell_mode = ""
 	_auto_armed = false
+	_pv = {}
 
 func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
@@ -449,6 +887,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		sel_target = enemy["id"]
 		var p := battle.preview(act["id"], enemy["id"], act["pos"], "ranged")
 		_info.text = "Shoot %s: kills %s. No counter-strike. Tap again to shoot." % [_name(enemy), _range(p["kmin"], p["kmax"])]
+		_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED}
 		return
 	var from := _attack_cell(enemy, pos, act)
 	if from.x < 0:
@@ -464,13 +903,36 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 	sel_cell = from
 	var p := battle.preview(act["id"], enemy["id"], from, "melee")
 	var txt := "Attack %s: kills %s." % [_name(enemy), _range(p["kmin"], p["kmax"])]
-	if p["rmax"] > 0:
-		txt += " It strikes back: you lose %s." % _range(p["rmin"], p["rmax"])
-	elif enemy["reaction"]:
-		txt += " It cannot strike back if it falls."
-	else:
+	var react := ""
+	# The rules let a target strike back only if it survives the blow and still
+	# has its reaction, or is steadfast. kmin is the fewest it can lose.
+	var can_react: bool = enemy["reaction"] or Creatures.has_trait(enemy["type"], "steadfast")
+	if not can_react:
 		txt += " It already struck back this round."
+	elif p["kmin"] >= enemy["count"]:
+		txt += " It falls and cannot strike back."
+	elif p["kmax"] >= enemy["count"] and p["rmax"] > 0:
+		txt += " If it survives, it strikes back: you lose up to %d." % p["rmax"]
+		react = "Counter: up to -%d" % p["rmax"]
+	elif p["kmax"] >= enemy["count"]:
+		txt += " If it survives, it strikes back, but none of yours fall."
+		react = "Counter: no losses"
+	elif p["rmax"] > 0:
+		txt += " It strikes back: you lose %s." % _range(p["rmin"], p["rmax"])
+		react = "Counter: -%s" % _range(p["rmin"], p["rmax"])
+	else:
+		txt += " It strikes back, but none of yours fall."
+		react = "Counter: no losses"
 	_info.text = txt + " Tap again to attack."
+	_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED, "react": react}
+
+## The short label over a previewed target: the kill range, or that it falls.
+func _kill_label(p: Dictionary, target: Dictionary) -> String:
+	if p["kmin"] >= target["count"]:
+		return "Defeated"
+	if p["kmax"] == 0:
+		return "%s dmg" % _range(p["dmin"], p["dmax"])
+	return "Kills %s" % _range(p["kmin"], p["kmax"])
 
 ## The hex to attack from: the side of the enemy that was tapped, if reachable,
 ## otherwise the reachable side closest to the attacker.
@@ -500,6 +962,15 @@ func _attack_cell(enemy: Dictionary, pos: Vector2, act: Dictionary) -> Vector2i:
 	options.sort_custom(func(a, b): return r.get(a, 0) < r.get(b, 0))
 	return options[0]
 
+## True if the enemy can be shot or reached for a melee attack this turn.
+func _attackable(enemy: Dictionary, act: Dictionary, reach: Dictionary) -> bool:
+	if battle.can_shoot(act):
+		return true
+	for n in Hex.neighbors(enemy["pos"]):
+		if n == act["pos"] or reach.has(n):
+			return true
+	return false
+
 func _open_spells() -> void:
 	if not _can_act():
 		return
@@ -511,27 +982,46 @@ func _open_spells() -> void:
 	col.add_child(UI.label("Spellbook  ·  %d mana" % int(battle.hero["mana"]), 22, UI.GOLD))
 	if battle.hero_cast_round == battle.round_no:
 		col.add_child(UI.label("The hero has already cast a spell this round.", 18, UI.DIM))
+	# Two columns keep all six spells on one landscape phone screen without scrolling.
+	var grid := GridContainer.new()
+	grid.columns = 2 if battle.hero["spells"].size() > 2 else 1
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 10)
 	for sp in battle.hero["spells"]:
 		var info: Dictionary = Creatures.SPELLS[sp]
+		var cell := UI.vbox(4)
+		cell.custom_minimum_size = Vector2(370, 0)
 		var b := UI.button("%s  (%d)" % [info["name"], info["cost"]], func(): _pick_spell(sp))
 		b.disabled = not battle.can_cast(sp)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		col.add_child(b)
+		cell.add_child(b)
 		var amount := Creatures.spell_amount(sp, int(battle.hero["power"]))
 		var t := String(info["text"]).split(" Outside battle")[0]
 		if amount > 0:
 			t += " Now: %d." % amount
-		col.add_child(UI.label(t, 16, UI.DIM))
+		var l := UI.label(t, 16, UI.DIM, true)
+		l.custom_minimum_size.x = 360
+		cell.add_child(l)
+		grid.add_child(cell)
+	col.add_child(grid)
 	col.add_child(UI.button("Close", func():
 		_spell_popup.queue_free()
 		_spell_popup = null))
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(560, 520)
+	scroll.custom_minimum_size = Vector2(0, minf(520.0, size.y - 120.0))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	col.custom_minimum_size = Vector2(540, 0)
 	scroll.add_child(col)
 	_spell_popup = UI.overlay(UI.panel(scroll), 0.4)
 	add_child(_spell_popup)
+	_fit_spellbook.call_deferred(scroll, col)
+
+## Shrinks the spellbook to its contents once the text has wrapped, so a short
+## spell list does not sit in a tall empty panel.
+func _fit_spellbook(scroll: ScrollContainer, col: Control) -> void:
+	if not is_instance_valid(scroll):
+		return
+	var need := col.get_combined_minimum_size()
+	scroll.custom_minimum_size = Vector2(need.x, minf(need.y, size.y - 120.0))
 
 func _pick_spell(sp: String) -> void:
 	_spell_popup.queue_free()
@@ -544,10 +1034,17 @@ func _pick_spell(sp: String) -> void:
 	spell_mode = sp
 	_info.text = "%s: tap %s." % [info["name"], "an enemy stack" if info["target"] == "enemy" else "one of your stacks"]
 
+## The same test the rules apply in Battle._cast(), for highlighting targets.
+func _spell_target_ok(sp: String, st: Dictionary) -> bool:
+	if st.is_empty() or not battle.alive(st):
+		return false
+	var want := "enemy" if Creatures.SPELLS[sp]["target"] == "enemy" else "player"
+	return st["side"] == want
+
 func _tap_spell(st: Dictionary) -> void:
 	var info: Dictionary = Creatures.SPELLS[spell_mode]
 	var want := "enemy" if info["target"] == "enemy" else "player"
-	if st.is_empty() or st["side"] != want:
+	if not _spell_target_ok(spell_mode, st):
 		_info.text = "%s needs %s." % [info["name"], "an enemy stack" if want == "enemy" else "one of your stacks"]
 		return
 	if sel_target == st["id"]:
@@ -557,11 +1054,31 @@ func _tap_spell(st: Dictionary) -> void:
 	sel_target = st["id"]
 	var amount := Creatures.spell_amount(spell_mode, int(battle.hero["power"]))
 	var txt := "Cast %s on %s" % [info["name"], _name(st)]
+	var label: String = info["name"]
+	var color := UI.BLUE
 	if spell_mode == "ember":
 		var dmg := amount / 2 if Creatures.has_trait(st["type"], "ward") else amount
-		txt += ": kills %d" % battle.kills_for(st, dmg)
+		var k := battle.kills_for(st, dmg)
+		txt += ": kills %d" % k
+		label = "Defeated" if k >= st["count"] else ("Kills %d" % k if k > 0 else "%d dmg" % dmg)
+		color = UI.RED
+	elif spell_mode == "mend":
+		# The same arithmetic as Battle._cast() for Mend.
+		var hp: int = Creatures.t(st["type"])["hp"]
+		var total := mini(int(st["start_count"]) * hp, battle.total_hp(st) + amount)
+		var back := int(ceil(float(total) / hp)) - int(st["count"])
+		if total == battle.total_hp(st):
+			txt += ": it is already at full strength"
+			label = "Full strength"
+		elif back > 0:
+			txt += ": %d stand again" % back
+			label = "+%d" % back
+		else:
+			label = "Heals"
+		color = UI.GREEN
 	txt += ". Tap again to cast."
 	_info.text = txt
+	_pv = {"target": st["id"], "text": label, "color": color}
 
 func _range(a: int, b: int) -> String:
 	return str(a) if a == b else "%d–%d" % [a, b]
@@ -621,151 +1138,441 @@ func _refresh_hud(active_override: int = -1) -> void:
 # --- Drawing -------------------------------------------------------------
 
 func _draw() -> void:
-	_draw_ground()
+	var reduced := Sound.reduced_motion
 	var act := battle.active()
+	var can := _can_act()
 	var reach := {}
-	if _can_act():
+	if can:
 		reach = battle.reach(act)
-	for r in range(Hex.ROWS):
-		for c in range(Hex.COLS):
-			var cell := Vector2i(c, r)
-			var fill := Color(1, 1, 1, 0.035 if (c + r) % 2 == 0 else 0.06)
-			if reach.has(cell) and cell != act["pos"]:
-				fill = Color(1, 0.86, 0.5, 0.2)
-			if cell == sel_cell:
-				fill = Color(1, 0.86, 0.5, 0.45)
-			_hex(cell, fill, Color(1, 1, 1, 0.14), 1.5)
-	if _can_act() and sel_kind in ["move", "attack"] and sel_cell.x >= 0:
-		var path := battle.path_for(act, sel_cell)
-		for i in range(1, path.size()):
-			draw_line(_px(battle._cell(path[i - 1])), _px(battle._cell(path[i])), Color(1, 0.9, 0.6, 0.8), 4.0)
+	_draw_backdrop()
+	# The bands sit under the stacks: they darken the art behind the bars, never a creature.
+	_draw_hud_backing()
+	draw_set_transform(_so)
+	fx.draw_ambient_ground(self, size, reduced)
+	_draw_grid(act, reach)
+	fx.draw(self, FX.GROUND)
+	if can:
+		_draw_plan(act)
+	_draw_hero()
+	# Obstacles, stacks and the preview ghost are drawn back to front so that a
+	# figure in a lower row overlaps the one behind it.
+	var items := []
 	for cell in battle.obstacles:
-		_draw_obstacle(cell)
-	var order := battle.stacks.duplicate()
-	order.sort_custom(func(a, b): return disp[a["id"]]["pos"].y < disp[b["id"]]["pos"].y)
-	for s in order:
-		_draw_stack(s, act)
-	if not _projectile.is_empty():
-		var f: Vector2 = _projectile["from"]
-		var t: Vector2 = _projectile["to"]
-		var v: float = _projectile["t"]
-		var p := f.lerp(t, v) + Vector2(0, -sin(v * PI) * 70.0)
-		var p2 := f.lerp(t, maxf(0, v - 0.08)) + Vector2(0, -sin(maxf(0, v - 0.08) * PI) * 70.0)
-		draw_line(p2, p, Color(1, 0.9, 0.6), 3.0)
-		draw_circle(p, 4, Color(1, 0.95, 0.8))
-	for sp in _sparkles:
-		var k: float = sp["t"] / 0.7
-		for i in range(8):
-			var a := TAU * i / 8.0 + k * 2.0
-			draw_circle(sp["pos"] + Vector2(cos(a), sin(a)) * (10 + 36 * k), 4 * (1 - k), sp["color"])
+		items.append([_px(cell).y, 0, cell])
+	for s in battle.stacks:
+		items.append([disp[s["id"]]["pos"].y, 1, s])
+	var ghost := _ghost_cell(act) if can else Vector2i(-1, -1)
+	if ghost.x >= 0:
+		items.append([_px(ghost).y - 0.5, 2, ghost])
+	items.sort_custom(func(a, b): return a[0] < b[0])
+	var att_ok := {}
+	if can and spell_mode == "":
+		for e in battle.enemies_of(act):
+			att_ok[e["id"]] = _attackable(e, act, reach)
+	for it in items:
+		match it[1]:
+			0:
+				_draw_obstacle(it[2])
+			1:
+				_draw_stack(it[2], act, can, att_ok)
+			2:
+				_draw_ghost(act, it[2])
+	# Counts go on top of every figure, so a stack in front never hides one.
+	# A plate stays on its hex while the body lunges, so plates never collide.
+	for s in battle.stacks:
+		var d: Dictionary = disp[s["id"]]
+		if d["alpha"] > 0.01:
+			_draw_count(s, d, d["pos"])
+	if fx.dim > 0.0:
+		draw_rect(Rect2(Vector2(-40, -40), size + Vector2(80, 80)), Color(0.02, 0.03, 0.12, 0.38 * fx.dim))
+	_draw_stars()
+	_draw_projectile()
+	fx.draw(self, FX.AIR)
+	if can:
+		_draw_preview_labels(act)
+	fx.draw_ambient_air(self, size, _bg_rect(), LIGHTS.get(terrain, []), reduced)
+	draw_set_transform(Vector2.ZERO)
 	var font := get_theme_default_font()
 	for f in _floaters:
 		var k: float = f["t"] / 1.1
 		var col: Color = f["color"]
 		col.a = 1.0 - k * k
+		# Numbers pop in large, then settle while they rise.
+		var fs := int(24 + 8 * maxf(0.0, 1.0 - f["t"] / 0.15))
 		var pos: Vector2 = f["pos"] + Vector2(0, -40 * k)
-		var w := font.get_string_size(f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
-		draw_string_outline(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color(0, 0, 0, col.a))
-		draw_string(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, col)
+		var w := font.get_string_size(f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string_outline(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 7, Color(0, 0, 0, col.a))
+		draw_string(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	if _banner_t > 0:
-		var w2 := font.get_string_size(_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
-		var bp := Vector2(size.x / 2 - w2 / 2, size.y * 0.42)
-		draw_string_outline(font, bp, _banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, 8, Color(0, 0, 0, 0.8))
-		draw_string(font, bp, _banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, UI.GOLD)
+		_draw_banner(font)
+	fx.draw_flash(self, size)
 
-func _draw_ground() -> void:
-	var top := Color(0.12, 0.2, 0.16)
-	var bot := Color(0.2, 0.3, 0.18)
-	match terrain:
-		"shore":
-			top = Color(0.1, 0.18, 0.3)
-			bot = Color(0.45, 0.42, 0.36)
-		"market":
-			top = Color(0.14, 0.13, 0.22)
-			bot = Color(0.32, 0.3, 0.3)
-		"meadow":
-			top = Color(0.16, 0.24, 0.2)
-			bot = Color(0.3, 0.38, 0.22)
-	var steps := 12
-	for i in range(steps):
-		var y0 := size.y * i / steps
-		draw_rect(Rect2(0, y0, size.x, size.y / steps + 1), top.lerp(bot, float(i) / (steps - 1)))
-	if terrain == "shore":
-		for i in range(6):
-			var y := 40.0 + i * 14
-			draw_line(Vector2(0, y), Vector2(size.x, y + sin(_time + i) * 6), Color(0.6, 0.75, 0.9, 0.12), 2.0)
-	if terrain == "market":
-		for i in range(14):
-			draw_rect(Rect2(i * size.x / 14.0 + 10, 64, 60, 20), Color(0.5, 0.3, 0.25, 0.25))
-	for i in range(30):
-		var p := Vector2(fmod(i * 197.0, size.x), 80 + fmod(i * 131.0, maxf(1.0, size.y - 160)))
-		draw_circle(p, 2, Color(1, 1, 1, 0.05))
+## The painted battlefield, scaled to cover the screen, with a gentle vignette.
+func _draw_backdrop() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.08, 0.1))
+	draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
+	if terrain == "glade":
+		# The glade shares the meadow painting, cooled towards evening.
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.12, 0.2, 0.2))
+	var dark := Color(0.02, 0.03, 0.05, 0.5)
+	var clear := Color(dark, 0.0)
+	var edge := minf(220.0, size.x * 0.16)
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(edge, 0), Vector2(edge, size.y), Vector2(0, size.y)]),
+		PackedColorArray([dark, clear, clear, dark]))
+	draw_polygon(PackedVector2Array([Vector2(size.x - edge, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(size.x - edge, size.y)]),
+		PackedColorArray([clear, dark, dark, clear]))
 
-func _hex(cell: Vector2i, fill: Color, edge: Color, width: float) -> void:
+## Dark bands behind the top and bottom bars, so text stays readable over art.
+func _draw_hud_backing() -> void:
+	var top := Color(0.03, 0.04, 0.07, 0.72)
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(size.x, 0), Vector2(size.x, 84), Vector2(0, 84)]),
+		PackedColorArray([top, top, Color(top, 0.0), Color(top, 0.0)]))
+	var mid := size.y - 112.0
+	var low := Color(0.03, 0.04, 0.07, 0.6)
+	draw_polygon(PackedVector2Array([Vector2(0, mid - 36), Vector2(size.x, mid - 36), Vector2(size.x, mid), Vector2(0, mid)]),
+		PackedColorArray([Color(low, 0.0), Color(low, 0.0), low, low]))
+	var bot := Color(0.03, 0.04, 0.07, 0.85)
+	draw_polygon(PackedVector2Array([Vector2(0, mid), Vector2(size.x, mid), Vector2(size.x, size.y), Vector2(0, size.y)]),
+		PackedColorArray([low, low, bot, bot]))
+
+func _hex_pts(cell: Vector2i, inset: float = 2.0) -> PackedVector2Array:
 	var c := _px(cell)
 	var pts := PackedVector2Array()
 	for i in range(6):
 		var a := deg_to_rad(60 * i - 30)
-		pts.append(c + Vector2(cos(a), sin(a)) * (R - 2))
-	draw_colored_polygon(pts, fill)
-	pts.append(pts[0])
-	draw_polyline(pts, edge, width, true)
+		pts.append(c + Vector2(cos(a), sin(a)) * (R - inset))
+	return pts
+
+func _hex(cell: Vector2i, fill: Color, edge: Color, width: float) -> void:
+	var pts := _hex_pts(cell)
+	if fill.a > 0.0:
+		draw_colored_polygon(pts, fill)
+	if edge.a > 0.0:
+		pts.append(pts[0])
+		draw_polyline(pts, edge, width, true)
+
+## The hex grid, the reachable area and the chosen destination.
+func _draw_grid(act: Dictionary, reach: Dictionary) -> void:
+	var pulse := 0.5 + 0.5 * sin(_time * 4.0)
+	for r in range(Hex.ROWS):
+		for c in range(Hex.COLS):
+			var cell := Vector2i(c, r)
+			# A faint etched grid: a dark line with a light edge reads on grass,
+			# cobbles and wet sand alike.
+			_hex(cell, Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.2), 1.5)
+	# While a spell waits for a target, the movement area would only distract.
+	if not reach.is_empty() and spell_mode == "":
+		for cell in reach:
+			if cell == act["pos"]:
+				continue
+			_hex(cell, Color(0.04, 0.03, 0.0, 0.26), Color(1.0, 0.88, 0.52, 0.5), 2.0)
+	if spell_mode == "" and sel_cell.x >= 0 and sel_kind in ["move", "attack"]:
+		_hex(sel_cell, Color(1.0, 0.86, 0.45, 0.32 + 0.12 * pulse), Color(1.0, 0.92, 0.6, 0.95), 3.0)
+
+## The previewed route: footsteps for walkers, a flight arc for flyers, an
+## arrow onto the target for a melee attack and a ballistic arc for a shot.
+func _draw_plan(act: Dictionary) -> void:
+	var gold := Color(1.0, 0.9, 0.55, 0.95)
+	if sel_kind in ["move", "attack"] and sel_cell.x >= 0 and sel_cell != act["pos"]:
+		var path := battle.path_for(act, sel_cell)
+		if battle.is_flyer(act):
+			var a := _px(act["pos"])
+			var b := _px(sel_cell)
+			var n := int(a.distance_to(b) / 18.0)
+			for i in range(1, n):
+				var v := float(i) / n
+				var p := a.lerp(b, v) + Vector2(0, -sin(PI * v) * R * 0.7)
+				draw_circle(p, 4.0, Color(0, 0, 0, 0.5))
+				draw_circle(p, 2.8, gold)
+		else:
+			for i in range(1, path.size()):
+				var a := _px(battle._cell(path[i - 1]))
+				var b := _px(battle._cell(path[i]))
+				for k in [0.5, 1.0]:
+					if k == 1.0 and i == path.size() - 1:
+						continue
+					var p := a.lerp(b, k)
+					draw_circle(p, 6.0 if k == 1.0 else 3.5, Color(0, 0, 0, 0.5))
+					draw_circle(p, 4.5 if k == 1.0 else 2.5, gold)
+	if sel_kind == "attack" and sel_target >= 0 and sel_cell.x >= 0:
+		var a := _px(sel_cell)
+		var b := _px(battle.stack_by_id(sel_target)["pos"])
+		_arrow(a.lerp(b, 0.25), a.lerp(b, 0.72), Color(1.0, 0.45, 0.35, 0.95), 5.0)
+	elif sel_kind == "shoot" and sel_target >= 0:
+		var a := _px(act["pos"]) + Vector2(0, -R * 0.6)
+		var b := _chest(sel_target)
+		var arc := minf(90.0, a.distance_to(b) * 0.16)
+		var n := int(a.distance_to(b) / 22.0)
+		for i in range(1, n):
+			var v := float(i) / n
+			var p := a.lerp(b, v) + Vector2(0, -sin(PI * v) * arc)
+			draw_circle(p, 3.6, Color(0, 0, 0, 0.45))
+			draw_circle(p, 2.4, Color(1.0, 0.6, 0.45, 0.95))
+
+func _arrow(a: Vector2, b: Vector2, col: Color, w: float) -> void:
+	var d := (b - a).normalized()
+	var n := d.orthogonal()
+	draw_line(a, b - d * 8.0, Color(0, 0, 0, 0.5), w + 3.0)
+	draw_line(a, b - d * 8.0, col, w)
+	var head := PackedVector2Array([b + d * 4.0, b - d * 14.0 + n * 10.0, b - d * 14.0 - n * 10.0])
+	draw_colored_polygon(head, Color(0, 0, 0, 0.5))
+	draw_colored_polygon(PackedVector2Array([b, b - d * 12.0 + n * 8.0, b - d * 12.0 - n * 8.0]), col)
+
+## Where a semi-transparent copy of the active stack previews its new position.
+func _ghost_cell(act: Dictionary) -> Vector2i:
+	if spell_mode == "" and sel_kind in ["move", "attack"] and sel_cell.x >= 0 and sel_cell != act["pos"]:
+		return sel_cell
+	return Vector2i(-1, -1)
+
+func _draw_ghost(act: Dictionary, cell: Vector2i) -> void:
+	var tex: Texture2D = UIArt.troop(act["type"])
+	if tex == null:
+		return
+	var c := _px(cell)
+	var feet := c + Vector2(0, R * 0.42)
+	draw_colored_polygon(FX.ellipse(feet, R * 0.55, R * 0.18), Color(0, 0, 0, 0.25))
+	var sz := _sprite_size(act["type"])
+	var face := 1.0
+	if absf(c.x - _px(act["pos"]).x) > 1.0:
+		face = signf(c.x - _px(act["pos"]).x)
+	if sel_kind == "attack" and sel_target >= 0:
+		face = signf(_px(battle.stack_by_id(sel_target)["pos"]).x - c.x)
+	draw_set_transform(feet + _so, 0.0, Vector2(face * _natural_face(act["type"]), 1.0))
+	draw_texture_rect(tex, Rect2(-sz.x / 2.0, -sz.y, sz.x, sz.y), false, Color(1, 1, 1, 0.45))
+	draw_set_transform(_so)
+
+## The direction the painted art faces: player creatures right, enemies left.
+func _natural_face(type_key: String) -> float:
+	return 1.0 if Creatures.t(type_key)["side"] == "player" else -1.0
+
+func _draw_hero() -> void:
+	var r := _hero_rect()
+	if r.size == Vector2.ZERO:
+		return
+	var cls := String(Game.state["hero"]["class"])
+	var tex: Texture2D = UIArt.scenery(cls)
+	var bob := 0.0 if Sound.reduced_motion else sin(_time * 1.6) * 1.5
+	var lift := 8.0 * _hero_cast
+	var feet := Vector2(r.get_center().x, r.end.y)
+	draw_colored_polygon(FX.ellipse(feet + Vector2(4, -4), r.size.x * 0.42, r.size.x * 0.1), Color(0, 0, 0, 0.35))
+	draw_texture_rect(tex, Rect2(r.position + Vector2(0, bob - lift), r.size), false)
+	if _hero_cast > 0.0:
+		var hand := _hero_hand() + Vector2(0, bob - lift)
+		for i in 3:
+			draw_circle(hand, 8.0 + 10.0 * i, Color(0.75, 0.88, 1.0, 0.16 * _hero_cast))
 
 func _draw_obstacle(cell: Vector2i) -> void:
 	var c := _px(cell)
-	match terrain:
-		"shore":
-			draw_circle(c + Vector2(0, 6), 26, Color(0.35, 0.36, 0.4))
-			draw_circle(c + Vector2(-8, 0), 16, Color(0.48, 0.5, 0.55))
-		"market":
-			draw_rect(Rect2(c + Vector2(-22, -16), Vector2(44, 34)), Color(0.45, 0.3, 0.18))
-			draw_line(c + Vector2(-22, -16), c + Vector2(22, 18), Color(0.3, 0.2, 0.1), 3.0)
-		_:
-			draw_rect(Rect2(c + Vector2(-5, -6), Vector2(10, 24)), Color(0.35, 0.24, 0.14))
-			draw_circle(c + Vector2(0, -16), 24, Color(0.14, 0.32, 0.18))
-			draw_circle(c + Vector2(-7, -22), 14, Color(0.2, 0.42, 0.24))
+	var names: Array = OBSTACLE_ART.get(terrain, OBSTACLE_ART["glade"])
+	var tex: Texture2D = UIArt.scenery(names[(cell.x * 7 + cell.y * 13) % names.size()])
+	var feet := c + Vector2(0, R * 0.5)
+	draw_colored_polygon(FX.ellipse(feet + Vector2(6, -4), R * 0.82, R * 0.26), Color(0, 0, 0, 0.32))
+	if tex == null:
+		draw_circle(c, R * 0.5, Color(0.2, 0.3, 0.2))
+		return
+	var sz := tex.get_size()
+	var w := R * 1.9
+	var h := w * sz.y / sz.x
+	if h > R * 2.1:
+		h = R * 2.1
+		w = h * sz.x / sz.y
+	draw_texture_rect(tex, Rect2(feet + Vector2(-w / 2.0, -h * 0.94), Vector2(w, h)), false)
 
-func _draw_stack(s: Dictionary, act: Dictionary) -> void:
+func _draw_stack(s: Dictionary, act: Dictionary, can: bool, att_ok: Dictionary) -> void:
 	var d: Dictionary = disp[s["id"]]
 	if d["alpha"] <= 0.01:
 		return
+	var reduced := Sound.reduced_motion
+	var id: int = s["id"]
+	var a: float = d["alpha"]
+	var look := _look(s["type"])
+	var hover := 0.0
+	if _hovers(s["type"]) and not reduced:
+		hover = 5.0 + 4.0 * sin(_time * 2.3 + id * 1.3)
+	var lift: float = d["lift"] + hover
 	var c: Vector2 = d["pos"] + d["off"]
-	var mod := Color(1, 1, 1, d["alpha"])
-	var is_active: bool = not act.is_empty() and act["id"] == s["id"] and not _playing
-	draw_set_transform(c + Vector2(0, R * 0.42), 0.0, Vector2(1, 0.35))
-	draw_circle(Vector2.ZERO, R * 0.62, Color(0, 0, 0, 0.35 * d["alpha"]))
+	var feet := c + Vector2(0, R * 0.42)
+	var pulse := 0.5 + 0.5 * sin(_time * 5.0)
+	# A soft shadow anchors the figure. It shrinks as the stack rises.
+	var sh := R * 0.58 * float(look["scale"]) * (1.0 - clampf(lift / 140.0, 0.0, 0.45))
+	draw_colored_polygon(FX.ellipse(feet + Vector2(5, 0), sh * 1.25, sh * 0.4), Color(0, 0, 0, 0.16 * a))
+	draw_colored_polygon(FX.ellipse(feet + Vector2(3, 0), sh, sh * 0.3), Color(0, 0, 0, 0.36 * a))
+	var is_active: bool = can and act["id"] == id
+	var dim := 1.0
 	if is_active:
-		draw_circle(Vector2.ZERO, R * 0.8, Color(1, 0.82, 0.4, 0.35 + 0.15 * sin(_time * 5)))
-	if s["id"] == sel_target:
-		draw_arc(Vector2.ZERO, R * 0.8, 0, TAU, 32, UI.RED, 6.0)
-	draw_set_transform(Vector2.ZERO)
+		for i in 3:
+			draw_colored_polygon(FX.ellipse(feet, R * (0.7 + 0.14 * i), R * (0.25 + 0.05 * i)), Color(1.0, 0.82, 0.4, 0.1 + 0.04 * pulse))
+		draw_polyline(FX.ellipse(feet, R * 0.78, R * 0.28, 28, true), Color(1.0, 0.86, 0.45, 0.65 + 0.3 * pulse), 3.0, true)
+	elif _playing and id == _acting_id:
+		var ring := Color(1.0, 0.86, 0.45, 0.7) if s["side"] == "player" else Color(1.0, 0.45, 0.35, 0.7)
+		draw_polyline(FX.ellipse(feet, R * 0.74, R * 0.26, 28, true), ring, 2.5, true)
+	if can and spell_mode != "":
+		if _spell_target_ok(spell_mode, s):
+			var sc := Color(0.75, 0.6, 1.0) if Creatures.SPELLS[spell_mode]["target"] == "enemy" else Color(0.55, 1.0, 0.7)
+			draw_polyline(FX.ellipse(feet, R * 0.76, R * 0.27, 28, true), Color(sc, 0.5 + 0.4 * pulse), 3.0, true)
+		else:
+			dim = 0.55
+	elif can and att_ok.get(id, false) and id != sel_target:
+		draw_polyline(FX.ellipse(feet, R * 0.72, R * 0.25, 28, true), Color(1.0, 0.42, 0.32, 0.35 + 0.3 * pulse), 2.5, true)
+	if id == sel_target and can:
+		var tc := UI.RED
+		if spell_mode != "" and Creatures.SPELLS[spell_mode]["target"] != "enemy":
+			tc = UI.GREEN
+		draw_polyline(FX.ellipse(feet, R * 0.8, R * 0.29, 28, true), Color(0, 0, 0, 0.5), 7.0, true)
+		draw_polyline(FX.ellipse(feet, R * 0.8, R * 0.29, 28, true), tc, 4.0, true)
+	if s["slowed"] > 0:
+		draw_polyline(FX.ellipse(feet, R * 0.6, R * 0.2, 20, true), Color(0.45, 0.8, 0.7, 0.6), 2.0, true)
 	var tex: Texture2D = UIArt.troop(s["type"])
+	var sz := _sprite_size(s["type"])
 	if tex:
-		var sz := tex.get_size()
-		var h := R * 1.75
-		var w := h * sz.x / sz.y
-		if w > R * 1.9:
-			w = R * 1.9
-			h = w * sz.y / sz.x
-		var feet := c + Vector2(0, R * 0.42)
-		var rect := Rect2(feet + Vector2(-w / 2, -h), Vector2(w, h))
-		draw_texture_rect(tex, rect, false, mod)
+		var breath := 0.0 if reduced else sin(_time * 2.0 + id * 1.7) * 0.012
+		var sq: float = d["squash"]
+		var flip: float = d["face"] * _natural_face(s["type"])
+		var scale := Vector2((1.0 + 0.07 * sq - breath) * flip, 1.0 - 0.07 * sq + breath)
+		draw_set_transform(feet + _so + Vector2(0, d["sink"] - lift), d["rot"], scale)
+		var rect := Rect2(-sz.x / 2.0, -sz.y, sz.x, sz.y)
+		if s["haste"] > 0 and not reduced:
+			# Faint after-images trail a hasted stack.
+			for i in 2:
+				draw_texture_rect(tex, Rect2(rect.position + Vector2(-10.0 * (i + 1), 0), rect.size), false, Color(0.85, 0.95, 1.0, 0.14 * a))
+		draw_texture_rect(tex, rect, false, Color(dim, dim, dim, a))
+		if d["white"] > 0:
+			draw_texture_rect(tex, rect, false, Color(2.6, 2.4, 2.2, d["white"] * 0.75 * a))
 		if d["flash"] > 0:
-			draw_texture_rect(tex, rect, false, Color(1, 0.4, 0.3, d["flash"] * 0.6 * d["alpha"]))
+			draw_texture_rect(tex, rect, false, Color(1, 0.35, 0.25, d["flash"] * 0.5 * a))
+		draw_set_transform(_so)
+	var head := feet + Vector2(0, -sz.y - lift + d["sink"])
+	if is_active and not reduced:
+		var y := head.y - 8.0 - 4.0 * sin(_time * 4.0)
+		var tri := PackedVector2Array([Vector2(feet.x - 9, y - 10), Vector2(feet.x + 9, y - 10), Vector2(feet.x, y)])
+		draw_colored_polygon(PackedVector2Array([tri[0] + Vector2(-2, -2), tri[1] + Vector2(2, -2), tri[2] + Vector2(0, 3)]), Color(0, 0, 0, 0.55))
+		draw_colored_polygon(tri, UI.GOLD)
 	if s["marked"]:
-		draw_circle(c + Vector2(R * 0.55, -R * 1.1), 9, Color(0.6, 0.85, 1.0, 0.6 + 0.4 * sin(_time * 6)))
+		FX.star(self, head + Vector2(R * 0.45 * _rest_face(s), 12), 9.0 + 2.0 * pulse, Color(0.65, 0.88, 1.0, 0.75 + 0.25 * pulse))
 	if s["defending"]:
-		draw_colored_polygon(PackedVector2Array([c + Vector2(-R * 0.75, -R * 0.9), c + Vector2(-R * 0.45, -R * 0.95), c + Vector2(-R * 0.45, -R * 0.6), c + Vector2(-R * 0.6, -R * 0.45), c + Vector2(-R * 0.75, -R * 0.6)]), UI.BLUE)
+		var b := feet + Vector2(-R * 0.55 * _rest_face(s), -R * 0.95)
+		draw_colored_polygon(PackedVector2Array([b + Vector2(-11, -12), b + Vector2(11, -12), b + Vector2(11, 2), b + Vector2(0, 13), b + Vector2(-11, 2)]), Color(0, 0, 0, 0.5 * a))
+		draw_colored_polygon(PackedVector2Array([b + Vector2(-9, -10), b + Vector2(9, -10), b + Vector2(9, 1), b + Vector2(0, 10), b + Vector2(-9, 1)]), Color(UI.BLUE, a))
 	if s["ward"] > 0:
-		draw_arc(c + Vector2(0, -R * 0.5), R * 0.95, 0, TAU, 40, Color(0.6, 0.85, 1.0, 0.45), 3.0)
+		draw_arc(feet + Vector2(0, -R * 0.1), R * 0.95, PI * 1.05, PI * 1.95, 28, Color(0.6, 0.85, 1.0, (0.35 + 0.2 * pulse) * a), 3.0, true)
+
+## The stack's creature count on a small plate at its front corner, where it
+## stays inside the stack's own hex.
+func _draw_count(s: Dictionary, d: Dictionary, c: Vector2) -> void:
+	var a: float = d["alpha"]
+	if d["count"] <= 0:
+		return
 	var font := get_theme_default_font()
+	var fs := 19
 	var txt := str(d["count"])
-	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
-	var badge := Rect2(c + Vector2(-tw / 2 - 10, R * 0.48), Vector2(tw + 20, 26))
-	var bcol := Color(0.15, 0.3, 0.55, 0.95 * d["alpha"]) if s["side"] == "player" else Color(0.55, 0.16, 0.14, 0.95 * d["alpha"])
-	draw_rect(badge, bcol)
-	draw_rect(badge, Color(1, 0.85, 0.5, 0.8 * d["alpha"]), false, 1.5)
-	draw_string(font, badge.position + Vector2(10, 20), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, d["alpha"]))
+	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var k: float = 1.0 + 0.3 * d["bump"]
+	var w := maxf(30.0, tw + 14.0) * k
+	var h := 24.0 * k
+	var centre := c + Vector2(R * 0.4 * _rest_face(s), R * 0.5)
+	var rect := Rect2(centre - Vector2(w / 2.0, h / 2.0), Vector2(w, h))
+	var bcol := Color(0.13, 0.27, 0.52, 0.96 * a) if s["side"] == "player" else Color(0.52, 0.14, 0.13, 0.96 * a)
+	draw_rect(Rect2(rect.position + Vector2(1, 2), rect.size), Color(0, 0, 0, 0.45 * a))
+	draw_rect(rect, bcol)
+	draw_rect(rect, Color(1, 0.85, 0.5, 0.9 * a), false, 1.5)
+	var fsk := int(fs * k)
+	var tw2 := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsk).x
+	var base := Vector2(centre.x - tw2 / 2.0, centre.y + fsk * 0.36)
+	draw_string_outline(font, base, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsk, 4, Color(0, 0, 0, 0.6 * a))
+	draw_string(font, base, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsk, Color(1, 1, 1, a))
+
+## Expected results on the field, stacked over the target so the kills and the
+## counter-strike read together. Near the top bar they move under its feet.
+func _draw_preview_labels(_act: Dictionary) -> void:
+	if _pv.is_empty():
+		return
+	var t := battle.stack_by_id(_pv["target"])
+	if t.is_empty() or not battle.alive(t):
+		return
+	var font := get_theme_default_font()
+	var react: String = _pv.get("react", "")
+	var feet := _feet(t["id"])
+	var top := feet.y - _sprite_size(t["type"]).y - 16.0
+	var lines := [[_pv["text"], _pv["color"], 22]]
+	if react != "":
+		lines.append([react, Color(1.0, 0.7, 0.4), 17])
+	var y := top
+	var step := -32.0
+	if top - 32.0 * (lines.size() - 1) < 96.0:
+		y = feet.y + 40.0
+		step = 32.0
+	for l in lines:
+		_pill(font, Vector2(feet.x, y), l[0], l[1], l[2])
+		y += step
+
+func _pill(font: Font, centre: Vector2, text: String, col: Color, fs: int) -> void:
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var rect := Rect2(centre - Vector2(tw / 2.0 + 10.0, fs * 0.75), Vector2(tw + 20.0, fs * 1.45))
+	draw_rect(rect, Color(0.04, 0.05, 0.09, 0.85))
+	draw_rect(rect, Color(col, 0.9), false, 2.0)
+	draw_string(font, Vector2(centre.x - tw / 2.0, centre.y + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+func _draw_projectile() -> void:
+	if _projectile.is_empty():
+		return
+	var f: Vector2 = _projectile["from"]
+	var t: Vector2 = _projectile["to"]
+	var v: float = _projectile["t"]
+	var arc: float = _projectile["arc"]
+	var p := _projectile_pos()
+	var tan := ((t - f) + Vector2(0, -cos(v * PI) * PI * arc)).normalized()
+	match _projectile["kind"]:
+		"arrow":
+			# Drawn a little larger than life so a phone shows the flight clearly.
+			var tail := p - tan * 36.0
+			var n := tan.orthogonal()
+			draw_line(p - tan * 110.0, tail, Color(1, 1, 0.9, 0.12), 6.0)
+			draw_line(p - tan * 80.0, tail, Color(1, 1, 0.9, 0.3), 2.0)
+			draw_line(tail, p, Color(0, 0, 0, 0.55), 6.0)
+			draw_line(tail, p, Color(0.7, 0.5, 0.28), 3.5)
+			draw_colored_polygon(PackedVector2Array([p + tan * 10.0, p - tan * 4.0 + n * 6.0, p - tan * 4.0 - n * 6.0]), Color(0.92, 0.94, 0.98))
+			draw_line(tail, tail - tan * 9.0 + n * 7.0, Color(0.95, 0.98, 0.88), 3.0)
+			draw_line(tail, tail - tan * 9.0 - n * 7.0, Color(0.95, 0.98, 0.88), 3.0)
+		"ember":
+			for i in 3:
+				draw_circle(p, 13.0 - 4.0 * i, Color(1.0, 0.5 + 0.15 * i, 0.15, 0.25 + 0.25 * i))
+			draw_circle(p, 3.5, Color(1, 1, 0.85))
+		"fireball":
+			for i in 4:
+				draw_circle(p, 22.0 - 5.0 * i, Color(1.0, 0.45 + 0.12 * i, 0.12, 0.18 + 0.2 * i))
+			draw_circle(p, 5.0, Color(1, 1, 0.9))
+		"mote":
+			var sp := p + Vector2(cos(v * 14.0), sin(v * 14.0)) * 10.0 * (1.0 - v)
+			for i in 3:
+				draw_circle(sp, 12.0 - 4.0 * i, Color(0.7, 0.88, 1.0, 0.2 + 0.25 * i))
+			FX.star(self, sp, 7.0, Color(1, 1, 1, 0.95))
+
+## Starfall: each star streaks down and bursts where it lands.
+func _draw_stars() -> void:
+	for st in _stars:
+		var v := clampf((_star_t - st["delay"]) / 0.6, 0.0, 1.0)
+		if v <= 0.0 or v >= 1.0:
+			continue
+		var k := v * (0.35 + 0.65 * v)
+		var p: Vector2 = (st["from"] as Vector2).lerp(st["to"], k)
+		var dir: Vector2 = ((st["to"] as Vector2) - st["from"]).normalized()
+		draw_line(p - dir * 90.0, p, Color(0.75, 0.85, 1.0, 0.25), 6.0)
+		draw_line(p - dir * 60.0, p, Color(0.9, 0.95, 1.0, 0.7), 2.5)
+		draw_circle(p, 12.0, Color(0.8, 0.88, 1.0, 0.3))
+		FX.star(self, p, 11.0, Color(1, 1, 1, 0.95))
+
+func _draw_banner(font: Font) -> void:
+	var a := clampf(_banner_t / 0.2, 0.0, 1.0)
+	var fs := 40
+	var w2 := font.get_string_size(_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var y := size.y * 0.42
+	var band := Rect2(size.x / 2 - w2 / 2 - 70, y - 44, w2 + 140, 60)
+	draw_rect(band, Color(0.04, 0.05, 0.09, 0.7 * a))
+	draw_line(band.position, band.position + Vector2(band.size.x, 0), Color(UI.GOLD, 0.8 * a), 2.0)
+	draw_line(band.position + Vector2(0, band.size.y), band.end, Color(UI.GOLD, 0.8 * a), 2.0)
+	var bp := Vector2(size.x / 2 - w2 / 2, y)
+	draw_string_outline(font, bp, _banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, Color(0, 0, 0, 0.8 * a))
+	draw_string(font, bp, _banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(UI.GOLD, a))
 
 # --- Result --------------------------------------------------------------
 
@@ -784,9 +1591,13 @@ func _show_result() -> void:
 		col.add_child(UI.label("Experience: +%d" % res["xp"], 20, UI.BLUE))
 	else:
 		var hint_pages: Array = World.STORY.get(res["story"], [])
-		if not hint_pages.is_empty():
-			col.add_child(UI.label("Hint: " + String(hint_pages[0]["text"]), 19, UI.DIM))
-		col.add_child(UI.label("Nothing was lost. The army is back where it stood before the battle.", 18, UI.DIM))
+		if object_id == "lantern_breakwater":
+			col.add_child(UI.label("Keep the Lantern Moths behind your guards. Renew their ward when the shield fades.", 19, UI.INK, true))
+		elif not hint_pages.is_empty():
+			col.add_child(UI.label(String(hint_pages[0]["text"]), 19, UI.INK, true))
+		col.add_child(UI.label("Your troops and mana are back to their strength before the fight.", 18, UI.DIM, true))
+		if not res.get("reinforced", {}).is_empty():
+			col.add_child(UI.label("Hester sent reinforcements. " + _losses_text(res["reinforced"]) + " joined your army.", 19, UI.GREEN, true))
 	var row := UI.hbox(12)
 	if not win:
 		row.add_child(UI.button("Try again", func(): done.emit({"retry": object_id}), 200))

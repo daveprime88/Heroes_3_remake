@@ -2,7 +2,32 @@
 
 David wants an Android game for Christmas 2026. Build one complete, warm fantasy mystery with companions and a town to restore. Give the adventure an ending before adding more maps. The title and story below are proposals.
 
-**Start here.** Prove that a small Android build can launch, save, close and resume offline. Then make the first lantern playable from town to battle and back. Play it before expanding the map. The initial checkout contained no game code. This handoff and the [offline comparison viewer](tools/reference.html) cover discovery.
+## Resume here
+
+**22 December 2026, Brisbane.** Development is in progress on `agent/three-lanterns-build`. No playable APK has passed a launch test yet. The next milestone is a playable first lantern and a verified offline save on Android.
+
+1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
+2. Check which work below still has an active owner before editing.
+3. Run the available game tests and play the last working build before adding features.
+4. Update this section with the last verified build, open defects and next action after each milestone.
+
+### Plan and progress
+
+| Stage | Status | Evidence or next step |
+| --- | --- | --- |
+| 1. Reference review | Complete | The [offline comparison viewer](tools/reference.html) passed checks for 16 images and 19 video bookmarks. See the capture index below. |
+| 2. Campaign design | Agreed direction | David confirmed the device, story, controls and rules below. The title, character names and encounters are working designs. |
+| 3. Game rules | In progress | The game developer is writing `game/rules/`. Test movement, melee retaliation, hero choices, automatic building and recruitment. |
+| 4. Android packaging | In progress | The packaging developer owns `game/export_presets.cfg` and `tools/android*`. Verify a signed arm64 APK, its permissions and offline launch. |
+| 5. Art and controls | In progress | The coordinator supplies `game/assets/art/`. The game developer owns the UI, music and integration. Review the actual screens at both phone sizes. |
+| 6. First adventure | Pending playtest | Play from the first clue through a fight, return to town and resume after closing. Then verify all three lanterns and the ending. |
+| 7. Balance and delivery | Pending | Replay with both heroes, test a defeat and fix tedious steps. Record remaining risks, the APK path and how to install it. |
+
+### Local recovery
+
+The repository started empty. GitHub rejected the push from the active account. David asked for signed local commits and backup branches while he sleeps. Leave SSH credentials alone. The first recovery point is `backup/01-android-brief` at `2d00152`. Run `git branch --list 'backup/*' -vv` for later checkpoints. Keep working on the development branch.
+
+The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. Do not install on either personal phone without selecting the device with David.
 
 ## Decisions from David
 

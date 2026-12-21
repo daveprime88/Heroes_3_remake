@@ -1,0 +1,12 @@
+# Godot caches and local exports
+game/.godot/
+game/export_presets.cfg.local
+build/
+*.apk
+*.aab
+*.keystore
+*.jks
+# Personal reference media stays outside the repository
+*.mp4
+reference_media/
+.DS_Store

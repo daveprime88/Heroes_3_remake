@@ -1,0 +1,198 @@
+class_name Town
+extends RefCounted
+## Saltmere's buildings and the steward. Pure functions over the save dictionary.
+##
+## The steward acts once per new day: collect income, build at most one building,
+## then recruit. `last_day` records the day already processed, so loading a save
+## and ending the same day again cannot pay, build or recruit twice. The steward
+## never spends gold below the reserve the player set.
+
+const BASE_INCOME := 500
+
+const BUILDINGS := {
+	"hall": {"name": "Town Hall", "cost": 1500, "req": [], "income": 250,
+		"text": "+250 gold each day."},
+	"inn": {"name": "Seaside Inn", "cost": 1000, "req": [],
+		"text": "+1 morale for the army. Travellers bring news."},
+	"barracks": {"name": "Quay Barracks", "cost": 600, "req": [], "unit": "quay_guard", "growth": 8,
+		"text": "+8 Quay Guards each week."},
+	"briar": {"name": "Briar Range", "cost": 800, "req": ["barracks"], "unit": "briar_scout", "growth": 6,
+		"text": "+6 Briar Scouts each week."},
+	"stables": {"name": "Hill Stables", "cost": 1400, "req": ["briar"], "unit": "hillrunner", "growth": 4,
+		"text": "+4 Hillrunners each week."},
+	"belltower": {"name": "Bell Tower", "cost": 2800, "req": ["stables", "hall"], "unit": "bell_warden", "growth": 2,
+		"text": "+2 Bell Wardens each week."},
+	"granary": {"name": "Harbour Granary", "cost": 1500, "req": ["barracks"],
+		"text": "+50% weekly troops of every kind."},
+	"forge": {"name": "Anchor Forge", "cost": 1600, "req": ["barracks"],
+		"text": "+1 attack for the hero's army."},
+	"study": {"name": "Lamp Study", "cost": 1000, "req": [], "spells": ["mend", "ward"],
+		"text": "Teaches Mend and Lantern Ward."},
+	"library": {"name": "Star Library", "cost": 2400, "req": ["study"], "spells": ["haste", "starfall"],
+		"text": "Teaches Tailwind and Starfall."},
+	"lookout": {"name": "Gull Lookout", "cost": 900, "req": [],
+		"text": "The hero sees 2 tiles further through the fog."},
+	"market": {"name": "Moonlit Market", "cost": 0, "req": [], "income": 300, "story": true,
+		"text": "+300 gold each day. Reopens when the first lantern is lit."},
+}
+
+const PLANS := {
+	"growth": {"name": "Growth", "order": ["hall", "granary", "inn", "briar", "stables", "lookout", "study", "forge", "belltower", "library"],
+		"why": "Growth builds income first, so every later building comes sooner."},
+	"defence": {"name": "Defence", "order": ["briar", "stables", "forge", "granary", "belltower", "hall", "inn", "study", "lookout", "library"],
+		"why": "Defence builds troop dwellings first, so the army grows fastest."},
+	"magic": {"name": "Magic", "order": ["study", "hall", "library", "inn", "briar", "granary", "stables", "forge", "lookout", "belltower"],
+		"why": "Magic builds the Lamp Study first, so the hero learns spells sooner."},
+}
+
+const RESERVES := [0, 500, 1000, 2000]
+const KEEP_OPTIONS := {"none": 0.0, "quarter": 0.25, "half": 0.5}
+
+static func new_town() -> Dictionary:
+	return {
+		"built": {"barracks": true},
+		"pool": {"quay_guard": 8},
+		"garrison": {},
+		"plan": "growth",
+		"auto_build": true,
+		"auto_recruit": true,
+		"reserve": 500,
+		"keep": "quarter",
+		"spells": [],
+		"last_day": 1,
+		"news": [],
+	}
+
+static func income(town: Dictionary) -> int:
+	var g := BASE_INCOME
+	for k in town["built"]:
+		g += int(BUILDINGS[k].get("income", 0))
+	return g
+
+static func can_build(town: Dictionary, key: String) -> bool:
+	var b: Dictionary = BUILDINGS[key]
+	if town["built"].has(key) or b.get("story", false):
+		return false
+	for r in b["req"]:
+		if not town["built"].has(r):
+			return false
+	return true
+
+## The building the steward wants next under the current plan, with a reason.
+## Returns {} when every building in the plan is complete.
+static func next_building(town: Dictionary) -> Dictionary:
+	var plan: Dictionary = PLANS[town["plan"]]
+	for k in plan["order"]:
+		if can_build(town, k):
+			return {"key": k, "cost": BUILDINGS[k]["cost"], "reason": plan["why"]}
+	return {}
+
+static func spendable(state: Dictionary) -> int:
+	return maxi(0, int(state["gold"]) - int(state["town"]["reserve"]))
+
+static func build(state: Dictionary, key: String, respect_reserve: bool) -> bool:
+	var town: Dictionary = state["town"]
+	if not can_build(town, key):
+		return false
+	var cost: int = BUILDINGS[key]["cost"]
+	var budget: int = spendable(state) if respect_reserve else int(state["gold"])
+	if cost > budget:
+		return false
+	state["gold"] = int(state["gold"]) - cost
+	_complete(town, key)
+	return true
+
+static func _complete(town: Dictionary, key: String) -> void:
+	town["built"][key] = true
+	for sp in BUILDINGS[key].get("spells", []):
+		if not sp in town["spells"]:
+			town["spells"].append(sp)
+
+static func restore(town: Dictionary, key: String) -> void:
+	_complete(town, key)
+
+static func weekly_growth(town: Dictionary) -> Dictionary:
+	var out := {}
+	var mult := 1.5 if town["built"].has("granary") else 1.0
+	for k in town["built"]:
+		var b: Dictionary = BUILDINGS[k]
+		if b.has("unit"):
+			out[b["unit"]] = int(b["growth"] * mult)
+	return out
+
+## Recruits from the pool into the garrison, strongest tier first.
+## Spends only gold above the reserve when `respect_reserve` is true.
+static func recruit_all(state: Dictionary, respect_reserve: bool) -> Dictionary:
+	var town: Dictionary = state["town"]
+	var bought := {}
+	var types: Array = town["pool"].keys()
+	types.sort_custom(func(a, b): return Creatures.t(a)["tier"] > Creatures.t(b)["tier"])
+	for t in types:
+		var cost: int = Creatures.t(t)["cost"]
+		var budget: int = spendable(state) if respect_reserve else int(state["gold"])
+		var n := mini(int(town["pool"][t]), budget / cost)
+		if n <= 0:
+			continue
+		state["gold"] = int(state["gold"]) - n * cost
+		town["pool"][t] = int(town["pool"][t]) - n
+		town["garrison"][t] = int(town["garrison"].get(t, 0)) + n
+		bought[t] = n
+	return bought
+
+## Runs every day from last_day + 1 up to `day`. Returns a list of news lines.
+static func process_days(state: Dictionary, day: int) -> Array:
+	var town: Dictionary = state["town"]
+	var news := []
+	while int(town["last_day"]) < day:
+		town["last_day"] = int(town["last_day"]) + 1
+		var d: int = town["last_day"]
+		var inc := income(town)
+		state["gold"] = int(state["gold"]) + inc
+		news.append("Day %d: +%d gold." % [d, inc])
+		if (d - 1) % 7 == 0:
+			var g := weekly_growth(town)
+			for t in g:
+				town["pool"][t] = int(town["pool"].get(t, 0)) + g[t]
+			news.append("A new week. Fresh recruits wait at the dwellings.")
+		if town["auto_build"]:
+			var nb := next_building(town)
+			if not nb.is_empty() and build(state, nb["key"], true):
+				news.append("Hester built the %s. %s" % [BUILDINGS[nb["key"]]["name"], BUILDINGS[nb["key"]]["text"]])
+		if town["auto_recruit"]:
+			var bought := recruit_all(state, true)
+			for t in bought:
+				news.append("Hester recruited %d %s into the garrison." % [bought[t], Creatures.t(t)["name"]])
+	town["news"] = (town["news"] + news).slice(-12)
+	return news
+
+## Troops that would leave the garrison when the hero calls for reinforcements.
+## The `keep` setting holds back a share of each kind to defend Saltmere.
+static func reinforcements(town: Dictionary) -> Dictionary:
+	var share: float = KEEP_OPTIONS[town["keep"]]
+	var out := {}
+	for t in town["garrison"]:
+		var have: int = town["garrison"][t]
+		var stay := int(ceil(have * share))
+		if have - stay > 0:
+			out[t] = have - stay
+	return out
+
+## Moves reinforcements into the hero's army. Joins existing stacks of the same
+## kind. The army holds at most 7 stacks, so extra kinds stay in the garrison.
+static func call_reinforcements(state: Dictionary) -> Dictionary:
+	var town: Dictionary = state["town"]
+	var moved := {}
+	var r := reinforcements(town)
+	for t in r:
+		var joined := false
+		for a in state["army"]:
+			if a["type"] == t:
+				a["count"] = int(a["count"]) + r[t]
+				joined = true
+		if not joined:
+			if state["army"].size() >= 7:
+				continue
+			state["army"].append({"type": t, "count": r[t]})
+		town["garrison"][t] = int(town["garrison"][t]) - r[t]
+		moved[t] = r[t]
+	return moved

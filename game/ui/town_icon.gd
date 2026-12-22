@@ -1,0 +1,153 @@
+extends Control
+## A small drawn icon for a number the player reads at a glance: gold, a
+## creature's strengths, and what the inn, forge, lookout and granary give.
+## Each icon fills the control's square, so one script serves every size.
+
+const KINDS := ["coin", "health", "attack", "defence", "damage", "speed", "shots", "melee",
+	"morale", "sight", "growth", "lock"]
+
+const GOLD := Color(1.0, 0.8, 0.36)
+const GOLD_DARK := Color(0.62, 0.42, 0.12)
+const OUTLINE := Color(0.08, 0.06, 0.05, 0.9)
+const STEEL := Color(0.86, 0.9, 0.95)
+const STEEL_DARK := Color(0.45, 0.5, 0.58)
+const WOOD := Color(0.5, 0.31, 0.16)
+
+var kind := "coin"
+
+func _init(k: String = "coin", px: float = 28.0) -> void:
+	kind = k
+	custom_minimum_size = Vector2(px, px)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+func _draw() -> void:
+	var s := minf(size.x, size.y)
+	var o := (size - Vector2(s, s)) * 0.5
+	match kind:
+		"coin": _coin(o, s)
+		"health": _heart(o, s)
+		"attack": _sword(o, s)
+		"melee": _crossed(o, s)
+		"defence": _shield(o, s)
+		"damage": _burst(o, s)
+		"speed": _chevrons(o, s)
+		"shots": _arrow(o, s)
+		"morale": _banner(o, s)
+		"sight": _eye(o, s)
+		"growth": _sheaf(o, s)
+		"lock": _lock(o, s)
+
+## Maps a point in a 0..1 square to the control.
+func _p(o: Vector2, s: float, x: float, y: float) -> Vector2:
+	return o + Vector2(x, y) * s
+
+func _poly(o: Vector2, s: float, pts: Array, fill: Color, line := OUTLINE, width := 1.5) -> void:
+	var out := PackedVector2Array()
+	for p: Vector2 in pts:
+		out.append(_p(o, s, p.x, p.y))
+	draw_colored_polygon(out, fill)
+	out.append(out[0])
+	draw_polyline(out, line, width, true)
+
+func _coin(o: Vector2, s: float) -> void:
+	var c := _p(o, s, 0.5, 0.5)
+	draw_circle(c + Vector2(0, s * 0.05), s * 0.42, GOLD_DARK, true, -1.0, true)
+	draw_circle(c, s * 0.42, GOLD, true, -1.0, true)
+	draw_circle(c, s * 0.42, OUTLINE, false, 1.5, true)
+	draw_circle(c, s * 0.29, GOLD_DARK, false, maxf(1.0, s * 0.06), true)
+	draw_arc(c, s * 0.34, PI * 1.1, PI * 1.45, 10, Color(1, 0.97, 0.8, 0.9), maxf(1.0, s * 0.05), true)
+
+func _heart(o: Vector2, s: float) -> void:
+	var pts := []
+	for i in range(40):
+		var t := TAU * i / 40.0
+		var x := 16.0 * pow(sin(t), 3)
+		var y := 13.0 * cos(t) - 5.0 * cos(2 * t) - 2.0 * cos(3 * t) - cos(4 * t)
+		pts.append(Vector2(0.5 + x / 38.0, 0.47 - y / 38.0))
+	_poly(o, s, pts, Color(0.88, 0.26, 0.24))
+	draw_circle(_p(o, s, 0.36, 0.34), s * 0.07, Color(1, 0.8, 0.78, 0.8), true, -1.0, true)
+
+func _sword(o: Vector2, s: float) -> void:
+	# A blade from the lower left to the upper right.
+	_poly(o, s, [Vector2(0.86, 0.1), Vector2(0.92, 0.08), Vector2(0.9, 0.14), Vector2(0.42, 0.62), Vector2(0.36, 0.56)], STEEL)
+	draw_line(_p(o, s, 0.39, 0.59), _p(o, s, 0.88, 0.11), STEEL_DARK, maxf(1.0, s * 0.03), true)
+	_poly(o, s, [Vector2(0.22, 0.5), Vector2(0.28, 0.44), Vector2(0.56, 0.72), Vector2(0.5, 0.78)], GOLD)
+	_poly(o, s, [Vector2(0.36, 0.62), Vector2(0.42, 0.68), Vector2(0.24, 0.86), Vector2(0.18, 0.8)], WOOD)
+	draw_circle(_p(o, s, 0.17, 0.87), s * 0.07, GOLD, true, -1.0, true)
+	draw_circle(_p(o, s, 0.17, 0.87), s * 0.07, OUTLINE, false, 1.2, true)
+
+## Two swords crossed: a creature that fights close and does not shoot.
+func _crossed(o: Vector2, s: float) -> void:
+	draw_set_transform(o + Vector2(s, 0), 0.0, Vector2(-1, 1))
+	_sword(Vector2.ZERO, s)
+	draw_set_transform(Vector2.ZERO)
+	_sword(o, s)
+
+func _shield(o: Vector2, s: float) -> void:
+	var pts := [Vector2(0.16, 0.14), Vector2(0.5, 0.06), Vector2(0.84, 0.14), Vector2(0.82, 0.5),
+		Vector2(0.7, 0.74), Vector2(0.5, 0.94), Vector2(0.3, 0.74), Vector2(0.18, 0.5)]
+	_poly(o, s, pts, GOLD)
+	var inner := []
+	for p: Vector2 in pts:
+		inner.append(Vector2(0.5, 0.5) + (p - Vector2(0.5, 0.5)) * 0.74 + Vector2(0, 0.02))
+	_poly(o, s, inner, Color(0.2, 0.36, 0.62), Color(0, 0, 0, 0), 0.0)
+	draw_line(_p(o, s, 0.5, 0.18), _p(o, s, 0.5, 0.82), GOLD, maxf(1.5, s * 0.07), true)
+
+func _burst(o: Vector2, s: float) -> void:
+	var pts := []
+	for i in range(16):
+		var r := 0.46 if i % 2 == 0 else 0.22
+		var a := TAU * i / 16.0 - PI / 2.0
+		pts.append(Vector2(0.5, 0.5) + Vector2(cos(a), sin(a)) * r)
+	_poly(o, s, pts, Color(1.0, 0.55, 0.2))
+	draw_circle(_p(o, s, 0.5, 0.5), s * 0.14, Color(1.0, 0.92, 0.6), true, -1.0, true)
+
+func _chevrons(o: Vector2, s: float) -> void:
+	for dx: float in [0.0, 0.3]:
+		_poly(o, s, [Vector2(0.12 + dx, 0.18), Vector2(0.3 + dx, 0.18), Vector2(0.58 + dx, 0.5),
+			Vector2(0.3 + dx, 0.82), Vector2(0.12 + dx, 0.82), Vector2(0.4 + dx, 0.5)], Color(0.45, 0.82, 0.95))
+
+func _arrow(o: Vector2, s: float) -> void:
+	draw_line(_p(o, s, 0.16, 0.84), _p(o, s, 0.74, 0.26), WOOD, maxf(2.0, s * 0.08), true)
+	_poly(o, s, [Vector2(0.9, 0.1), Vector2(0.82, 0.4), Vector2(0.6, 0.18)], STEEL)
+	_poly(o, s, [Vector2(0.1, 0.72), Vector2(0.2, 0.62), Vector2(0.3, 0.7), Vector2(0.2, 0.8)], Color(0.82, 0.3, 0.26))
+	_poly(o, s, [Vector2(0.28, 0.9), Vector2(0.38, 0.8), Vector2(0.3, 0.7), Vector2(0.2, 0.8)], Color(0.82, 0.3, 0.26))
+
+func _banner(o: Vector2, s: float) -> void:
+	draw_line(_p(o, s, 0.24, 0.08), _p(o, s, 0.24, 0.94), WOOD, maxf(2.0, s * 0.08), true)
+	_poly(o, s, [Vector2(0.28, 0.12), Vector2(0.62, 0.2), Vector2(0.9, 0.14), Vector2(0.78, 0.36),
+		Vector2(0.9, 0.58), Vector2(0.62, 0.62), Vector2(0.28, 0.56)], Color(0.86, 0.3, 0.26))
+	draw_circle(_p(o, s, 0.55, 0.38), s * 0.1, GOLD, true, -1.0, true)
+	draw_circle(_p(o, s, 0.24, 0.07), s * 0.06, GOLD, true, -1.0, true)
+
+func _eye(o: Vector2, s: float) -> void:
+	var pts := []
+	for i in range(32):
+		var t := TAU * i / 32.0
+		pts.append(Vector2(0.5 + 0.44 * cos(t), 0.5 + 0.26 * sin(t) * pow(absf(sin(t)), 0.2)))
+	_poly(o, s, pts, Color(0.96, 0.95, 0.9))
+	draw_circle(_p(o, s, 0.5, 0.5), s * 0.19, Color(0.28, 0.56, 0.86), true, -1.0, true)
+	draw_circle(_p(o, s, 0.5, 0.5), s * 0.09, Color(0.05, 0.06, 0.1), true, -1.0, true)
+	draw_circle(_p(o, s, 0.45, 0.44), s * 0.04, Color.WHITE, true, -1.0, true)
+
+func _sheaf(o: Vector2, s: float) -> void:
+	for a: float in [-0.28, 0.0, 0.28]:
+		var base := _p(o, s, 0.5, 0.92)
+		var top := base + Vector2(sin(a), -cos(a)) * s * 0.82
+		draw_line(base, top, GOLD_DARK, maxf(1.5, s * 0.05), true)
+		for k in range(4):
+			var p := base.lerp(top, 0.62 + k * 0.11)
+			for side: float in [-1.0, 1.0]:
+				var g := p + Vector2(cos(a), sin(a)) * side * s * 0.05
+				draw_circle(g, s * 0.045, GOLD, true, -1.0, true)
+		draw_circle(top, s * 0.045, GOLD, true, -1.0, true)
+	draw_rect(Rect2(_p(o, s, 0.36, 0.6), Vector2(s * 0.28, s * 0.08)), Color(0.75, 0.3, 0.22))
+
+func _lock(o: Vector2, s: float) -> void:
+	draw_arc(_p(o, s, 0.5, 0.42), s * 0.2, PI, TAU, 16, STEEL_DARK, maxf(2.0, s * 0.09), true)
+	draw_line(_p(o, s, 0.3, 0.42), _p(o, s, 0.3, 0.5), STEEL_DARK, maxf(2.0, s * 0.09), true)
+	draw_line(_p(o, s, 0.7, 0.42), _p(o, s, 0.7, 0.5), STEEL_DARK, maxf(2.0, s * 0.09), true)
+	_poly(o, s, [Vector2(0.2, 0.48), Vector2(0.8, 0.48), Vector2(0.8, 0.9), Vector2(0.2, 0.9)], STEEL)
+	draw_circle(_p(o, s, 0.5, 0.66), s * 0.06, OUTLINE, true, -1.0, true)
+	draw_line(_p(o, s, 0.5, 0.66), _p(o, s, 0.5, 0.8), OUTLINE, maxf(1.5, s * 0.05), true)

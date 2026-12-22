@@ -697,10 +697,12 @@ func test_steward_switches_stay_in_place() -> void:
 
 ## A swipe that starts on a troop card or a building card scrolls the page:
 ## a press anywhere on a card but its button reaches the page's scroll
-## container.
+## container. A tap on a picture or a name may open a closer look, but no
+## tap on a card spends gold, builds or hires.
 func test_a_press_on_a_card_reaches_the_scroll() -> void:
 	_fresh(5120)
 	var ts := _screen(true, false, 1280, 720)
+	var before: String = game.snapshot()
 	for page in ["troops", "buildings"]:
 		ts.show_page(page)
 		for i in range(4):
@@ -713,7 +715,8 @@ func test_a_press_on_a_card_reaches_the_scroll() -> void:
 		var cards := 0
 		for n in ts._scroll.find_children("*", "PanelContainer", true, false):
 			var card := n as PanelContainer
-			if card.get_parent() is not VBoxContainer or not view.encloses(card.get_global_rect()):
+			var top := card.get_parent() is VBoxContainer or card.has_meta("building")
+			if not top or not view.encloses(card.get_global_rect()):
 				continue
 			var buttons := card.find_children("*", "BaseButton", true, false)
 			for spot in card.find_children("*", "Control", true, false) + [card]:
@@ -731,7 +734,307 @@ func test_a_press_on_a_card_reaches_the_scroll() -> void:
 					e.global_position = pos
 					game.get_tree().root.push_input(e)
 				check(got.size() == 1, "%s: a press on the %s in a card stops before the scroll" % [page, c.get_class()])
+				if ts._dialog != null:
+					check(ts._dialog.get_meta("look", "") in ["CloserLook", "UnitLook"], "%s: a tap opened only a closer look, not %s" % [page, ts._dialog.name])
+					ts.handle_back()
+					await game.get_tree().process_frame
 			cards += 1
 		check(cards > 0, "%s: cards in view" % page)
-	check(ts._dialog == null, "no press opened a dialog")
+	eq(game.snapshot(), before, "no tap on a card changed the save")
+	_close()
+
+# --- Pictures --------------------------------------------------------------
+
+## Every UnitTile under `root` that is visible, as {type: count}.
+func _tiles(root: Node) -> Array:
+	var out := []
+	for n in root.find_children("*", "Control", true, false):
+		if n.get_script() == load("res://ui/unit_tile.gd") and (n as Control).is_visible_in_tree():
+			out.append(n)
+	return out
+
+## Each of the 12 buildings has its own crop of a painting, inside that
+## painting, and its card shows it at least 2.5 times the area of the old
+## 104 x 78 thumbnail at every screen width.
+func test_each_building_has_its_own_picture() -> void:
+	var Art: Script = load("res://assets/art/art.gd")
+	var seen := {}
+	for k in Town.BUILDINGS:
+		check(Art.BUILDINGS.has(k), "%s has a picture" % k)
+		if not Art.BUILDINGS.has(k):
+			continue
+		var b: Dictionary = Art.BUILDINGS[k]
+		var tex: Texture2D = load("res://assets/art/%s.png" % b["sheet"])
+		var r: Rect2 = b["rect"]
+		check(Rect2(Vector2.ZERO, tex.get_size()).encloses(r), "%s: crop %s inside %s" % [k, str(r), b["sheet"]])
+		check(absf(r.size.x / r.size.y - 1.5) < 0.02, "%s: crop is 3:2" % k)
+		var id := "%s %s" % [b["sheet"], str(r)]
+		check(not seen.has(id), "%s shares a crop with %s" % [k, seen.get(id, "")])
+		seen[id] = k
+		check(Art.building(k) != null, "%s: texture" % k)
+		if b.has("front"):
+			check(Art.troop(b["front"]) != null, "%s: the creature in front exists" % k)
+	eq(seen.size(), Town.BUILDINGS.size(), "distinct pictures")
+	for w in [1280, 1560, 1600]:
+		_fresh(5000)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(3):
+			await game.get_tree().process_frame
+		for k in Town.BUILDINGS:
+			var pic: Control = ts._cards[k].find_child("Picture_" + k, true, false)
+			check(pic != null and pic.key == k, "%d: the %s card shows its own picture" % [w, k])
+			if pic != null:
+				check(pic.size.x * pic.size.y >= 2.5 * 104 * 78, "%d: %s picture is %s" % [w, k, str(pic.size)])
+		_close()
+
+## Each benefit row repeats what the rules give: the dwelling's creature and
+## weekly growth, the daily income, the spells taught, or the number in the
+## building's rule text for the inn, forge, lookout and granary.
+func test_each_benefit_row_matches_the_rules() -> void:
+	var Info: Script = load("res://ui/town_buildings.gd")
+	_fresh(5000)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	for k in Town.BUILDINGS:
+		var b: Dictionary = Town.BUILDINGS[k]
+		var info: Dictionary = Info.benefit(k)
+		var row: Control = ts._cards[k].find_child("Benefit", true, false)
+		check(row != null, "%s: a benefit row" % k)
+		if row == null:
+			continue
+		var text := _all_text(row)
+		if b.has("unit"):
+			eq(info["kind"], "unit", k)
+			var tile: Control = row.get_node("Unit")
+			eq(tile.type_key, b["unit"], "%s: the dwelling shows its creature" % k)
+			check(text == "+%d a week" % int(b["growth"]), "%s: %s" % [k, text])
+		elif b.has("income"):
+			eq(info["kind"], "income", k)
+			check(row.get_node_or_null("Coins") != null, "%s: coins" % k)
+			check(text == "+%d a day" % int(b["income"]), "%s: %s" % [k, text])
+		elif b.has("spells"):
+			eq(info["kind"], "spells", k)
+			for sp in b["spells"]:
+				check(row.find_child("Spell_" + sp, true, false) != null, "%s: the picture of %s" % [k, sp])
+				check(text.contains(Creatures.SPELLS[sp]["name"]), "%s: the name of %s" % [k, sp])
+		else:
+			eq(info["kind"], "icon", k)
+			check(row.get_node_or_null("Icon") != null, "%s: an icon" % k)
+			check(String(b["text"]).contains(info["number"]), "%s: the rules say %s" % [k, info["number"]])
+			check(text.contains(String(info["number"]).trim_prefix("+").get_slice(" ", 0)), "%s: the row shows %s: %s" % [k, info["number"], text])
+		check(_all_text(ts._cards[k]).contains(info["line"]), "%s: one short line under the row" % k)
+	_close()
+
+## The state of each building shows on its picture and card: built, ready,
+## too costly with the gold missing, waiting for another building with that
+## building's picture and name, or restored by the story.
+func test_building_states_show_as_pictures() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var looks := {"barracks": "built", "hall": "ready", "forge": "short", "stables": "locked", "market": "story"}
+	for k in looks:
+		var pic: Control = ts._cards[k].find_child("Picture_" + k, true, false)
+		eq(pic.state, looks[k], "%s picture" % k)
+	check(_all_text(ts._cards["forge"]).contains("100 more gold needed"), _all_text(ts._cards["forge"]))
+	check(_button(ts._cards["forge"], "Build · 1600").disabled, "the forge cannot be built yet")
+	check(not _button(ts._cards["hall"], "Build · 1500").disabled, "the hall can be built")
+	var needs: Control = ts._cards["stables"].find_child("Picture_briar", true, false)
+	check(needs != null, "the stables show the picture of the Briar Range")
+	check(_all_text(ts._cards["stables"]).contains("Needs the Briar Range"), _all_text(ts._cards["stables"]))
+	check(_button(ts._cards["stables"], "Build") == null, "no Build button on a building that waits")
+	check(_all_text(ts._cards["barracks"]).contains("Quay Barracks"), "built card names it")
+	check(ts._cards["hall"].find_child("Picture_hall", true, false).tag == "Plan", "the plan's next building is tagged")
+	_close()
+
+## A tap on a building's picture or name opens the closer look with the
+## full explanation and the Build button. The Build button ignores the
+## second tap of a double tap, then builds once. A swipe on the picture
+## opens nothing. Back and Close close the look.
+func test_closer_look_opens_on_tap_and_builds_once() -> void:
+	_fresh(3000)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var pic: Control = ts._cards["hall"].find_child("Picture_hall", true, false)
+	var swipe := [Vector2(20, 20), Vector2(20, 90)]
+	for i in range(2):
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = i == 0
+		e.position = swipe[i]
+		pic._gui_input(e)
+	check(ts._dialog == null, "a swipe on the picture opens nothing")
+	pic.tapped.emit("hall")
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "CloserLook", "a tap opens the closer look")
+	eq(ts.vista.focus_key, "hall", "the hall is ringed in Saltmere")
+	var text := _all_text(ts._dialog)
+	check(text.contains("Town Hall") and text.contains("250 more gold every morning"), text)
+	_exact(ts._dialog, "Build · 1500").pressed.emit()
+	check(not game.state["town"]["built"].has("hall"), "the second tap of a double tap builds nothing")
+	await game.get_tree().create_timer(0.7).timeout
+	_exact(ts._dialog, "Build · 1500").pressed.emit()
+	check(game.state["town"]["built"].has("hall"), "the hall is built")
+	eq(int(game.state["gold"]), 1500, "gold after one build")
+	check(ts._dialog == null, "the look closes after the build")
+	var name: Label = ts._cards["inn"].find_child("Name", true, false)
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = Vector2(10, 10)
+		name.gui_input.emit(e)
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Seaside Inn"), "a tap on the name opens its look")
+	check(ts.handle_back(), "Back closes the look")
+	check(ts._dialog == null, "closed")
+	eq(ts.page, "buildings", "Back leaves the page open")
+	_close()
+
+## From the closer look, a build that dips into the reserve asks first. Back
+## on the question returns to the closer look and spends nothing.
+func test_closer_look_reserve_question_returns_to_the_look() -> void:
+	_fresh(1200)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	ts.open_building("inn")
+	await game.get_tree().create_timer(0.7).timeout
+	_exact(ts._dialog, "Build · 1000").pressed.emit()
+	check(_all_text(ts._dialog).contains("Use your reserve?"), "the reserve question")
+	check(ts.handle_back(), "Back closes the question")
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "CloserLook", "the closer look is back")
+	eq(int(game.state["gold"]), 1200, "nothing spent")
+	_close()
+
+## Every unit in town is a picture with a count: each hire row, the army on
+## the Troops and Hero pages, and the troops that would join. A tap on one
+## shows its strengths as icons with the numbers from the creature table.
+func test_every_unit_row_has_a_picture() -> void:
+	_fresh(1500)
+	game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 4}
+	game.state["town"]["garrison"] = {"quay_guard": 3}
+	game.state["army"] = [{"type": "quay_guard", "count": 14}, {"type": "hillrunner", "count": 2}]
+	var ts := _screen(true)
+	ts.show_page("troops")
+	for t in ["quay_guard", "briar_scout"]:
+		var tile: Control = ts._scroll.find_child("Hire_" + t, true, false)
+		check(tile != null, "%s: the hire row has a picture" % t)
+		if tile != null:
+			eq(tile.count, int(game.state["town"]["pool"][t]), "%s: the picture counts who is ready" % t)
+			check(tile.label_text().contains("ready"), "%s: the band says ready" % t)
+	var army: Control = ts._scroll.find_child("Army", true, false)
+	var seen := []
+	for tile in _tiles(army):
+		seen.append([tile.type_key, tile.count])
+	eq(seen, [["quay_guard", 14], ["hillrunner", 2]], "the army on the troops page")
+	var joins := []
+	for tile in _tiles(ts._scroll):
+		if tile.count == 3:
+			joins.append(tile.type_key)
+	check("quay_guard" in joins, "the guards that would join show as a picture")
+	ts.show_page("hero")
+	army = ts._scroll.find_child("Army", true, false)
+	seen = []
+	for tile in _tiles(army):
+		seen.append([tile.type_key, tile.count])
+	eq(seen, [["quay_guard", 14], ["hillrunner", 2]], "the army on the hero page")
+	_tiles(army)[1].tapped.emit("hillrunner")
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "UnitLook", "a tap shows the strengths")
+	var info := Creatures.t("hillrunner")
+	var grid: Control = ts._dialog.find_child("Stats", true, false)
+	var stats := {}
+	for cell in grid.get_children():
+		stats[cell.get_meta("stat")] = _all_text(cell)
+	check(stats["health"].begins_with(str(info["hp"])), "health %s" % stats["health"])
+	check(stats["attack"].begins_with(str(info["atk"])), "attack %s" % stats["attack"])
+	check(stats["defence"].begins_with(str(info["def"])), "defence %s" % stats["defence"])
+	check(stats["speed"].begins_with(str(info["speed"])), "speed %s" % stats["speed"])
+	check(stats["damage"].begins_with("%d–%d" % [int(info["dmin"]), int(info["dmax"])]), "damage %s" % stats["damage"])
+	check(stats.has("melee"), "a rider fights close")
+	check(_all_text(ts._dialog).contains("2 Hillrunners"), "the look names the group")
+	check(ts.handle_back(), "Back closes it")
+	eq(ts.page, "hero", "and keeps the hero page")
+	_close()
+
+## The steward shows the next building as its picture, in manual mode as the
+## plan's suggestion and with Auto-build on as the next purchase. A planned
+## hire shows the creature's picture.
+func test_steward_rows_show_pictures() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	check(ts._panel.find_child("Picture_hall", true, false) != null, "the plan's next building as a picture")
+	_close()
+	_fresh(2600)
+	_opt_in()
+	ts = _screen(true)
+	var pics := []
+	for n in ts._panel.find_children("Picture_*", "Control", true, false):
+		pics.append(n.key)
+	check(not pics.is_empty() and pics[0] == Forecast.outlook(game.state)["forecast"][0]["built"][0], "the first planned building: %s" % str(pics))
+	var units := []
+	for tile in _tiles(ts._panel):
+		units.append(tile.type_key)
+	check("quay_guard" in units, "the planned hire shows its creature: %s" % str(units))
+	_close()
+
+## At both phones and the desktop, nothing on the picture pages or in the
+## closer looks is clipped or pushed off screen, and the cards do not overlap.
+func test_picture_pages_fit_at_every_size() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(1500)
+		game.state["army"] = [{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 7},
+			{"type": "hillrunner", "count": 2}, {"type": "bell_warden", "count": 1}, {"type": "moth_swarm", "count": 9}]
+		var ts := _screen(true, false, w, 720)
+		var screen := Rect2(0, 0, w, 720)
+		for step in ["buildings", "look_ready", "look_locked", "unit", "troops", "hero"]:
+			match step:
+				"buildings", "troops", "hero": ts.show_page(step)
+				"look_ready": ts.open_building("hall")
+				"look_locked": ts.open_building("belltower")
+				"unit": ts.open_unit("briar_scout", 7)
+			for i in range(4):
+				await game.get_tree().process_frame
+			var root: Node = ts._dialog if step.begins_with("look") or step == "unit" else ts._panel
+			if root == ts._dialog:
+				var box: Control = ts._dialog.get_child(1).get_child(0)
+				check(screen.encloses(box.get_global_rect()), "%d %s: inside the screen %s" % [w, step, str(box.get_global_rect())])
+			else:
+				check(ts._panel.size.x + 16 <= w * 0.5, "%d %s: panel width %d" % [w, step, int(ts._panel.size.x)])
+				check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%d %s: the page is wider than its panel" % [w, step])
+			for n in root.find_children("*", "Button", true, false):
+				var b := n as Button
+				if not b.is_visible_in_tree():
+					continue
+				var r := b.get_global_rect()
+				check(b.get_combined_minimum_size().x <= b.size.x + 1, "%d %s: button '%s' clipped" % [w, step, b.text])
+				check(r.position.x >= 0 and r.end.x <= w, "%d %s: button '%s' off screen" % [w, step, b.text])
+			for n in root.find_children("*", "Label", true, false):
+				var l := n as Label
+				if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+					check(l.get_minimum_size().x <= l.size.x + 1, "%d %s: label '%s' clipped" % [w, step, l.text])
+			if step == "buildings":
+				var rects := []
+				for k in ts._cards:
+					rects.append(ts._cards[k].get_global_rect())
+				for i in range(rects.size()):
+					for j in range(i + 1, rects.size()):
+						check(not rects[i].grow(-1).intersects(rects[j].grow(-1)), "%d: cards %d and %d overlap" % [w, i, j])
+			if root == ts._dialog:
+				ts.handle_back()
+		_close()
+
+## The building cards take their width from the screen. When the screen
+## narrows, the list is built again, so it never grows wider than its panel,
+## and the ringed building keeps its gold frame.
+func test_building_cards_follow_a_new_screen_width() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1600, 720)
+	ts.show_page("buildings")
+	ts.focus_building("hall")
+	_holder.size = Vector2(1280, 720)
+	for i in range(4):
+		await game.get_tree().process_frame
+	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the list fits its panel: %d > %d" % [int(ts._panel.get_combined_minimum_size().x), int(ts._panel.size.x)])
+	eq(ts._cards_width, ts._card_width(), "cards built for the new width")
+	var box: StyleBoxFlat = ts._cards["hall"].get_theme_stylebox("panel")
+	eq(box.border_color, UI.GOLD, "the ringed building keeps its frame")
 	_close()

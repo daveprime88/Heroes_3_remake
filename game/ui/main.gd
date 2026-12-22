@@ -42,6 +42,8 @@ func _on_back() -> void:
 	if top.has_meta("closable"):
 		top.queue_free()
 		return
+	if top.has_method("handle_back") and top.handle_back():
+		return
 	if top.has_meta("town"):
 		top.closed.emit()
 		return
@@ -202,23 +204,14 @@ func show_adventure() -> void:
 	_set_screen(a)
 	adventure = a
 	a.reached.connect(_on_reached)
-	a.open_town.connect(func(): show_town(false))
+	a.open_town.connect(func():
+		var station: String = a.nearby_station()
+		show_town(station == "town", station == "waypoint"))
 	a.open_journal.connect(show_journal)
 	a.open_menu.connect(show_menu)
-	a.day_ended.connect(_on_day)
 	# Deferred, so a story opened right after this call comes first and the
 	# level-up waits until the story ends.
 	_check_level.call_deferred()
-
-func _on_day(news: Array) -> void:
-	var lines := []
-	for n in news:
-		if not String(n).begins_with("Day "):
-			lines.append(n)
-	var txt := "Day %d begins." % int(Game.state["day"])
-	if not lines.is_empty():
-		txt += " " + " ".join(lines.slice(0, 2))
-	adventure.toast(txt)
 
 func _on_reached(r: String, obj: Dictionary) -> void:
 	if r == "":

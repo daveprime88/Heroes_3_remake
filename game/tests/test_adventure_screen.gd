@@ -1,0 +1,416 @@
+extends "res://tests/test_case.gd"
+## The adventure screen in the scene tree: journeys across rests, troop calls,
+## the minimap and the sidebar layout. `run_adventure_tests.gd` runs it,
+## because layout and input need real frames.
+
+const Adventure := preload("res://ui/adventure.gd")
+
+var tree: SceneTree
+var holder: Control
+var adv: Control
+var reached_log: Array = []
+var days_log: Array = []
+var walks_log: Array = []
+
+## Builds a fresh adventure screen. `setup` changes the new game before the
+## screen reads it.
+func _make(cls: String, hero: Vector2i, setup: Callable = func(): pass, width: int = 1600) -> void:
+	for c in holder.get_children():
+		c.free()
+	game.new_game(cls, 77)
+	game.state["pending_story"] = ""
+	setup.call()
+	game.state["hero"]["pos"] = [hero.x, hero.y]
+	game._reveal_around(hero)
+	holder.size = Vector2(width, 720)
+	adv = Adventure.new()
+	adv.walk_step_time = 0.0
+	holder.add_child(adv)
+	reached_log = []
+	days_log = []
+	walks_log = []
+	adv.reached.connect(func(r, _o): reached_log.append(r))
+	adv.day_ended.connect(func(n): days_log.append(n))
+	adv.map.walk_requested.connect(func(p, _c, _t): walks_log.append(p))
+	adv.map.hero_px = adv.map._center(hero)
+	adv.map.center_on(adv.map.hero_px, true)
+	game.changed.emit()
+	await _frames(3)
+
+func _frames(n: int) -> void:
+	for i in range(n):
+		await tree.process_frame
+
+## Taps a map tile as a player would: the view moves there first if needed.
+func _tap_cell(cell: Vector2i) -> void:
+	var mv: Control = adv.map
+	var px: Vector2 = mv._center(cell) - mv.cam
+	if not Rect2(Vector2(40, 90), mv.size - Vector2(80, 180)).has_point(px):
+		mv.center_on(mv._center(cell), true)
+		px = mv._center(cell) - mv.cam
+	mv._tap(px)
+
+func _click(ctrl: Control, at: Vector2) -> void:
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = at
+		ctrl.gui_input.emit(e)
+		if ctrl.has_method("_gui_input"):
+			ctrl._gui_input(e)
+
+func _adjacent(a: Vector2i, b: Vector2i) -> bool:
+	return absi(a.x - b.x) <= 1 and absi(a.y - b.y) <= 1
+
+func _sheet() -> Control:
+	for c in holder.get_children():
+		if c.has_meta("hero_sheet") and not c.is_queued_for_deletion():
+			return c
+	return null
+
+# --- Journeys --------------------------------------------------------------
+
+## A walk that cannot finish today stops when the moves run out, keeps the
+## destination and offers one "Camp and walk on" action. Without this the
+## player must find and tap the far place again after every rest.
+func test_far_walk_keeps_the_destination_when_moves_run_out() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	var goal := Vector2i(12, 7)
+	_tap_cell(goal)
+	check(adv._info.text.contains("tomorrow, day 2"), "the preview names the arrival day: " + adv._info.text)
+	_tap_cell(goal)
+	await _frames(1)
+	check(game.hero_pos() != World.START, "the hero walked today's part")
+	check(not _adjacent(game.hero_pos(), goal), "the hero has not arrived yet")
+	eq(adv.journey.get("goal", Vector2i(-1, -1)), goal, "kept destination")
+	eq(adv.map.preview_goal, goal, "the map still shows the rest of the way")
+	check(adv._action.visible, "the journey action shows")
+	eq(adv._action_btn.text, "Camp and walk on", "the action when out of moves")
+
+## One tap ends exactly one day, collects the town's income once and walks on
+## to the destination, where the scholar's offer opens as usual.
+func test_camp_and_walk_on_rests_once_and_arrives() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	var goal := Vector2i(12, 7)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	var day := int(game.state["day"])
+	var gold := int(game.state["gold"])
+	await adv.walk_on()
+	eq(int(game.state["day"]), day + 1, "days after one tap")
+	eq(days_log.size(), 1, "day_ended signals")
+	eq(int(game.state["town"]["last_day"]), day + 1, "the town processed the new day once")
+	check(int(game.state["gold"]) != gold, "the day's income or building changed the gold")
+	check(_adjacent(game.hero_pos(), goal), "the hero stands by the scholar")
+	check(adv.journey.is_empty(), "the journey ends on arrival")
+	check("@scholar:scholar_road" in reached_log, "the scholar's offer opens: %s" % [reached_log])
+	check(adv._info.text.begins_with("Day %d" % (day + 1)), "the hint starts with the day's news: " + adv._info.text)
+
+## A journey that needs several more days still ends only one day per tap,
+## and stops again when the moves run out.
+func test_camp_and_walk_on_never_skips_two_days() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 0)
+	var goal := Vector2i(13, 1)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	eq(game.hero_pos(), World.START, "no step fits with 0 moves")
+	var day := int(game.state["day"])
+	await adv.walk_on()
+	eq(int(game.state["day"]), day + 1, "one day per tap")
+	check(game.hero_pos() != World.START and game.hero_pos() != goal, "the hero walked one day's part")
+	check(not adv.journey.is_empty(), "the journey remains for the next day")
+	eq(adv._action_btn.text, "Camp and walk on", "the action is offered again")
+
+## If the only road closed overnight, the tap still rests once but the hero
+## does not move, and the hint says why. A lost path is never walked blind.
+func test_closed_road_overnight_stops_the_journey() -> void:
+	await _make("guardian", Vector2i(12, 10), func():
+		game.state["companion"] = "bram"
+		game.set_flag("bridge_mended")
+		game.state["hero"]["mp"] = 2)
+	var goal := Vector2i(18, 10)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	var stood: Vector2i = game.hero_pos()
+	check(not adv.journey.is_empty(), "a journey is stored")
+	game.state["flags"].erase("bridge_mended")
+	var day := int(game.state["day"])
+	await adv.walk_on()
+	eq(int(game.state["day"]), day + 1, "one rest")
+	eq(game.hero_pos(), stood, "the hero stays put")
+	check(adv.journey.is_empty(), "the journey is cancelled")
+	check(adv._info.text.contains("No way leads"), "the hint explains: " + adv._info.text)
+
+## A longer way after a rest needs one more tap, so the player sees the new
+## route and its arrival day before the hero commits to it. That tap does
+## not end another day.
+func test_longer_detour_waits_for_the_player() -> void:
+	await _make("guardian", Vector2i(12, 9), func():
+		game.state["companion"] = "odile"
+		game.state["done"]["bridge_sentries"] = true
+		game.set_flag("bridge_mended")
+		game.state["hero"]["mp"] = 0)
+	var goal := Vector2i(18, 12)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	game.state["flags"].erase("bridge_mended")
+	var day := int(game.state["day"])
+	await adv.walk_on()
+	eq(game.hero_pos(), Vector2i(12, 9), "the hero waits for consent")
+	eq(adv._action_btn.text, "Take the new way", "the action asks about the detour")
+	check(adv.map.preview_goal == goal and not adv.map.preview.is_empty(), "the new route is shown")
+	await adv.walk_on()
+	eq(int(game.state["day"]), day + 1, "consent does not end another day")
+	check(game.hero_pos() != Vector2i(12, 9), "the hero takes the new way")
+
+## A guard on the route stops the walk and starts the usual guard question.
+## The journey ends, so the next tap cannot walk past the guard.
+func test_guard_on_the_route_stops_the_journey() -> void:
+	await _make("guardian", World.START)
+	_tap_cell(Vector2i(8, 3))
+	_tap_cell(Vector2i(8, 3))
+	check("@battle:glade_wisps" in reached_log, "the guard question opens: %s" % [reached_log])
+	check(adv.journey.is_empty(), "the journey ends at the guard")
+	check(adv._info.text.contains("Guards ahead: a pack of fog wisps"), "the hint names the guard: " + adv._info.text)
+
+## The cancel button clears the destination and the drawn route.
+func test_cancel_clears_the_journey() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	_tap_cell(Vector2i(12, 7))
+	_tap_cell(Vector2i(12, 7))
+	adv._cancel_btn.pressed.emit()
+	check(adv.journey.is_empty(), "no journey")
+	check(adv.map.preview.is_empty(), "no drawn route")
+	check(not adv._action.visible, "the journey action hides")
+
+## A plain End day keeps the destination. The next morning the action says
+## Walk on, and the hint shows the news instead of yesterday's advice.
+func test_end_day_keeps_the_journey_and_renews_the_hint() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	_tap_cell(Vector2i(12, 7))
+	_tap_cell(Vector2i(12, 7))
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	check(not adv.journey.is_empty(), "the journey survives the rest")
+	eq(adv._action_btn.text, "Walk on", "the morning action")
+	check(adv._info.text.begins_with("Day 2"), "the hint shows the new day: " + adv._info.text)
+	check(not adv._info.text.contains("Out of moves"), "yesterday's advice is gone")
+
+## A previewed place that needed a camp yesterday is described again after a
+## rest, so the hint does not promise the wrong arrival day.
+func test_preview_hint_is_renewed_after_a_rest() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 4)
+	_tap_cell(Vector2i(12, 7))
+	check(adv._info.text.contains("tomorrow"), "before the rest: " + adv._info.text)
+	adv._end_day()
+	check(adv._info.text.contains("arrival today"), "after the rest: " + adv._info.text)
+
+## While a story or a level-up covers the map, Walk on does nothing, so a
+## story event is never skipped.
+func test_walk_on_waits_while_a_story_is_open() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 0)
+	_tap_cell(Vector2i(12, 7))
+	_tap_cell(Vector2i(12, 7))
+	var cover := Control.new()
+	holder.add_child(cover)
+	var day := int(game.state["day"])
+	await adv.walk_on()
+	eq(int(game.state["day"]), day, "no rest while covered")
+	cover.free()
+
+# --- Troops ----------------------------------------------------------------
+
+## Using a signal post calls the spare troops in one step and names exactly
+## who joined and who stays. It does not open the town screen.
+func test_signal_post_calls_troops_in_one_step() -> void:
+	await _make("guardian", Vector2i(21, 8), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 2
+		game.state["town"]["garrison"] = {"quay_guard": 20})
+	var before := int(game.state["army"][0]["count"])
+	_tap_cell(Vector2i(21, 9))
+	eq(int(game.state["army"][0]["count"]), before + 15, "quay guards after the call")
+	check(not "@reinforce" in reached_log, "the town screen does not open")
+	check(adv._info.text.contains("15 Quay Guards") and adv._info.text.contains("5 Quay Guards"), "the hint names who joined and who stays: " + adv._info.text)
+	check(not adv._action.visible, "no second call is offered straight away")
+	game.state["town"]["garrison"]["quay_guard"] = 13
+	game.changed.emit()
+	check(adv._action.visible and adv._action_btn.text == "Call them to the army", "new recruits can be called")
+	adv._action_btn.pressed.emit()
+	check(int(game.state["army"][0]["count"]) > before + 15, "the second call adds the new recruits")
+
+## Reaching Saltmere calls the spare troops and then opens the town as before.
+func test_town_calls_troops_then_opens() -> void:
+	await _make("guardian", Vector2i(3, 10), func(): game.state["town"]["garrison"] = {"briar_scout": 8})
+	adv._use_object(World.object_by_id("town"))
+	eq(reached_log, ["@town"], "the town opens")
+	var scouts := 0
+	for a in game.state["army"]:
+		if a["type"] == "briar_scout":
+			scouts = int(a["count"])
+	eq(scouts, 7 + 6, "briar scouts after the call")
+
+# --- Minimap and looking around ---------------------------------------------
+
+## A tap on the minimap moves only the view. The hero, the moves and the
+## planned route stay as they were.
+func test_minimap_tap_moves_only_the_view() -> void:
+	await _make("spellcaster", World.START)
+	_tap_cell(Vector2i(7, 10))
+	var preview_goal: Vector2i = adv.map.preview_goal
+	var mp := int(game.state["hero"]["mp"])
+	var mm: Control = adv.minimap
+	var at: Vector2 = mm.to_local_px(Vector2(20, 12) * 72.0)
+	_click(mm, at)
+	var want: Vector2 = adv.map._clamp_cam(mm.to_world(at) - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the tapped place")
+	eq(game.hero_pos(), World.START, "hero position")
+	eq(int(game.state["hero"]["mp"]), mp, "moves")
+	eq(walks_log.size(), 0, "walks requested")
+	eq(adv.map.preview_goal, preview_goal, "the planned route")
+
+## The Goal button shows the objective without moving the hero. With reduced
+## motion the view jumps there at once.
+func test_goal_button_shows_the_objective() -> void:
+	await _make("spellcaster", Vector2i(10, 16), func(): game.set_flag("moth"))
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	adv.look_at_goal()
+	Sound.reduced_motion = was
+	var p: Vector2i = game.objective()["pos"]
+	var want: Vector2 = adv.map._clamp_cam(adv.map._center(p) - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the objective")
+	eq(game.hero_pos(), Vector2i(10, 16), "hero position")
+	check(adv._info.text.begins_with("Goal:"), "the hint repeats the goal: " + adv._info.text)
+
+## The Hero button brings the hero back into view after looking around.
+func test_hero_button_recentres() -> void:
+	await _make("spellcaster", World.START)
+	adv.look_at_world(Vector2(30, 15) * 72.0, false)
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	adv.look_at_hero()
+	Sound.reduced_motion = was
+	var want: Vector2 = adv.map._clamp_cam(adv.map.hero_px - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the hero")
+
+## Without reduced motion the view glides, and it still ends on the target.
+func test_look_glides_to_the_target() -> void:
+	await _make("spellcaster", World.START)
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	var target := Vector2(20, 10) * 72.0
+	adv.look_at_world(target)
+	var want: Vector2 = adv.map._clamp_cam(target - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) > 1.0, "the first frame has not jumped")
+	await tree.create_timer(0.45).timeout
+	check(adv.map.cam.distance_to(want) < 1.0, "the glide ends on the target")
+	Sound.reduced_motion = was
+
+## When nothing changes, the minimap does not redraw. A pan redraws it.
+func test_minimap_redraws_only_on_change() -> void:
+	await _make("spellcaster", World.START)
+	await _frames(4)
+	var n: int = adv.minimap.draws
+	await _frames(8)
+	eq(adv.minimap.draws, n, "minimap draws while idle")
+	adv.look_at_world(Vector2(20, 10) * 72.0, false)
+	await _frames(3)
+	check(adv.minimap.draws > n, "the minimap redraws after a pan")
+
+# --- Inspecting --------------------------------------------------------------
+
+## A tap on an army stack opens the sheet on that stack. Android Back can
+## close it, because it is a closable panel.
+func test_army_tap_opens_the_sheet_on_that_stack() -> void:
+	await _make("guardian", World.START)
+	var strip: Control = adv._army_strip
+	var w: float = adv._army_cell_w()
+	_click(strip, Vector2(w * 1.5, adv._army_cell_h() / 2))
+	var sheet := _sheet()
+	check(sheet != null, "the sheet opens")
+	if sheet:
+		check(sheet.has_meta("closable"), "Back can close the sheet")
+		var text := _texts(sheet)
+		check(text.contains("7 Briar Scouts") and text.contains("Shoots 8 times"), "the sheet shows the stack's numbers")
+		check(text.contains("Lantern Ward") and text.contains("Attack 2"), "the sheet shows the hero's spells and strengths")
+
+## Tapping the hero on the map opens the same sheet. It never orders a walk.
+func test_hero_tap_on_the_map_opens_the_sheet() -> void:
+	await _make("guardian", World.START)
+	_tap_cell(World.START)
+	check(_sheet() != null, "the sheet opens")
+	eq(walks_log.size(), 0, "walks requested")
+
+func _texts(n: Node) -> String:
+	var out := ""
+	if n is Label:
+		out += (n as Label).text + "\n"
+	for c in n.get_children():
+		out += _texts(c)
+	return out
+
+# --- Layout ---------------------------------------------------------------
+
+## At each target width the sidebar fits in 720 logical pixels, its buttons
+## keep a 56-pixel touch height, and the map bars stop before the sidebar.
+## The heaviest state is used: a journey, seven stacks, two companions and a
+## level-up waiting.
+func test_sidebar_fits_each_screen_width() -> void:
+	for width in [1600, 1560, 1450, 1280]:
+		await _make("guardian", World.START, func():
+			game.set_flag("moth")
+			game.state["companion"] = "bram"
+			game.state["hero"]["xp"] = 700
+			game.state["hero"]["mp"] = 12
+			game.state["army"] = []
+			for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "quay_guard", "briar_scout"]:
+				game.state["army"].append({"type": t, "count": 1240}), width)
+		_tap_cell(Vector2i(12, 7))
+		_tap_cell(Vector2i(12, 7))
+		await _frames(3)
+		check(adv._action.visible, "%d: the journey action shows" % width)
+		var side: Rect2 = adv._side.get_global_rect()
+		eq(side.end, Vector2(width, 720), "%d: sidebar corner" % width)
+		for b in adv._side.find_children("*", "Button", true, false):
+			var r: Rect2 = (b as Control).get_global_rect()
+			if not (b as Control).is_visible_in_tree():
+				continue
+			check(r.end.y <= 720.5 and r.end.x <= width + 0.5, "%d: %s stays on screen (%s)" % [width, b.text, r])
+			check(r.size.y >= UI.TOUCH - 0.5, "%d: %s is at least 56 tall" % [width, b.text])
+		check(adv.minimap.size.y >= 120.0, "%d: minimap height %d" % [width, adv.minimap.size.y])
+		for bar in [adv._top, adv._bottom]:
+			check((bar as Control).get_global_rect().end.x <= side.position.x, "%d: map bar stops before the sidebar" % width)
+		check(adv._bottom.get_global_rect().end.y <= 720.5, "%d: hint bar on screen" % width)
+
+# --- Cost -----------------------------------------------------------------
+
+## Walking on along an open route reuses the planned way. A new search costs
+## up to 200 ms on a desktop and more on a phone, so Camp and walk on must
+## not search when nothing changed.
+func test_walk_on_reuses_the_open_route() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 0)
+	_tap_cell(Vector2i(13, 1))
+	_tap_cell(Vector2i(13, 1))
+	var planned: Array = adv.journey["route"]["path"].duplicate()
+	var t0 := Time.get_ticks_usec()
+	await adv.walk_on()
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	check(planned.has(game.hero_pos()), "the hero stands on the planned way")
+	var rest: Array = adv.journey["route"]["path"]
+	eq(rest, planned.slice(planned.find(game.hero_pos()) + 1), "the rest of the planned way is kept")
+	check(ms < 60.0, "Camp and walk on took %.1f ms without a search" % ms)
+
+## A second tap on the goal shown after a camp walks on and still uses the
+## object there, as the sidebar action does.
+func test_second_tap_on_the_kept_goal_uses_the_object() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	var goal := Vector2i(12, 7)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	eq(adv.map.preview_goal, goal, "the kept goal is still shown after the rest")
+	_tap_cell(goal)
+	check("@scholar:scholar_road" in reached_log, "the scholar's offer opens: %s" % [reached_log])

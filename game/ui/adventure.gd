@@ -1,7 +1,13 @@
 extends Control
-## The adventure screen: the map, the objective, and a side panel with the hero,
-## the army and the main buttons. Walking happens here. Everything the walk
-## reaches goes to `main` through the `reached` signal.
+## The adventure screen: the map, the objective, and an atlas sidebar with the
+## minimap, the hero, the army and the main buttons. Walking happens here.
+## Everything the walk reaches goes to `main` through the `reached` signal.
+##
+## A walk that needs more than today's moves becomes a journey. The journey
+## keeps its destination across rests. When the hero runs out of moves, one
+## "Camp and walk on" tap ends the day and walks the next day's part. It never
+## ends more than one day, and it stops for guards, stories, closed roads and
+## longer detours.
 
 signal reached(result: String, obj: Dictionary)
 signal open_town
@@ -9,166 +15,782 @@ signal open_journal
 signal open_menu
 signal day_ended(news: Array)
 
-const PANEL_W := 300.0
+const Minimap := preload("res://ui/minimap.gd")
+const Journey := preload("res://ui/journey.gd")
+const HeroSheet := preload("res://ui/hero_sheet.gd")
+
+## Sidebar width limits. The sidebar takes about a fifth of the screen.
+const PANEL_MIN := 300.0
+const PANEL_MAX := 344.0
+const HINT := "Tap a place to see the way. Tap it again to go."
+const FRAME_GOLD := Color(0.86, 0.68, 0.36)
+const FRAME_DARK := Color(0.3, 0.19, 0.08)
 
 var map: Control
+var minimap: Control
+## The destination that survives rests: goal (tile), target_id (object id or
+## ""), label (what the player called it) and expected (moves the remaining
+## route cost when the journey last stopped). Empty when there is none.
+var journey: Dictionary = {}
+## Seconds per step while walking. Tests set 0 to walk without waiting.
+var walk_step_time := -1.0
+
 var _side: PanelContainer
+var _top: PanelContainer
+var _bottom: PanelContainer
 var _objective: Label
 var _info: Label
-var _hero_box: VBoxContainer
 var _toast: Label
 var _toast_t := 0.0
-var _end_day_armed := false
+var _route_marks: Control
+var _hero_card: PanelContainer
+var _hero_portrait_slot: Control
+var _hero_name: Label
+var _hero_level: Label
+var _xp_bar: Control
+var _day: Label
+var _gold: Label
+var _week: Label
+var _income: Label
+var _moves_bar: Control
+var _mana_bar: Control
+var _army_strip: Control
+var _comp_faces: VBoxContainer
+var _spells: Label
+var _action: PanelContainer
+var _action_text: Label
+var _action_btn: Button
+var _cancel_btn: Button
 var _end_day_btn: Button
+var _end_day_armed := false
+var _busy := false
+## True after the player was told that a longer route replaced the planned one.
+var _detour := false
+## Troops that joined at the last signal post or town, shown as badges.
+var _joined: Dictionary = {}
+var _panel_w := PANEL_MAX
+var _since_side := 0.0
+var _seen := ""
+var _portrait_key := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	map = preload("res://ui/map_view.gd").new()
 	map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	map.offset_right = -PANEL_W
+	map.offset_right = -_panel_w
 	add_child(map)
 	map.walk_requested.connect(_walk)
 	map.object_tapped.connect(_use_object)
-	map.info.connect(func(t): _info.text = t; _end_day_armed = false; _refresh())
+	map.info.connect(_on_map_info)
 
-	var top := UI.panel(null, Color(0.06, 0.08, 0.14, 0.86))
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_left = 12
-	top.offset_right = -PANEL_W - 12
-	top.offset_top = 10
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_route_marks = Control.new()
+	_route_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_route_marks.clip_contents = true
+	_route_marks.draw.connect(_draw_route_marks)
+	add_child(_route_marks)
+
+	_top = UI.panel(null, Color(0.06, 0.08, 0.14, 0.88))
+	_compact(_top, 14, 8)
+	_top.gui_input.connect(_tap_handler(func(): look_at_goal()))
 	_objective = UI.label("", 20, UI.GOLD, true)
 	_objective.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_objective)
-	add_child(top)
+	_top.add_child(_objective)
+	add_child(_top)
 
-	var bottom := UI.panel(null, Color(0.06, 0.08, 0.14, 0.8))
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_left = 12
-	bottom.offset_right = -PANEL_W - 12
-	bottom.offset_top = -64
-	bottom.offset_bottom = -10
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_info = UI.label("Tap a place to see the path. Tap it again to walk.", 18, UI.INK)
+	_bottom = UI.panel(null, Color(0.06, 0.08, 0.14, 0.84))
+	_compact(_bottom, 14, 8)
+	_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info = UI.label(HINT, 18, UI.INK, true)
 	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_child(_info)
-	add_child(bottom)
+	_info.max_lines_visible = 2
+	_bottom.add_child(_info)
+	add_child(_bottom)
 
 	_toast = UI.label("", 24, UI.GOLD, true)
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_toast.offset_top = 90
-	_toast.offset_left = -400
-	_toast.offset_right = 400 - PANEL_W
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.add_theme_constant_override("outline_size", 8)
 	_toast.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.modulate.a = 0.0
 	add_child(_toast)
 
-	_side = UI.panel(null, Color(0.07, 0.09, 0.15, 0.97))
-	_side.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	_side.offset_left = -PANEL_W
-	add_child(_side)
-	var col := UI.vbox(8)
-	_side.add_child(col)
-	_hero_box = UI.vbox(6)
-	_hero_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(_hero_box)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	for pair in [["Town", func(): open_town.emit()], ["Journal", func(): open_journal.emit()], ["Menu", func(): open_menu.emit()]]:
-		var b := UI.button(pair[0], pair[1])
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(b)
-	_end_day_btn = UI.button("End day", _end_day)
-	_end_day_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(_end_day_btn)
-	col.add_child(grid)
+	_build_sidebar()
+	resized.connect(_layout)
+	_layout()
 	Game.changed.connect(_refresh)
 	_refresh()
 	Sound.music("map")
 
+## Smaller margins than the shared panel, so the sidebar keeps its room for
+## the minimap and the army.
+func _compact(p: PanelContainer, h: int, v: int) -> void:
+	var box: StyleBox = p.get_theme_stylebox("panel").duplicate()
+	box.content_margin_left = h
+	box.content_margin_right = h
+	box.content_margin_top = v
+	box.content_margin_bottom = v
+	p.add_theme_stylebox_override("panel", box)
+
+## A gui_input handler that calls `cb` on a tap, and ignores drags.
+func _tap_handler(cb: Callable) -> Callable:
+	var st := {"at": Vector2.ZERO, "down": false}
+	return func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				st["down"] = true
+				st["at"] = event.position
+			elif st["down"]:
+				st["down"] = false
+				if event.position.distance_to(st["at"]) < 24.0:
+					Sound.sfx("tap")
+					cb.call()
+
+static func _ignore_mouse(n: Node) -> void:
+	for c in n.get_children():
+		if c is Control:
+			(c as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ignore_mouse(c)
+
+# --- Sidebar -------------------------------------------------------------
+
+func _build_sidebar() -> void:
+	_side = UI.panel(null, Color(0.09, 0.07, 0.06, 0.98))
+	_compact(_side, 12, 10)
+	add_child(_side)
+	var decor := Control.new()
+	decor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	decor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	decor.draw.connect(func(): _draw_side_decor(decor))
+	_side.resized.connect(decor.queue_redraw)
+
+	var col := UI.vbox(6)
+	_side.add_child(col)
+
+	# The minimap, with the two look buttons beside it.
+	var mrow := UI.hbox(6)
+	minimap = Minimap.new()
+	minimap.map = map
+	minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minimap.look_requested.connect(func(px): look_at_world(px, false))
+	mrow.add_child(minimap)
+	var looks := UI.vbox(6)
+	looks.add_child(_icon_button("Hero", "hero", func(): look_at_hero()))
+	looks.add_child(_icon_button("Goal", "goal", func(): look_at_goal()))
+	mrow.add_child(looks)
+	col.add_child(mrow)
+
+	# The hero: portrait, name, level and progress. A tap opens the sheet.
+	var hrow := UI.hbox(10)
+	_hero_portrait_slot = Control.new()
+	_hero_portrait_slot.custom_minimum_size = Vector2(64, 64)
+	hrow.add_child(_hero_portrait_slot)
+	var who := UI.vbox(1)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hero_name = UI.label("", 22, UI.GOLD)
+	who.add_child(_hero_name)
+	_hero_level = UI.label("", 16, UI.INK)
+	who.add_child(_hero_level)
+	_xp_bar = _bar(Color(0.95, 0.76, 0.36))
+	who.add_child(_xp_bar)
+	_spells = UI.label("", 15, UI.BLUE)
+	_spells.clip_text = true
+	_spells.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_spells.custom_minimum_size.x = 40
+	who.add_child(_spells)
+	hrow.add_child(who)
+	# Companions travel with the army. Their faces sit at the card's edge.
+	_comp_faces = UI.vbox(4)
+	_comp_faces.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hrow.add_child(_comp_faces)
+	_hero_card = UI.panel(hrow, Color(0.15, 0.12, 0.09, 0.95))
+	_compact(_hero_card, 8, 6)
+	_hero_card.gui_input.connect(_tap_handler(func(): open_sheet(-1)))
+	col.add_child(_hero_card)
+
+	# Day, gold, moves and mana.
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 2)
+	_day = UI.label("", 17, UI.INK)
+	_day.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_gold = UI.label("", 17, UI.GOLD)
+	_gold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_week = UI.label("", 15, UI.DIM)
+	_income = UI.label("", 15, UI.DIM)
+	# Long numbers shorten with an ellipsis rather than widen the sidebar.
+	for l in [_day, _gold, _week, _income]:
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.custom_minimum_size.x = 60
+	_moves_bar = _bar(UI.GREEN)
+	_mana_bar = _bar(UI.BLUE)
+	for c in [_day, _gold, _week, _income, _moves_bar, _mana_bar]:
+		grid.add_child(c)
+	col.add_child(grid)
+
+	# The army: one cell per stack. A tap opens the sheet on that stack.
+	_army_strip = Control.new()
+	_army_strip.custom_minimum_size = Vector2(0, 70)
+	_army_strip.mouse_filter = Control.MOUSE_FILTER_STOP
+	# The strip takes the sidebar's spare height, so a small screen keeps the
+	# buttons and a tall one shows larger troops.
+	_army_strip.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_army_strip.draw.connect(_draw_army)
+	_army_strip.gui_input.connect(_army_input)
+	col.add_child(_army_strip)
+
+	# The journey or reinforcement action. It shows only when it applies.
+	var acol := UI.vbox(6)
+	_action_text = UI.label("", 16, UI.INK, true)
+	_action_text.custom_minimum_size.x = 0
+	_action_text.max_lines_visible = 2
+	acol.add_child(_action_text)
+	var arow := UI.hbox(6)
+	_action_btn = UI.button("", _on_action)
+	_action_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_action_btn.add_theme_color_override("font_color", Color(0.12, 0.08, 0.03))
+	_action_btn.add_theme_color_override("font_hover_color", Color(0.12, 0.08, 0.03))
+	_action_btn.add_theme_color_override("font_pressed_color", Color(0.12, 0.08, 0.03))
+	for s in ["normal", "hover", "pressed"]:
+		var box := UI.panel_box(UI.GOLD if s != "pressed" else UI.GOLD.darkened(0.2))
+		box.border_color = Color(1.0, 0.92, 0.7)
+		box.shadow_size = 4
+		box.content_margin_top = 8
+		box.content_margin_bottom = 8
+		box.content_margin_left = 6
+		box.content_margin_right = 6
+		_action_btn.add_theme_stylebox_override(s, box)
+	arow.add_child(_action_btn)
+	_cancel_btn = UI.button("✕", cancel_journey, UI.TOUCH)
+	_cancel_btn.tooltip_text = "Cancel the journey"
+	arow.add_child(_cancel_btn)
+	acol.add_child(arow)
+	_action = UI.panel(acol, Color(0.17, 0.13, 0.08, 0.96))
+	_compact(_action, 8, 6)
+	_action.visible = false
+	col.add_child(_action)
+
+	var buttons := GridContainer.new()
+	buttons.columns = 2
+	buttons.add_theme_constant_override("h_separation", 6)
+	buttons.add_theme_constant_override("v_separation", 6)
+	for pair in [["Town", func(): open_town.emit()], ["Journal", func(): open_journal.emit()], ["Menu", func(): open_menu.emit()]]:
+		var b := UI.button(pair[0], pair[1])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		buttons.add_child(b)
+	_end_day_btn = UI.button("End day", _end_day)
+	_end_day_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buttons.add_child(_end_day_btn)
+	col.add_child(buttons)
+	_side.add_child(decor)
+
+## A square button with a drawn glyph and a short word under it.
+func _icon_button(word: String, glyph: String, cb: Callable) -> Button:
+	var b := UI.button("", cb)
+	b.custom_minimum_size = Vector2(UI.TOUCH + 6, 0)
+	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	b.tooltip_text = "Show the hero" if glyph == "hero" else "Show the goal"
+	var art := Control.new()
+	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.draw.connect(func():
+		var c := Vector2(art.size.x / 2.0, art.size.y / 2.0 - 8)
+		if glyph == "hero":
+			art.draw_arc(c, 11, 0, TAU, 28, UI.GOLD, 2.5, true)
+			art.draw_circle(c, 4.5, UI.INK)
+			for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+				art.draw_line(c + d * 13, c + d * 18, UI.GOLD, 2.5)
+		else:
+			var gem := PackedVector2Array([c + Vector2(0, -13), c + Vector2(10, 0), c + Vector2(0, 13), c + Vector2(-10, 0)])
+			art.draw_colored_polygon(gem, UI.GOLD)
+			art.draw_colored_polygon(PackedVector2Array([gem[0], gem[1], c]), Color(1, 0.93, 0.7))
+		var font := art.get_theme_default_font()
+		art.draw_string(font, Vector2(0, art.size.y - 8), word, HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 14, UI.INK))
+	b.add_child(art)
+	b.resized.connect(art.queue_redraw)
+	return b
+
+## A labelled bar: Control with `value`, `max_value` and `text` metadata.
+func _bar(col: Color) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, 24)
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.set_meta("value", 0.0)
+	c.set_meta("max", 1.0)
+	c.set_meta("text", "")
+	c.draw.connect(func():
+		var r := Rect2(Vector2(0, c.size.y - 7), Vector2(c.size.x, 6))
+		var f := clampf(float(c.get_meta("value")) / maxf(1.0, float(c.get_meta("max"))), 0.0, 1.0)
+		c.draw_rect(r, Color(0, 0, 0, 0.5))
+		c.draw_rect(Rect2(r.position, Vector2(r.size.x * f, r.size.y)), col)
+		c.draw_rect(r, Color(FRAME_GOLD, 0.5), false, 1.0)
+		var t: String = c.get_meta("text")
+		if t != "":
+			c.draw_string(c.get_theme_default_font(), Vector2(0, c.size.y - 11), t, HORIZONTAL_ALIGNMENT_LEFT, c.size.x, 15, c.get_meta("ink", UI.INK)))
+	return c
+
+func _set_bar(c: Control, value: float, max_value: float, text: String) -> void:
+	if c.get_meta("value") == value and c.get_meta("max") == max_value and c.get_meta("text") == text:
+		return
+	c.set_meta("value", value)
+	c.set_meta("max", max_value)
+	c.set_meta("text", text)
+	c.queue_redraw()
+
+func _draw_side_decor(d: Control) -> void:
+	var r := Rect2(Vector2(3, 3), d.size - Vector2(6, 6))
+	d.draw_rect(r, Color(FRAME_GOLD, 0.35), false, 1.0)
+	for corner in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
+		var gem := PackedVector2Array([corner + Vector2(0, -4), corner + Vector2(4, 0), corner + Vector2(0, 4), corner + Vector2(-4, 0)])
+		d.draw_colored_polygon(gem, FRAME_GOLD)
+
+func _layout() -> void:
+	if size.x <= 0:
+		return
+	_panel_w = clampf(roundf(size.x * 0.215), PANEL_MIN, PANEL_MAX)
+	map.offset_right = -_panel_w
+	_route_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_route_marks.offset_right = -_panel_w
+	_side.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_side.offset_left = -_panel_w
+	_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_top.offset_left = 12
+	_top.offset_right = -_panel_w - 12
+	_top.offset_top = 10
+	_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_bottom.offset_left = 12
+	_bottom.offset_right = -_panel_w - 12
+	_bottom.offset_bottom = -10
+	_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_toast.offset_left = 40
+	_toast.offset_right = -_panel_w - 40
+	_toast.offset_top = 84
+	_info.custom_minimum_size.x = 0
+	# The minimap keeps the world's shape in the width left by the look buttons.
+	var inner := _panel_w - 24.0
+	var mw := inner - (UI.TOUCH + 6) - 6
+	minimap.custom_minimum_size = Vector2(0, roundf((mw - 12.0) * World.HEIGHT / World.WIDTH + 12.0))
+
+# --- Refresh -------------------------------------------------------------
+
 func _process(delta: float) -> void:
-	if _toast_t > 0:
+	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+	_since_side += delta
+	if _since_side < 0.033:
+		return
+	_since_side = 0.0
+	# The minimap and the camp marks follow the camera, the route and the hero.
+	var key := "%s|%s|%d|%s|%d" % [map.cam.round(), map.hero_px.round(), int(map.preview_goal.x * 100 + map.preview_goal.y),
+		map.preview.get("path", []).size(), int(Game.state.get("hero", {}).get("mp", 0))]
+	if key != _seen:
+		_seen = key
+		minimap.queue_redraw()
+		_route_marks.queue_redraw()
 
 func toast(text: String) -> void:
 	_toast.text = text
-	_toast_t = 2.8
+	_toast_t = 3.2
 	_toast.modulate.a = 1.0
 
 func _refresh() -> void:
 	if Game.state.is_empty():
 		return
-	_objective.text = "◆ " + Game.objective()["text"]
-	for c in _hero_box.get_children():
-		c.queue_free()
+	_objective.text = "◆  " + Game.objective()["text"]
 	var st := Game.stats()
 	var h: Dictionary = Game.state["hero"]
-	var head := UI.hbox(10)
-	head.add_child(UI.portrait(h["class"], 76))
-	var who := UI.vbox(2)
-	who.add_child(UI.label(h["name"], 22, UI.GOLD))
-	who.add_child(UI.label("Level %d %s" % [Game.level(), Progression.CLASSES[h["class"]]["title"]], 16, UI.DIM))
-	var next := Progression.xp_to_next(int(h["xp"]))
-	who.add_child(UI.label("%d xp to next level" % next if next > 0 else "Highest level", 15, UI.DIM))
-	head.add_child(who)
-	_hero_box.add_child(head)
-	var res := UI.label("Day %d   ·   Gold %d" % [int(Game.state["day"]), int(Game.state["gold"])], 18)
-	_hero_box.add_child(res)
-	_hero_box.add_child(UI.label("Moves %d / %d   ·   Mana %d / %d" % [int(h["mp"]), int(st["max_mp"]), int(h["mana"]), int(st["max_mana"])], 16, UI.BLUE))
-	_hero_box.add_child(UI.label("Atk %d  Def %d  Pow %d  Know %d  Morale %+d  Luck %+d" % [st["attack"], st["defense"], st["power"], st["knowledge"], st["morale"], st["luck"]], 14, UI.DIM))
-	var army := GridContainer.new()
-	army.columns = 4
-	army.add_theme_constant_override("h_separation", 4)
-	for a in Game.state["army"]:
-		var cell := UI.vbox(0)
-		cell.add_child(UI.troop_icon(a["type"], 56))
-		var l := UI.label(str(int(a["count"])), 16)
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cell.add_child(l)
-		army.add_child(cell)
-	_hero_box.add_child(army)
-	if Game.state["companion"] != "" or Game.flag("moth"):
-		var names := []
-		if Game.flag("moth"):
-			names.append("Mote")
-		if Game.state["companion"] != "":
-			names.append(World.PEOPLE[Game.state["companion"]]["name"].split(",")[0])
-		_hero_box.add_child(UI.label("With you: " + ", ".join(names), 15, UI.DIM))
-	var pending := Progression.pending_levels(Game.state)
-	if pending > 0:
-		_hero_box.add_child(UI.label("A level-up is waiting.", 16, UI.GOLD))
-	_end_day_btn.text = "Rest?" if _end_day_armed else "End day"
+	if _portrait_key != h["class"]:
+		_portrait_key = h["class"]
+		for c in _hero_portrait_slot.get_children():
+			c.queue_free()
+		var p := UI.portrait(h["class"], 64)
+		_hero_portrait_slot.add_child(p)
+		_ignore_mouse(_hero_card)
+	_hero_name.text = h["name"]
+	_hero_level.text = "Level %d %s" % [Game.level(), Progression.CLASSES[h["class"]]["title"]]
+	var xp := int(h["xp"])
+	var lvl := Game.level()
+	var nxt := Progression.xp_to_next(xp)
+	var base: int = Progression.LEVEL_XP[lvl - 1]
+	var waiting := Progression.pending_levels(Game.state) > 0
+	_xp_bar.set_meta("ink", UI.GOLD if waiting else UI.INK)
+	var xp_text := ("%d xp to level %d" % [nxt, lvl + 1]) if nxt > 0 else "Highest level"
+	_set_bar(_xp_bar, xp - base, (xp - base + nxt) if nxt > 0 else 1, "Level-up waiting" if waiting else xp_text)
+	var names: Array = []
+	for sp in st["spells"]:
+		names.append(Creatures.SPELLS[sp]["name"])
+	_spells.text = " · ".join(names)
+	var day := int(Game.state["day"])
+	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
+	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200
+	_gold.text = "%s gold" % _thousands(int(Game.state["gold"]))
+	var to_week := 7 - ((day - 1) % 7)
+	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
+	_income.text = "+%s a day" % _thousands(income)
+	_set_bar(_moves_bar, int(h["mp"]), int(st["max_mp"]), "Moves %d / %d" % [int(h["mp"]), int(st["max_mp"])])
+	_set_bar(_mana_bar, int(h["mana"]), int(st["max_mana"]), "Mana %d / %d" % [int(h["mana"]), int(st["max_mana"])])
+	_army_strip.queue_redraw()
+	_refresh_companions()
+	_end_day_btn.text = "Rest anyway" if _end_day_armed else "End day"
+	_update_action()
+	minimap.queue_redraw()
+	_route_marks.queue_redraw()
+
+func _refresh_companions() -> void:
+	var comps := HeroSheet.companions()
+	var key := ",".join(comps)
+	if _comp_faces.get_meta("key", "-") != key:
+		_comp_faces.set_meta("key", key)
+		for c in _comp_faces.get_children():
+			c.queue_free()
+		for c in comps:
+			_comp_faces.add_child(UI.portrait(c, 34))
+		_ignore_mouse(_hero_card)
+
+static func _thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
+
+# --- Army strip ------------------------------------------------------------
+
+## Cells grow with the spare height, up to a size where the troops read well.
+func _army_cell_h() -> float:
+	return clampf(_army_strip.size.y, 70.0, 100.0)
+
+func _army_cell_w() -> float:
+	var n: int = maxi(Game.state["army"].size(), 4)
+	return _army_strip.size.x / n
+
+func _draw_army() -> void:
+	if Game.state.is_empty():
+		return
+	var army: Array = Game.state["army"]
+	var w := _army_cell_w()
+	var h := _army_cell_h()
+	var font := _army_strip.get_theme_default_font()
+	for i in range(army.size()):
+		var a: Dictionary = army[i]
+		var r := Rect2(Vector2(i * w + 2, 1), Vector2(w - 4, h - 2))
+		_army_strip.draw_rect(r, Color(0.16, 0.12, 0.09))
+		_army_strip.draw_rect(r, Color(FRAME_GOLD, 0.7), false, 1.5)
+		var tex: Texture2D = UI.Art.troop(a["type"])
+		if tex:
+			var ts := tex.get_size()
+			var ih := h - 18.0
+			var iw := minf(r.size.x - 4, ih * ts.x / ts.y)
+			ih = iw * ts.y / ts.x
+			_army_strip.draw_texture_rect(tex, Rect2(Vector2(r.get_center().x - iw / 2, r.position.y + 2 + (h - 20 - ih) / 2), Vector2(iw, ih)), false)
+		var n := int(a["count"])
+		var txt := str(n) if n < 1000 else "%.1fk" % (n / 1000.0)
+		var band := Rect2(Vector2(r.position.x, r.end.y - 18), Vector2(r.size.x, 18))
+		_army_strip.draw_rect(band, Color(0.05, 0.04, 0.03, 0.85))
+		_army_strip.draw_string(font, band.position + Vector2(0, 14), txt, HORIZONTAL_ALIGNMENT_CENTER, band.size.x, 15, UI.INK)
+		if _joined.has(a["type"]):
+			var badge := "+%d" % int(_joined[a["type"]])
+			var bw := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 8
+			var br := Rect2(Vector2(r.end.x - bw, r.position.y), Vector2(bw, 17))
+			_army_strip.draw_rect(br, UI.GREEN.darkened(0.45))
+			_army_strip.draw_string(font, br.position + Vector2(4, 13), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.9, 1, 0.88))
+	if army.is_empty():
+		_army_strip.draw_string(font, Vector2(4, h / 2 + 6), "No troops", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UI.DIM)
+
+var _army_press := Vector2(-1, -1)
+
+func _army_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_army_press = event.position
+		elif _army_press.x >= 0.0 and event.position.distance_to(_army_press) < 24.0 and event.position.y <= _army_cell_h():
+			_army_press = Vector2(-1, -1)
+			var i := int(event.position.x / _army_cell_w())
+			Sound.sfx("tap")
+			open_sheet(i if i < Game.state["army"].size() else -1)
+
+## Opens the hero and army sheet over the whole screen. Main's Android Back
+## handler closes it, because it is a closable child of main.
+func open_sheet(focus: int) -> Control:
+	var ov := HeroSheet.build(focus)
+	var host: Node = get_parent() if get_parent() != null else self
+	host.add_child(ov)
+	return ov
+
+# --- Looking around --------------------------------------------------------
+
+## Moves the view so `px` (big-map pixels) is in the middle. It never moves the hero.
+func look_at_world(px: Vector2, smooth: bool = true) -> void:
+	var target: Vector2 = map._clamp_cam(px - map.size / 2.0)
+	if not smooth or Sound.reduced_motion or not is_inside_tree():
+		map.cam = target
+		map._mark_dirty()
+		return
+	var tw := create_tween()
+	tw.tween_method(func(c: Vector2):
+		map.cam = c
+		map._mark_dirty(), map.cam, target, 0.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+func look_at_hero() -> void:
+	look_at_world(map.hero_px)
+
+func look_at_goal() -> void:
+	var p: Vector2i = Game.objective()["pos"]
+	look_at_world((Vector2(p) + Vector2(0.5, 0.5)) * map.TILE)
+	_info.text = "Goal: %s Tap the place to plan the way there." % Game.objective()["text"]
+
+# --- Map taps --------------------------------------------------------------
+
+func _on_map_info(t: String) -> void:
+	_end_day_armed = false
+	var name: String = Game.state["hero"]["name"]
+	if t == "%s stands here with the army." % name:
+		_info.text = "%s and the army. Their strengths and spells are in the sheet." % name
+		open_sheet(-1)
+	elif not map.preview.is_empty() and t.ends_with("Tap again to go."):
+		_info.text = _preview_text(t.split(":")[0])
+	else:
+		_info.text = t
+	_refresh()
+
+## What the preview reaches, and when, using the exact day split of the route.
+func _preview_text(what: String) -> String:
+	var costs: Array = map.preview.get("costs", [])
+	var sched := Journey.schedule(costs, int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
+	var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
+	if sched["days"] == 0:
+		return "%s: %d moves, arrival %s. Tap it again to go." % [what, Journey.total(map.preview), when]
+	return "%s: arrival %s. Tap it again to set off. The way is kept when you camp." % [what, when]
+
+# --- Day -------------------------------------------------------------------
 
 func _end_day() -> void:
-	if map.walking:
+	if map.walking or _busy:
 		return
 	# Ending a day with moves left needs a second tap, so a mis-tap cannot waste a day.
 	if int(Game.state["hero"]["mp"]) > 6 and not _end_day_armed:
 		_end_day_armed = true
-		_info.text = "You still have %d moves. Tap Rest? to end the day anyway." % int(Game.state["hero"]["mp"])
+		_info.text = "You still have %d moves. Tap Rest anyway to end the day." % int(Game.state["hero"]["mp"])
 		_refresh()
 		return
 	_end_day_armed = false
+	var summary := _rest()
+	var tail := ""
+	if not journey.is_empty():
+		tail = "Walk on to %s when you are ready." % journey["label"]
+	elif not map.preview.is_empty():
+		tail = _preview_text(_what_at(map.preview_goal))
+	_info.text = summary + ("\n" + tail if tail != "" else "")
+	_refresh()
+
+## Ends the day once. Returns the news as one line.
+func _rest() -> String:
 	Sound.sfx("turn")
 	var news := Game.end_day()
-	_info.text = "Day %d. The army is rested: %d moves." % [int(Game.state["day"]), int(Game.state["hero"]["mp"])]
 	day_ended.emit(news)
+	return Journey.news_summary(news, int(Game.state["day"]))
+
+# --- Journeys ----------------------------------------------------------------
+
+## The name of what stands at `cell`, as the map would describe it.
+func _what_at(cell: Vector2i) -> String:
+	var o: Dictionary = Game.object_at(cell) if Game.is_explored(cell) else {}
+	if not o.is_empty():
+		return _lower(map._describe(o))
+	return "the place you chose" if Game.is_explored(cell) else "the fog"
+
+## The rest of the journey's way, as {path, costs}, without a new search.
+## A journey without a stored route, such as one set by a test, searches once.
+func _route() -> Dictionary:
+	if journey.is_empty():
+		return {"path": [], "costs": []}
+	if not journey.has("route"):
+		journey["route"] = Game.find_path(Game.hero_pos(), journey["goal"])
+	return journey["route"]
+
+func _can_walk_today() -> bool:
+	if journey.is_empty():
+		return false
+	var costs: Array = _route()["costs"]
+	return not costs.is_empty() and int(costs[0]) <= int(Game.state["hero"]["mp"])
+
+func _update_action() -> void:
+	var show := false
+	_cancel_btn.visible = true
+	if not journey.is_empty():
+		show = true
+		var sched := Journey.schedule(_route()["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
+		var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
+		if _detour:
+			_action_text.text = "New way to %s. Arrival %s." % [journey["label"], when]
+			_action_btn.text = "Take the new way"
+		elif sched["today"] > 0:
+			_action_text.text = "To %s. Arrival %s." % [journey["label"], when]
+			_action_btn.text = "Walk on"
+		else:
+			_action_text.text = "Out of moves. To %s: arrival %s." % [journey["label"], when]
+			_action_btn.text = "Camp and walk on"
+		_action_btn.set_meta("kind", "journey")
+	else:
+		var here := _reinforce_place()
+		if here != "":
+			var troops := Journey.callable_troops(Game.state)
+			if not troops.is_empty():
+				show = true
+				_action_text.text = "New troops at %s: %s." % [here, Journey.troops_text(troops)]
+				_action_btn.text = "Call them to the army"
+				_action_btn.set_meta("kind", "call")
+				_cancel_btn.visible = false
+	_action.visible = show
+
+## Lower-cases a leading article, so a name reads well inside a sentence.
+static func _lower(s: String) -> String:
+	for w in ["A ", "An ", "The ", "Lots ", "Something", "Gold", "Standing "]:
+		if s.begins_with(w):
+			return s.substr(0, 1).to_lower() + s.substr(1)
+	return s
+
+static func _cap(s: String) -> String:
+	return s.substr(0, 1).to_upper() + s.substr(1) if s != "" else s
+
+## A station can send troops from any adjacent tile. The town panel and
+## the adventure shortcut use the same test after a walk or a reload.
+func nearby_station() -> String:
+	var hero := Game.hero_pos()
+	for o in Game.visible_objects():
+		if o["type"] != "waypoint" and o["type"] != "town":
+			continue
+		var p: Vector2i = o["pos"]
+		if absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
+			return o["type"]
+	return ""
+
+func _reinforce_place() -> String:
+	return {"town": "Saltmere", "waypoint": "the signal post"}.get(nearby_station(), "")
+
+func _on_action() -> void:
+	if _action_btn.get_meta("kind", "") == "call":
+		_call_troops(_reinforce_place())
+	else:
+		walk_on()
+
+func cancel_journey() -> void:
+	if map.walking:
+		return
+	var label: String = journey.get("label", "")
+	journey = {}
+	_detour = false
+	map.clear_preview()
+	_info.text = ("The journey to %s is cancelled. %s" % [label, HINT]) if label != "" else HINT
 	_refresh()
+
+## The sidebar action for a stored journey. If the hero can still step toward
+## the goal today, it walks. Otherwise it ends the day once and walks the next
+## day's part. It stops and explains when the way closed or became longer.
+func walk_on() -> void:
+	if journey.is_empty() or map.walking or _busy or _overlay_open():
+		return
+	_busy = true
+	var summary := ""
+	if not _detour and not _can_walk_today():
+		summary = _rest()
+	var r := Journey.reassess(Game, journey)
+	var label: String = journey["label"]
+	match r["verdict"]:
+		"arrived":
+			var tid: String = journey.get("target_id", "")
+			journey = {}
+			map.clear_preview()
+			_busy = false
+			_say(summary, "You are at %s." % label)
+			if tid != "":
+				_use_object(World.object_by_id(tid))
+			return
+		"gone":
+			journey = {}
+			map.clear_preview()
+			_say(summary, "%s is no longer there. The journey ended." % _cap(label))
+		"blocked":
+			journey = {}
+			map.clear_preview()
+			_say(summary, "No way leads to %s from here now. The journey is cancelled. Tap a place to plan a new one." % label)
+		"detour":
+			if not _detour:
+				_detour = true
+				journey["route"] = r["found"]
+				_show_route(r["found"])
+				var sched := Journey.schedule(r["found"]["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
+				_say(summary, "The way to %s changed. New arrival: %s. Tap Take the new way, or ✕ to stop." % [label, Journey.arrival_text(sched["days"], int(Game.state["day"]))])
+			else:
+				_busy = false
+				_detour = false
+				journey["route"] = r["found"]
+				journey["expected"] = Journey.total(r["found"])
+				await _start_walk(r["found"]["path"], World.object_by_id(journey.get("target_id", "")) if journey.get("target_id", "") != "" else {}, summary)
+				return
+		"go":
+			_busy = false
+			journey["route"] = r["found"]
+			await _start_walk(r["found"]["path"], World.object_by_id(journey.get("target_id", "")) if journey.get("target_id", "") != "" else {}, summary)
+			return
+	_busy = false
+	_refresh()
+
+func _say(summary: String, text: String) -> void:
+	_info.text = (summary + "\n" + text) if summary != "" else text
+
+## True while a story page, a level-up choice or a panel covers the map.
+func _overlay_open() -> bool:
+	var host := get_parent()
+	if host == null:
+		return false
+	var after := false
+	for c in host.get_children():
+		if c == self:
+			after = true
+			continue
+		if after and c is Control and (c as Control).visible and not c.is_queued_for_deletion():
+			return true
+	return false
+
+## Shows the rest of the journey on the map. The target rides along, so a
+## second tap on the goal walks on and still uses the object on arrival.
+func _show_route(found: Dictionary) -> void:
+	var shown := found.duplicate()
+	var tid: String = journey.get("target_id", "")
+	if tid != "":
+		shown["target"] = World.object_by_id(tid)
+	map.preview = shown
+	map.preview_goal = journey["goal"]
+	map._mark_dirty()
 
 # --- Walking -------------------------------------------------------------
 
-func _walk(path: Array, _costs: Array, target: Dictionary) -> void:
-	if map.walking:
+## The map asks for a walk after the second tap. A walk that cannot finish
+## today becomes a journey, so its destination survives the rest.
+func _walk(path: Array, costs: Array, target: Dictionary) -> void:
+	if map.walking or _busy:
 		return
+	var goal := Journey.goal_of(path, target)
+	journey = {"goal": goal, "target_id": String(target.get("id", "")),
+		"label": _what_at(goal) if target.is_empty() else _lower(map._describe(target)), "expected": 1 << 30,
+		"route": {"path": path, "costs": costs}}
+	_detour = false
+	await _start_walk(path, target, "")
+
+func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_end_day_armed = false
+	_joined = {}
 	map.walking = true
 	var prev := Game.hero_pos()
-	var step_time := 0.05 if Sound.reduced_motion else 0.13
+	var route := {"path": path, "costs": Journey.costs_along(Game, prev, path)}
+	var walked := 0
+	var step_time := walk_step_time if walk_step_time >= 0.0 else (0.05 if Sound.reduced_motion else 0.1)
 	var stopped := ""
 	for step in path:
 		var r := Game.step_to(step, Game.step_cost(prev, step))
@@ -176,35 +798,122 @@ func _walk(path: Array, _costs: Array, target: Dictionary) -> void:
 			stopped = r
 			break
 		Sound.sfx("step", 0.15)
-		var tw := create_tween()
-		tw.tween_property(map, "hero_px", map._center(step), step_time)
-		await tw.finished
-		map.follow_hero()
+		if step_time > 0.0 and is_inside_tree():
+			var tw := create_tween()
+			tw.tween_property(map, "hero_px", map._center(step), step_time)
+			await tw.finished
+		else:
+			map.hero_px = map._center(step)
+		if Sound.reduced_motion:
+			map.center_on(map.hero_px, true)
+		else:
+			map.follow_hero()
 		prev = step
+		walked += 1
 		if r == "guard":
 			stopped = "guard"
 			break
 	map.walking = false
+	map.clear_preview()
 	Game.save()
-	_refresh()
 	match stopped:
-		"tired":
-			_info.text = "The army is tired. End the day to rest, then tap the place again."
+		"tired", "blocked":
+			if stopped == "tired" and not journey.is_empty():
+				journey["route"] = Journey.rest_of(route, walked)
+			else:
+				# Something now stands on the route, so the next look searches again.
+				journey.erase("route")
+			_stopped_short(summary, stopped)
 			return
 		"guard":
+			journey = {}
 			var g := Game.guard_near(Game.hero_pos())
+			_say(summary, "Guards ahead: %s. Fight now, or back away." % _lower(map._describe(g)))
+			_refresh()
 			reached.emit("@battle:" + String(g["id"]), g)
 			return
-		"blocked":
-			return
+	journey = {}
+	_info.text = (summary + "\n" + HINT) if summary != "" else HINT
+	_refresh()
 	# Use the object the walk was heading for once the hero stands next to it.
 	if not target.is_empty() and Game.object_visible(target):
 		var d: Vector2i = target["pos"] - Game.hero_pos()
 		if absi(d.x) <= 1 and absi(d.y) <= 1:
 			_use_object(target)
 
+## The walk stopped before the goal. The journey keeps the goal, and the map
+## keeps showing the rest of the way.
+func _stopped_short(summary: String, why: String) -> void:
+	var found: Dictionary = _route()
+	if found["path"].is_empty():
+		var label: String = journey.get("label", "there")
+		journey = {}
+		_say(summary, "No way leads to %s from here now. Tap a place to plan a new one." % label)
+		_refresh()
+		return
+	journey["expected"] = Journey.total(found)
+	_show_route(found)
+	var sched := Journey.schedule(found["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
+	var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
+	if why == "tired":
+		_say(summary, "Out of moves for today. Arrival at %s %s. Tap Camp and walk on to rest here and go on." % [journey["label"], when])
+	else:
+		_say(summary, "Something stands in the way. On a new way, arrival at %s %s." % [journey["label"], when])
+	_refresh()
+
 func _use_object(obj: Dictionary) -> void:
 	_end_day_armed = false
 	var r := Game.interact(obj)
+	if r == "@reinforce":
+		# The signal post calls the spare troops in one step. Town stays one tap away.
+		_call_troops("the signal post")
+		return
+	if r == "@town":
+		_call_troops("Saltmere")
 	reached.emit(r, obj)
 	_refresh()
+
+func _call_troops(place: String) -> void:
+	if place == "":
+		return
+	var res := Journey.call_troops(Game, place)
+	_joined = res["moved"]
+	_info.text = res["text"]
+	if not res["moved"].is_empty():
+		Sound.sfx("pickup")
+		toast("+ " + Journey.troops_text(res["moved"]))
+	_refresh()
+
+# --- Camp marks on the route -------------------------------------------------
+
+## Marks each night's camp on the previewed route with a moon and its night
+## number, and the arrival with its day. The map draws the route itself.
+func _draw_route_marks() -> void:
+	if map.preview.is_empty() or Game.state.is_empty():
+		return
+	var path: Array = map.preview["path"]
+	if path.is_empty():
+		return
+	var sched := Journey.schedule(map.preview["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
+	var font := get_theme_default_font()
+	var day := int(Game.state["day"])
+	var camps: Array = sched["camps"]
+	for i in range(camps.size()):
+		var idx: int = camps[i]
+		var cell: Vector2i = path[idx] if idx >= 0 else Game.hero_pos()
+		var c: Vector2 = map._center(cell) - map.cam + Vector2(30, -30)
+		_route_marks.draw_circle(c + Vector2(1, 2), 15, Color(0, 0, 0, 0.45))
+		_route_marks.draw_circle(c, 15, Color(0.12, 0.14, 0.3))
+		_route_marks.draw_arc(c, 15, 0, TAU, 28, FRAME_GOLD, 2.0, true)
+		_route_marks.draw_circle(c + Vector2(-2, 0), 8, Color(1.0, 0.92, 0.65))
+		_route_marks.draw_circle(c + Vector2(2, -2), 7, Color(0.12, 0.14, 0.3))
+		_route_marks.draw_string(font, c + Vector2(8, 16), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.95, 0.8))
+	if sched["days"] > 0:
+		var g: Vector2 = map._center(map.preview_goal if map.preview_goal.x >= 0 else path.back()) - map.cam + Vector2(0, -46)
+		var text := "Day %d" % (day + int(sched["days"]))
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 16
+		var r := Rect2(g - Vector2(w / 2, 11), Vector2(w, 22))
+		_route_marks.draw_rect(Rect2(r.position + Vector2(1, 2), r.size), Color(0, 0, 0, 0.4))
+		_route_marks.draw_rect(r, Color(0.95, 0.88, 0.7))
+		_route_marks.draw_rect(r, FRAME_DARK, false, 1.5)
+		_route_marks.draw_string(font, r.position + Vector2(8, 16), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.27, 0.17, 0.08))

@@ -10,6 +10,8 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `map.ogg` | 87.4 s, loops | "Roads in the Starry Fog". G major, 6/8, strings, woodwinds and horns. A walking tune on clarinet, the tune on violins over a cello counter-line, an E minor fog section for oboe, then the tune on violins and clarinet with a flute descant and horns. The arc stays gentle, because this track plays longest. |
 | `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4, strings, woodwinds and horns. Horn over a pizzicato waltz, the tune on cellos and violas, a D minor duet for oboe and clarinet that the strings take over, then the tune on violins with a flute descant and a horn counter-line. Mid-register, to leave room for interface sounds. |
 | `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm, full orchestra. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, the violins and woodwinds in octaves, a heroic F major turn, a rising build and a tutti with piccolo, brass, cymbals and snare. |
+| `battle_2.ogg` | 89.6 s, loops | "Skirmish in the Glade". D dorian, 150 bpm, strings with light woodwinds, horns and trumpets. Running eighths in the strings, the tune on the first violins, then on cellos and violas, an F major clearing for both violin sections, motif calls passed from the violins down to the cellos, and a tutti on both violin sections. Quick and light. |
+| `battle_3.ogg` | 91.0 s, loops | "Lanterns in the Square". D minor, 116 bpm, strings with woodwinds, brass and percussion. A galloping figure in the low strings on a D pedal, sixteenth pairs above it, the tune on cellos, then on violas and second violins, a build of snapped motif figures, and a tutti of all the strings in three octaves. Tense and low until the tutti. |
 | `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a swell of choir, tremolo strings, horns and soft trombones onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horns and bassoon. Then the homecoming reprise loops. |
 | `flotilla.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "A Hundred Little Lights". D major, 66 bpm. An open fifth in the dark, then the moth flutter on celesta, flute, oboe, glockenspiel, harp and tremolo violins, rising and spreading, and a boat's song on clarinet over soft horns. Then the homecoming reprise loops. |
 | `victory.wav` | 8.0 s | Brass fanfare on the motif, ending on a held D major chord. |
@@ -34,6 +36,14 @@ The player chooses one of two endings after the third lantern. Its track plays u
 
 The opening and the loop are mixed separately, and `engine.join_opening` joins them. The loop's reverb tail folds onto bar 7. The opening's last 0.6 s crossfades into a copy of the loop's last 0.6 s. The first pass therefore reaches bar 7 through the same audio as every repeat, so the loop start sounds the same both times. This only works because each opening ends on D major, the chord that also ends the loop.
 
+## The battle tracks
+
+The battle music follows the battlefield. `battle.ogg`, "Storm at the Breakwater", plays on the shore. `battle_2.ogg` plays in the forest glade, where the first and easiest fights happen. `battle_3.ogg` plays in the market square.
+
+The three tracks share the battle key and metre: D minor, or D dorian for the glade, in 4/4. Each one plays the lantern motif. The glade uses the motif as first written, D A B, so its major sixth sounds alert and not grim. The square uses the minor form, D A B flat, in a dotted rhythm, and adds E flat over a D pedal for tension. Each track is mastered to -17 LUFS, like the storm, so one level trim in `sound.gd` fits all three.
+
+In both new tracks the string sections carry the tune in every section. Woodwinds double the strings under the tune or play a one-beat flutter, and the horns hold chords under the strings. Neither track uses harp, celesta or glockenspiel. The kit is low-passed at 6 kHz, which keeps the snare and cymbals soft on a phone speaker.
+
 ## The lantern motif
 
 One motif ties the score together. In D major it is D A B, a rising fifth and then a sixth ("a light is lit"), followed by A G# A F# E. That second figure flutters through G sharp, the raised fourth of the key. The raised fourth gives the lydian colour that stands for the lantern moths. The full eight-bar theme is `LANTERN_THEME` in `pieces/common.py`.
@@ -44,6 +54,7 @@ One motif ties the score together. In D major it is D A B, a rising fifth and th
 | Map | Recast in 6/8 in G: G D E, then D C# D B. |
 | Town | Recast as a waltz in F: F C D, then C B C A. |
 | Battle | In D minor: D A B flat, then A G# A F E. Its heroic section plays the original theme in F major. The build section climbs through the motif's first three notes on each chord. |
+| Battle 2 and 3 | The glade plays D A B over D minor (D dorian), then A G# A F E, and its F major clearing flutters through B natural, the raised fourth of F. Its build calls the motif head on each rising chord. The square plays D A B flat in a dotted rhythm, then answers a fourth higher with G D E flat. |
 | Endings | The beacon's bells ring D and then A, the motif's rising fifth, and its horns and bassoon play D A B. The flotilla's moths are the flutter, A G# A F# and D C# D B. The shared reprise plays the full theme in D, the first half on flute and the second half on cellos and horns, and its dawn tutti plays the motif in long notes. |
 | Effects | The victory fanfare rises through it, defeat sinks through it in the minor, and level, lantern, spell and pickup quote fragments. |
 
@@ -101,6 +112,7 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes and an optional detune in cents. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
+| `pieces/battle_2.py`, `battle_3.py` | The other two battle tracks. Each docstring gives the form bar by bar. |
 | `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
 | `effects.py`, `synth.py` | The effects: orchestral stings and synthesised foley. |
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
@@ -132,6 +144,7 @@ Nobody has listened to these files yet. The composer agents cannot hear audio an
 - the section layers under the strings, and whether the solo violin layer adds edge or harshness;
 - the detuned unisons between string sections, and whether 5 to 15 cents sounds like a section or like a slow wobble;
 - the piccolo in the battle tutti, which doubles the flute in unison and may add nothing;
+- the short bowed strings that drive `battle_2.ogg` and `battle_3.ogg`, which use the same "fast strings" samples on every note and may sound mechanical;
 - the brass in the tutti of the title, the battle and the endings' dawn, and whether the map stays easy to hear after many loops;
 - the low-mid range where a melody sits in the tenor register: the town's bars 13-20 (cellos and violas) and the title's bars 9-12 (cellos and horns);
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;

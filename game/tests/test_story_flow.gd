@@ -1017,6 +1017,24 @@ func _texts_in(node: Node, text: String) -> int:
 		if l.text.contains(text):
 			n += 1
 	return n
+## A save from before hints existed, already past the first day, still hears
+## about a candle whose memory is unseen. Recording that name keeps the
+## beginner hints shown.
+func test_an_old_save_past_day_one_still_names_a_candle() -> void:
+	_new_save("guardian", 44)
+	game.state.erase("hints")
+	game.state["day"] = 5
+	game.save()
+	check(not game.hint_shown("near_arden"), "the candle name is still to come")
+	check(game.hint_shown("town"), "the town hint counts as shown")
+	game.mark_hint("near_arden")
+	check(game.hint_shown("near_arden"), "the candle name is recorded")
+	var hints: Dictionary = _saved()["hints"]
+	for k in game.BEGINNER_HINTS:
+		check(hints.get(k, false), "the save keeps the %s hint as shown" % k)
+	check(game.hint_shown("town") and game.hint_shown("guard"), "the beginner hints stay shown")
+	_kill()
+
 
 ## A save from before hints existed loads. A player on day 5 of it knows the
 ## map, so no hint shows and the Town button does not glow. On day 1 every

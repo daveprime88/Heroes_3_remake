@@ -437,23 +437,37 @@ func set_flag(name: String) -> void:
 
 # --- Hints ---------------------------------------------------------------
 
+## The hints that teach the controls. A save from before hints existed counts
+## these as shown once its player has ended a day or lit a lantern. The names
+## of nearby candles ("near_<id>") are not in this list, so such a save still
+## hears about a candle whose memory is unseen.
+const BEGINNER_HINTS := ["move", "town", "town_opened", "end_day", "guard"]
+
 ## True if the map has given the hint `key`. Only the value true counts, so a
 ## damaged hint value shows the hint again. Saves from before hints existed
 ## have no "hints" key. In such a save, a player who has ended a day or lit a
-## lantern knows the map, so every hint counts as shown. Otherwise every hint
-## is still to come.
+## lantern knows the map, so every beginner hint counts as shown. Otherwise
+## every hint is still to come.
 func hint_shown(key: String) -> bool:
 	var hints = state.get("hints")
 	if not hints is Dictionary:
-		return not state.is_empty() and (int(state.get("day", 1)) > 1 or int(state.get("lanterns", 0)) > 0)
+		return key in BEGINNER_HINTS and not state.is_empty() \
+			and (int(state.get("day", 1)) > 1 or int(state.get("lanterns", 0)) > 0)
 	var v = hints.get(key, false)
 	return v is bool and v
 
-## Records that the map gave the hint `key`, so it never shows again.
+## Records that the map gave the hint `key`, so it never shows again. The
+## first record in a save from before hints existed also writes down the
+## beginner hints that already count as shown, so they stay shown.
 func mark_hint(key: String) -> void:
 	if state.is_empty() or hint_shown(key):
 		return
-	var hints: Dictionary = state.get("hints", {})
+	var hints = state.get("hints")
+	if not hints is Dictionary:
+		hints = {}
+		for k in BEGINNER_HINTS:
+			if hint_shown(k):
+				hints[k] = true
 	hints[key] = true
 	state["hints"] = hints
 	save()

@@ -6,12 +6,14 @@ the beacon. Bars 1-6 play once, then the shared reprise in
 ``homecoming.py`` loops from bar 7.
 
 Bars 1-2    Fog: low strings on B minor over a D pedal, and a searching clarinet.
-Bar 3       The beam: the choir and the strings swell onto E/D, the lydian
-            chord of the lanterns, after a harp glissando and a soft timpani roll.
+Bar 3       The beam: the choir, tremolo strings, horns and soft trombones
+            swell onto E/D, the lydian chord of the lanterns, after a harp
+            glissando, a soft timpani roll and a cymbal swell.
 Bar 4       A far bell rings D on the right. A nearer bell answers with A on
             the left, the rising fifth of the motif.
-Bars 5-6    A dozen bells answer from across the water. The horn plays the
-            motif, D A B, as the boats come in.
+Bars 5-6    A dozen bells answer from across the water. The horns and the
+            bassoon play the motif, D A B, an octave apart, as the boats come
+            in, over the full string section.
 """
 
 from dataclasses import replace
@@ -31,7 +33,7 @@ CHORDS = "Bm/D:4 | Gmaj7/D:4 | E/D:4 | D:4 | G/D:4 | Asus4/D:2 D:2"
 
 def opening(band: Band) -> list[Chord]:
     chords = chords_at(CHORDS, 1, B)
-    low = [(0, .16), (beat(2), .2), (beat(3), .4), (beat(4), .3), (beat(6) + 2, .24)]
+    low = [(0, .21), (beat(2), .24), (beat(3), .4), (beat(4), .3), (beat(6) + 2, .24)]
 
     cb = band.take(basses)
     cb.dyn += low
@@ -71,7 +73,7 @@ def opening(band: Band) -> list[Chord]:
 
     kt = band.take(kit)
     kt.dyn += [(0, .35)]
-    kt.add(roll(beat(2) + 1.5, 2.5, 57, rate=0.0625, v0=8, v1=52))  # suspended cymbal swell
+    kt.add(swell(beat(2) + 1.5, 2.5, v0=8, v1=52))
 
     cel = band.take(celesta)
     cel.dyn += [(0, .42)]
@@ -86,9 +88,30 @@ def opening(band: Band) -> list[Chord]:
     far.dyn += [(0, .42)]
     far.add(ring(at("D5:2 r:2 | r:.5 B4:1 G4:1 r:.5 D5:1 | r:1 E5:1 r:2", 4, B)))
 
+    vln2 = band.take(violins2)
+    vln2.dyn += [(beat(3), .3), (beat(4), .24), (beat(6) + 2, .22)]
+    vln2.add(pad(chords[2:], pitch("F#4"), pitch("D5"), 2))
+
+    trem = band.take(tremolo)
+    trem.dyn += [(beat(2), .1), (beat(3), .45), (beat(3) + 2, .38), (beat(4), .1)]
+    trem.add(pad(chords[1:3], pitch("G4"), pitch("E5"), 3))
+
     hn = band.take(horns)
-    hn.dyn += [(beat(5), .28), (beat(6) + 2, .24)]
+    hn.dyn += [(beat(2) + 2, .2), (beat(3), .4), (beat(4), .24), (beat(5), .3), (beat(6) + 2, .24)]
+    hn.add(at("G#3+B3+E4:4", 3, B, vel=60))
     hn.add(at("D4:1.5 A4:.5 B4:2 | A4:2 F#4:2", 5, B, vel=72))
+
+    bsn = band.take(bassoon)
+    bsn.dyn += [(beat(5), .3), (beat(6) + 2, .24)]
+    bsn.add(at("D3:1.5 A3:.5 B3:2 | A3:2 F#3:2", 5, B, vel=65))
+
+    # The beam's brass: soft trombones on an open fifth of E over the tuba's D.
+    tbn = band.take(trombones, gain_db=-7)
+    tbn.dyn += [(beat(2) + 2, .15), (beat(3), .36), (beat(4), .12)]
+    tbn.add(at("E3+B3:4", 3, B, vel=55))
+    tb = band.take(tuba)
+    tb.dyn += [(beat(2) + 2, .15), (beat(3), .34), (beat(4), .12)]
+    tb.add(at("D2:4", 3, B, vel=55))
     return chords
 
 

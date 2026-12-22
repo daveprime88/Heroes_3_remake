@@ -6,12 +6,12 @@ This folder holds the source for every music track and sound effect in `game/ass
 
 | File | Length | Character |
 | --- | --- | --- |
-| `title.ogg` | 107.0 s, loops | "Lanterns over Saltmere". D major, 72 bpm. Mist, the theme on flute, the full theme, a B minor fog section, then a fade back to the start. |
-| `map.ogg` | 87.4 s, loops | "Roads in the Starry Fog". G major, 6/8. A walking tune on clarinet, an E minor fog section for oboe, then the tune on violins. |
-| `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4. Horn over a pizzicato waltz, a D minor duet for oboe and clarinet, then violins and flute. Mid-register, to leave room for interface sounds. |
-| `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, a heroic F major turn, a rising build and a full statement. |
-| `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a choir and string swell onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horn. Then the homecoming reprise loops. |
-| `flotilla.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "A Hundred Little Lights". D major, 66 bpm. An open fifth in the dark, then the moth flutter on celesta, flute, glockenspiel and harp, rising and spreading, and a boat's song on clarinet. Then the homecoming reprise loops. |
+| `title.ogg` | 107.0 s, loops | "Lanterns over Saltmere". D major, 72 bpm, full orchestra. Mist, the theme on flute, a build as cellos and horns take it over, the full theme for the whole orchestra with trumpets and timpani, a B minor fog section, then a fade back to the start. |
+| `map.ogg` | 87.4 s, loops | "Roads in the Starry Fog". G major, 6/8, strings, woodwinds and horns. A walking tune on clarinet, the tune on violins over a cello counter-line, an E minor fog section for oboe, then the tune on violins and clarinet with a flute descant and horns. The arc stays gentle, because this track plays longest. |
+| `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4, strings, woodwinds and horns. Horn over a pizzicato waltz, the tune on cellos and violas, a D minor duet for oboe and clarinet that the strings take over, then the tune on violins with a flute descant and a horn counter-line. Mid-register, to leave room for interface sounds. |
+| `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm, full orchestra. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, the violins and woodwinds in octaves, a heroic F major turn, a rising build and a tutti with piccolo, brass, cymbals and snare. |
+| `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a swell of choir, tremolo strings, horns and soft trombones onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horns and bassoon. Then the homecoming reprise loops. |
+| `flotilla.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "A Hundred Little Lights". D major, 66 bpm. An open fifth in the dark, then the moth flutter on celesta, flute, oboe, glockenspiel, harp and tremolo violins, rising and spreading, and a boat's song on clarinet over soft horns. Then the homecoming reprise loops. |
 | `victory.wav` | 8.0 s | Brass fanfare on the motif, ending on a held D major chord. |
 | `defeat.wav` | 8.5 s | The motif falls in D minor on horn and settles on a low D. |
 | `level.wav` | 3.6 s | Harp rise, the motif on glockenspiel, warm horn chord. |
@@ -30,7 +30,7 @@ Each asset has a Godot `.import` file. The music imports with `loop=true`. The f
 
 ## The endings
 
-The player chooses one of two endings after the third lantern. Its track plays under the closing conversation, about 30 to 60 seconds, and then under the final painting for as long as the player stays. Each ending has its own six-bar opening, in `pieces/beacon.py` or `pieces/flotilla.py`. Both then play the same 16-bar homecoming reprise from `pieces/homecoming.py`, and only the reprise loops. The reprise is the lantern theme, shared between flute and cellos, with a dawn climax on violins and a celesta flutter that leads back to its start.
+The player chooses one of two endings after the third lantern. Its track plays under the closing conversation, about 30 to 60 seconds, and then under the final painting for as long as the player stays. Each ending has its own six-bar opening, in `pieces/beacon.py` or `pieces/flotilla.py`. Both then play the same 16-bar homecoming reprise from `pieces/homecoming.py`, and only the reprise loops. The reprise is the lantern theme, shared between the flute and the cellos and horns. It builds to a dawn tutti for the whole orchestra, then thins out, and a celesta flutter leads back to its start.
 
 The opening and the loop are mixed separately, and `engine.join_opening` joins them. The loop's reverb tail folds onto bar 7. The opening's last 0.6 s crossfades into a copy of the loop's last 0.6 s. The first pass therefore reaches bar 7 through the same audio as every repeat, so the loop start sounds the same both times. This only works because each opening ends on D major, the chord that also ends the loop.
 
@@ -40,11 +40,11 @@ One motif ties the score together. In D major it is D A B, a rising fifth and th
 
 | Where | How the motif appears |
 | --- | --- |
-| Title | The full theme on flute, then violins and horns. The flutter returns on celesta between phrases. |
+| Title | The first half of the theme on flute, the second half on cellos and horns, then the full theme on violins, flute and oboe, with horns and trumpets on the motif. The flutter returns on celesta between phrases. |
 | Map | Recast in 6/8 in G: G D E, then D C# D B. |
 | Town | Recast as a waltz in F: F C D, then C B C A. |
 | Battle | In D minor: D A B flat, then A G# A F E. Its heroic section plays the original theme in F major. The build section climbs through the motif's first three notes on each chord. |
-| Endings | The beacon's bells ring D and then A, the motif's rising fifth, and its horn plays D A B. The flotilla's moths are the flutter, A G# A F# and D C# D B. The shared reprise plays the full theme in D, the first half on flute and the second half on cellos. |
+| Endings | The beacon's bells ring D and then A, the motif's rising fifth, and its horns and bassoon play D A B. The flotilla's moths are the flutter, A G# A F# and D C# D B. The shared reprise plays the full theme in D, the first half on flute and the second half on cellos and horns, and its dawn tutti plays the motif in long notes. |
 | Effects | The victory fanfare rises through it, defeat sinks through it in the minor, and level, lantern, spell and pickup quote fragments. |
 
 The `E/D`, `A/G` and `G/F` chords (a major chord one step above the bass) carry the same lydian colour in the harmony.
@@ -58,6 +58,8 @@ The `E/D`, `A/G` and `G/F` chords (a major chord one step above the bass) carry 
 | Python libraries: NumPy, SciPy, python-soundfile with libsndfile 1.2.2, mido, pyloudnorm 0.2.0 | BSD, MIT, LGPL | Tools only. |
 
 The soundfont and the toolchain stay outside the repository.
+
+The music uses no other soundfont. The larger MuseScore_General_HQ has its own samples for each string section, but the official download folder above does not offer it. The Sonatina Symphonic Orchestra SF2 on the same MuseScore mirror uses the retired Creative Commons Sampling Plus 1.0 licence, which does not clearly allow rendered audio in a game, and it has no expressive presets.
 
 ## Reproduce the audio
 
@@ -96,31 +98,40 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | File | Purpose |
 | --- | --- |
 | `notation.py` | Melody text such as `D4:1.5 A4:.5 B4:2`, chord symbols and voice leading. It checks bar lengths. |
-| `engine.py` | One MIDI file per part, rendered dry by FluidSynth. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
-| `pieces/common.py` | The theme, orchestra seating and accompaniment patterns. |
+| `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
+| `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
 | `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
 | `effects.py`, `synth.py` | The effects: orchestral stings and synthesised foley. |
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
 | `godot/` | The isolated import and the headless playback check. |
 
+## The orchestra
+
+Each track is written for a symphony orchestra in sections, not for a soloist over an accompaniment. Each one follows the same arc: a quiet statement, a build, a tutti statement of its theme and a release that leads into the loop point. The melody passes between sections, woodwinds double the strings, and the horns carry the warm middle. Trumpets, trombones and tuba join the title, the battle and the dawn of the endings. Timpani rolls, suspended-cymbal swells and harp sweeps mark the turns into each climax. The map and the town keep their arcs gentle and use percussion only at those turns.
+
+The string sections use the soundfont's ensemble presets. `orchestra()` in `pieces/common.py` layers a quieter solo preset under each sustained section, so the cellos and basses sound like sections and the violins and violas get their own colour. Parts that share an ensemble preset double at the octave and never in unison, because two copies of one sample in unison comb-filter. The cellos or the bassoon double the bass line an octave above the basses where the harmony depends on it, because a phone speaker reproduces little below about 200 Hz. The accompaniment leaves the tenor register (about 200 to 500 Hz) to a melody that sits there.
+
 Three techniques do most of the work against a mechanical sound. First, the sustained instruments use the soundfont's expressive presets (bank 17), where controller 2 shapes loudness and timbre while a note sounds. Phrase dynamics and a small swell on each long note drive that controller. Second, timing and velocity vary slightly, and the calm tracks slow a little at phrase ends. Third, each loop renders with its tail, and the tail is folded back onto the start, so releases and reverb carry over the loop point.
 
 ## Levels
 
-The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -19.7 and -18.1 LUFS for the beacon, and -21.2 and -17.8 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
+The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -20.8 and -17.9 LUFS for the beacon, and -22.6 and -17.6 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
 
 Effects are set by role. The foley that repeats is soft filtered noise with no pitched body and a rounded attack of a few milliseconds: tap -36.3 LUFS, step -36.5, build -32.5 and defend -29.5. Turn is -27.5 LUFS and pickup -20.5. The occasional effects are louder: melee -25.3 LUFS with a -3.7 dBFS peak, and victory -15 LUFS. `finish()` in `effects.py` measures a file shorter than 0.45 s with a gating block of 90% of its length, as `analyse.py` does. In the game, `game/autoload/sound.gd` plays each effect 4.9 dB under its file and each sting 3.9 to 6.4 dB under. It plays step and turn at most four times a second and tap at most eight, and it varies the pitch and level of each repeat. Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
 
-The scene tracks use Vorbis quality 0.6, about 160 kbps. The endings use quality 0.5, about 139 kbps, so the pair stays under 3 MiB (2.66 MiB). Quality 0.5 keeps the full band to 20 kHz. Its waveform signal-to-noise ratio against the master is 27 dB, 2 dB below quality 0.6.
+The scene tracks use Vorbis quality 0.6, about 160 kbps. The endings use quality 0.5, about 139 kbps, so the pair stays under 3 MiB (2.68 MiB). Quality 0.5 keeps the full band to 20 kHz. Its waveform signal-to-noise ratio against the master is 27 dB, 2 dB below quality 0.6.
 
 ## Verification and gaps
 
 The tests check length, loop length against the score, clipping, true peak, loudness, the loop seam, dynamic range, effect start and end, import settings and instrument ranges. For the endings, they also check the seam at the loop start, the first pass into bar 7, each `loop_offset` against the score, and that each opening ends on the loop's last chord. The Godot script checks that each file imports, that music plays across its loop point with sound, that each ending wraps to its loop start, and that effects stop by themselves.
 
-Nobody has listened to these files yet. The composer agent cannot hear audio and judged the result from the score, measurements and spectrograms. Listen on the phones before release, and check in particular:
+Nobody has listened to these files yet. The composer agents cannot hear audio and judged the result from the score, measurements and spectrograms. Listen on the phones before release, and check in particular:
 
 - the balance of plucked and struck instruments (harp, celesta, pizzicato), set from measured stem loudness;
+- the section layers under the strings, and whether the solo violin layer adds edge or harshness;
+- the brass in the tutti of the title, the battle and the endings' dawn, and whether the map stays easy to hear after many loops;
+- the low-mid range where a melody sits in the tenor register: the town's bars 13-20 (cellos and violas) and the title's bars 9-12 (cellos and horns);
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;
 - the loudness of effects against music at the game's default volumes (music 0.7, effects 0.8);
 - the ending openings on a phone speaker, in particular the beam swell in the beacon's bar 3 and the quiet first bar of the flotilla.

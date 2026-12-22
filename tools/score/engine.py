@@ -61,6 +61,9 @@ class Part:
     hp: float | None = None       # high-pass corner in Hz
     lp: float | None = None       # low-pass corner in Hz
     width: float = 1.0            # stereo width of the dry signal
+    # Extra presets that play the same notes, as (program, gain in dB). A
+    # solo cello preset under the string-ensemble preset sounds like a section.
+    layers: list[tuple[int, float]] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
     dyn: list[tuple[float, float]] = field(default_factory=lambda: [(0.0, 0.6)])
 
@@ -209,7 +212,17 @@ def write_midi(part: Part, piece: Piece, path: Path) -> None:
 
 
 def render_part(part: Part, piece: Piece) -> np.ndarray:
-    """Render one part dry to a stereo float array, with an on-disk cache."""
+    """Render one part dry to a stereo float array, with its layers mixed in."""
+    audio = _render_preset(part, piece)
+    for program, gain_db in part.layers:
+        layer = _render_preset(replace(part, program=program, layers=[]), piece) * db(gain_db)
+        n = max(len(audio), len(layer))
+        audio = np.pad(audio, ((0, n - len(audio)), (0, 0))) + np.pad(layer, ((0, n - len(layer)), (0, 0)))
+    return audio
+
+
+def _render_preset(part: Part, piece: Piece) -> np.ndarray:
+    """Render one preset of a part dry, with an on-disk cache."""
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         mid = Path(tmp) / "part.mid"

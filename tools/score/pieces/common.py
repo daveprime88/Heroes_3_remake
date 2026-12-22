@@ -37,6 +37,10 @@ def _make(kw: dict, name: str, program: int, **defaults) -> Part:
 #
 # Seating: violins on the left, cellos and basses on the right, winds in the
 # middle and brass and percussion further back (more reverb, less treble).
+#
+# The effects in ``effects.py`` use these factories too, so a change to a
+# default here changes the effects. The music adds its section layers with
+# :func:`orchestra` instead.
 def violins(**kw) -> Part:
     return _make(kw, "violins", 48, expressive=True, pan=-0.45, reverb=0.32, legato=0.08,
                 swell=0.10, hp=180)
@@ -62,13 +66,24 @@ def basses(**kw) -> Part:
                 hp=32, lp=2500)
 
 
+def tremolo(**kw) -> Part:
+    """Bowed tremolo for the upper strings, a shimmer under fog and swells."""
+    return _make(kw, "tremolo", 44, expressive=True, pan=-0.35, gain_db=6, reverb=0.4, legato=0.1,
+                 hp=200)
+
+
 def flute(**kw) -> Part:
     return _make(kw, "flute", 73, expressive=True, pan=-0.1, reverb=0.38, legato=0.05,
                 swell=0.14, hp=250)
 
 
+def piccolo(**kw) -> Part:
+    return _make(kw, "piccolo", 72, expressive=True, pan=-0.05, gain_db=-4, reverb=0.4, legato=0.04,
+                 swell=0.08, hp=600, lp=12000)
+
+
 def oboe(**kw) -> Part:
-    return _make(kw, "oboe", 68, expressive=True, pan=0.1, reverb=0.38, legato=0.05,
+    return _make(kw, "oboe", 68, expressive=True, pan=0.1, gain_db=-2, reverb=0.38, legato=0.05,
                 swell=0.12, hp=200, lp=9000)
 
 
@@ -95,6 +110,11 @@ def trumpets(**kw) -> Part:
 def trombones(**kw) -> Part:
     return _make(kw, "trombones", 57, expressive=True, pan=0.35, reverb=0.45, legato=0.04,
                 hp=45, lp=5000)
+
+
+def tuba(**kw) -> Part:
+    return _make(kw, "tuba", 58, expressive=True, pan=0.45, gain_db=-3, reverb=0.42, legato=0.04,
+                 hp=30, lp=2500)
 
 
 def harp(**kw) -> Part:
@@ -136,6 +156,33 @@ def bass_drum(**kw) -> Part:
 def kit(**kw) -> Part:
     """General MIDI percussion, orchestra kit: 38 snare, 49/57 cymbals, 81 triangle."""
     return _make(kw, "kit", 48, drum=True, pan=0.1, gain_db=9, reverb=0.45, vel=(30, 100), lp=10000)
+
+
+# Extra presets under each string section in the music, as (program, gain in
+# dB). The ensemble presets make each line sound like a section and not a
+# soloist. A quiet solo preset under an ensemble gives each section its own
+# colour: the solo violin adds bow detail on top, and the ensemble under the
+# cellos and basses turns their solo presets into sections. Parts on the
+# same ensemble preset double at the octave, never in unison, because two
+# copies of one sample in unison comb-filter.
+SECTION_LAYERS = {
+    "violins": [(40, -9.0)],
+    "violas": [(41, -6.0)],
+    "cellos": [(49, 0.0)],
+    "basses": [(49, -5.0)],
+}
+
+
+def orchestra(parts: list[Part]) -> list[Part]:
+    """Give the sustained string parts of a music track their section layers.
+
+    A short-note part such as the battle's viola ostinato keeps its single
+    preset, because its gain is set for the quieter "fast strings" preset.
+    """
+    for part in parts:
+        if part.expressive and not part.layers:
+            part.layers = list(SECTION_LAYERS.get(part.name, []))
+    return parts
 
 
 # --- Accompaniment patterns --------------------------------------------------
@@ -214,6 +261,12 @@ def chords_at(text: str, bar: int, beats_per_bar: float) -> list[Chord]:
     return progression(text, start=(bar - 1) * beats_per_bar)
 
 
+def within(chords: list[Chord], first: int, last: int, beats_per_bar: float) -> list[Chord]:
+    """The chords that start in bars ``first`` to ``last`` (1-based, inclusive)."""
+    lo, hi = (first - 1) * beats_per_bar, last * beats_per_bar
+    return [c for c in chords if lo - 1e-9 <= c.t < hi - 1e-9]
+
+
 def breathe(bpm: float, beats_per_bar: float, bars: list[int], depth: float,
             span: float = 1.0) -> list[tuple[float, float]]:
     """A tempo map that relaxes over the last ``span`` beats of each listed bar.
@@ -236,6 +289,11 @@ def roll(t: float, d: float, p: int, rate: float = 0.125, v0: int = 40, v1: int 
     n = max(1, int(round(d / rate)))
     return [Note(t + i * rate, rate * 0.9, p, int(v0 + (v1 - v0) * i / max(1, n - 1)))
             for i in range(n)]
+
+
+def swell(t: float, d: float, v0: int = 10, v1: int = 60) -> list[Note]:
+    """A suspended-cymbal swell on the orchestra kit, rolled with soft mallets."""
+    return roll(t, d, 57, rate=0.0625, v0=v0, v1=v1)
 
 
 def gliss(t: float, d: float, low: int, high: int, pcs: set[int]) -> list[Note]:

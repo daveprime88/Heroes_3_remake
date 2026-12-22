@@ -5,10 +5,26 @@ to the sixth, and C B C A is the moth flutter through the raised fourth.
 The texture stays in the middle register and leaves room for interface
 sounds over it.
 
-Bars 1-4    Harp and celesta, with the flutter over a G/F chord.
-Bars 5-20   The hearth tune on horn over a pizzicato waltz; cellos answer.
-Bars 21-36  D minor: oboe and clarinet in thirds over harp, then back to F.
-Bars 37-52  The tune on violins with a flute descant and a cello counter-line.
+The track sits under menus, so it stays calm: the brass is horns only, the
+percussion is one soft cymbal swell and two timpani notes, and the violins
+stay below the top of the treble staff. Orchestra: flute, oboe, clarinet,
+bassoon; horns; timpani, suspended cymbal, glockenspiel, harp, celesta;
+first and second violins, violas, cellos and basses, arco and pizzicato.
+
+Bars 1-4    Harp and celesta, with the flutter over a G/F chord and soft
+            strings.
+Bars 5-12   Quiet statement: the hearth tune on horn over a pizzicato waltz.
+Bars 13-20  The tune passes to the cellos, with the violas an octave above.
+            The second violins take the waltz chords, and the flute answers
+            at the phrase ends.
+Bars 21-28  D minor: oboe and clarinet in thirds over harp and strings.
+Bars 29-36  Build: the violins and violas take the memory tune, doubled by
+            oboe and clarinet, and the horns join. A cymbal swell and a harp
+            sweep lead into bar 37.
+Bars 37-44  The fullest part: the hearth tune on violins and clarinet, a flute
+            descant, a horn counter-line, and arco cellos and basses.
+Bars 45-52  Release: the violins and the flute an octave apart, the strings
+            fade back to the harp of bar 1.
 """
 
 from engine import Piece
@@ -49,46 +65,102 @@ def waltz(chords: list[Chord], low: int, high: int) -> list[Note]:
 
 def build() -> Piece:
     intro = chords_at("F:3 | G/F:3 | F:3 | C7sus4:2 C7:1", 1, B)
-    a = chords_at(HEARTH_1_CHORDS, 5, B) + chords_at(HEARTH_2_CHORDS, 13, B)
-    mem = chords_at(MEMORY_1_CHORDS, 21, B) + chords_at(MEMORY_2_CHORDS, 29, B)
-    a2 = chords_at(HEARTH_1_CHORDS, 37, B) + chords_at(HEARTH_2_CHORDS, 45, B)
+    h1 = chords_at(HEARTH_1_CHORDS, 5, B)
+    h2 = chords_at(HEARTH_2_CHORDS, 13, B)
+    a = h1 + h2
+    m1 = chords_at(MEMORY_1_CHORDS, 21, B)
+    m2 = chords_at(MEMORY_2_CHORDS, 29, B)
+    mem = m1 + m2
+    k1 = chords_at(HEARTH_1_CHORDS, 37, B)
+    k2 = chords_at(HEARTH_2_CHORDS, 45, B)
+    a2 = k1 + k2
     allc = intro + a + mem + a2
     beat = lambda bar: (bar - 1) * B  # noqa: E731
 
-    hn = horns(dyn=[(0, .4), (beat(9), .45), (beat(13), .42), (beat(19), .4), (beat(21), .3)])
-    hn.add(at(HEARTH_1, 5, B)).add(at(HEARTH_2, 13, B))
-    hn.add(pad(a2, pitch("C3"), pitch("A3"), 2))
+    # --- Woodwinds ---------------------------------------------------------
+    ob = oboe(dyn=[(beat(21), .42), (beat(26), .5), (beat(29), .36), (beat(35), .42), (beat(37), .35)])
+    ob.add(at(MEMORY_1, 21, B))
+    ob.add(at(MEMORY_2, 29, B, vel=60))
+    cl = clarinet(dyn=[(beat(21), .38), (beat(26), .45), (beat(29), .34), (beat(35), .4), (beat(37), .36),
+                       (beat(45), .3)])
+    cl.add(at(MEMORY_1_HARMONY, 21, B))
+    cl.add(at(MEMORY_2_HARMONY, 29, B, vel=60))
+    cl.add(at(HEARTH_1, 37, B, vel=58))
 
-    vc = cellos(dyn=[(0, .3), (beat(13), .38), (beat(21), .32), (beat(37), .4), (beat(45), .45),
-                     (beat(51), .38), (beat(53), .28)])
-    vc.add(at("F3:3 | D3:3 | C3:3 | D3:2 C3:1 | Bb2:3 | C3:3 | C3:2 E3:1 | F3:3", 13, B))
-    vc.add(roots(mem, pitch("C3"), pitch("B3")))
-    vc.add(at("F3:3 | D3:3 | C3:3 | D3:2 C3:1 | Bb2:3 | C3:3 | C3:2 E3:1 | F3:3", 45, B))
+    flt = flute(dyn=[(beat(13), .32), (beat(37), .38), (beat(41), .42), (beat(45), .36), (beat(51), .28),
+                     (beat(53), .2)])
+    # Bars 16 and 20: the flute answers the cellos while they hold a note.
+    flt.add(at("r:1 F5:.5 E5:.5 D5:1", 16, B, vel=65))
+    flt.add(at("r:1 C6:.5 A5:.5 F5:1", 20, B, vel=65))
+    flt.add(at("A5:3 | Bb5:3 | A5:2 C6:1 | Bb5:2 G5:1 | A5:3 | F5:3 | G5:1.5 Bb5:1.5 | A5:3", 37, B))
+    flt.add(at(HEARTH_2, 45, B, transpose=12, vel=55))
 
-    bsn = bassoon(dyn=[(0, .35)])
+    bsn = bassoon(dyn=[(0, .35), (beat(29), .32), (beat(37), .36)])
     for bar in (8, 16, 44):
         bsn.add(at("r:1 C3:.5 D3:.5 E3:1", bar, B, vel=75))
+    # Bars 29-36: the bass line an octave up, under the strings' build.
+    bsn.add(roots(m2, pitch("C3"), pitch("B3")))
 
-    pz = pizz(dyn=[(0, .4), (beat(21), .3), (beat(37), .45)])
+    # --- Horns -------------------------------------------------------------
+    hn = horns(dyn=[(0, .42), (beat(9), .48), (beat(12) + 2, .45), (beat(13), .3), (beat(29), .28), (beat(33), .36),
+                    (beat(37), .42), (beat(41), .45), (beat(45), .34), (beat(51), .26)])
+    hn.add(at(HEARTH_1, 5, B))
+    hn.add(pad(within(m2, 33, 36, B), pitch("A3"), pitch("F4"), 2))
+    # Bars 37-44: a tenor counter-line that moves while the violins hold.
+    hn.add(at("A3:3 | Bb3:1 C4:1 D4:1 | C4:3 | Bb3:2 G3:1 | A3:2 F3:1 | D4:3 | C4:2 Bb3:1 | A3:3",
+              37, B))
+    hn.add(pad(k2, pitch("F3"), pitch("D4"), 2))
+
+    # --- Strings -----------------------------------------------------------
+    vln = violins(dyn=[(beat(29), .36), (beat(33), .42), (beat(36), .48), (beat(37), .5), (beat(41), .56),
+                       (beat(45), .5), (beat(49), .44), (beat(51), .36), (beat(53), .24)])
+    vln.add(at(MEMORY_2, 29, B))
+    vln.add(at(HEARTH_1, 37, B)).add(at(HEARTH_2, 45, B))
+
+    # Bars 1-4: the second violins and violas hold the opening chords softly.
+    vln2 = violins2(dyn=[(0, .22), (beat(5), .2), (beat(13), .3), (beat(21), .24), (beat(26), .3),
+                         (beat(29), .3), (beat(35), .38), (beat(37), .36), (beat(45), .32), (beat(51), .24)])
+    vln2.add(pad(intro, pitch("A4"), pitch("F5"), 2))
+    vln2.add(waltz(h2, pitch("C4"), pitch("A4")))
+    vln2.add(pad(m1, pitch("D4"), pitch("A4"), 2))
+    vln2.add(pad(within(m2, 29, 36, B), pitch("A4"), pitch("F5"), 2))
+    vln2.add(pad(k1, pitch("C5"), pitch("A5"), 2))
+    vln2.add(pad(k2, pitch("A4"), pitch("F5"), 2))
+
+    vla = violas(dyn=[(0, .22), (beat(5), .2), (beat(13), .4), (beat(17), .44), (beat(20), .36), (beat(21), .2), (beat(29), .34), (beat(35), .42), (beat(37), .3)])
+    vla.add(pad(intro, pitch("C4"), pitch("A4"), 1))
+    # Bars 13-20: the violas double the cellos an octave up, so a phone speaker keeps the tune.
+    vla.add(at(HEARTH_2, 13, B))
+    vla.add(at(MEMORY_2_HARMONY, 29, B))
+
+    # The waltz chords use the short "fast strings" preset.
+    wz = Part("waltz", 48, pan=0.2, gain_db=16, reverb=0.32, vel=(35, 80), hp=150,
+              dyn=[(0, .4), (beat(13), .36), (beat(37), .45), (beat(49), .38)])
+    wz.add(waltz(h1, pitch("A3"), pitch("F4")))
+    wz.add(waltz(a2, pitch("A3"), pitch("F4")))
+
+    vc = cellos(dyn=[(0, .28), (beat(5), .26), (beat(13), .36), (beat(17), .4), (beat(20), .34),
+                     (beat(21), .32), (beat(29), .36), (beat(37), .42), (beat(45), .44), (beat(51), .36),
+                     (beat(53), .26)])
+    # Bars 1-4: an F pedal an octave above the basses.
+    vc.add(at("F3:3 | F3:3 | F3:3 | C3:3", 1, B, vel=60))
+    vc.add(at(HEARTH_2, 13, B, transpose=-12))
+    vc.add(roots(mem, pitch("C3"), pitch("B3")))
+    vc.add(roots(k1, pitch("C3"), pitch("B3")))
+    vc.add(at("F3:3 | D3:3 | C3:3 | D3:2 C3:1 | Bb2:3 | C3:3 | C3:2 E3:1 | F3:3", 45, B))
+
+    pz = pizz(dyn=[(0, .4), (beat(21), .3), (beat(37), .42)])
     pz.add(roots(intro + a + mem + a2, pitch("C2"), pitch("B2"), rhythm=[3]))
 
-    # Violas play the waltz chords with the short "fast strings" preset.
-    vla = Part("waltz", 48, pan=0.2, gain_db=16, reverb=0.32, vel=(35, 80), hp=150,
-               dyn=[(0, .4), (beat(37), .45)])
-    vla.add(waltz(a, pitch("A3"), pitch("F4")))
-    vla.add(waltz(a2, pitch("A3"), pitch("F4")))
+    cb = basses(dyn=[(beat(29), .26), (beat(35), .34), (beat(37), .36), (beat(45), .32), (beat(51), .24)])
+    cb.add(roots(m2 + a2, pitch("C2"), pitch("B2")))
 
-    ob = oboe(dyn=[(beat(21), .42), (beat(26), .5), (beat(29), .45), (beat(35), .38)])
-    ob.add(at(MEMORY_1, 21, B)).add(at(MEMORY_2, 29, B))
-    cl = clarinet(dyn=[(beat(21), .38), (beat(26), .45), (beat(29), .4), (beat(35), .35)])
-    cl.add(at(MEMORY_1_HARMONY, 21, B)).add(at(MEMORY_2_HARMONY, 29, B))
-
-    strings = violins2(gain_db=4, dyn=[(beat(21), .22), (beat(26), .3), (beat(29), .26), (beat(37), .2)])
-    strings.add(pad(mem, pitch("D3") + 12, pitch("A4"), 2))
-
-    hp = harp(dyn=[(0, .45), (beat(21), .45), (beat(37), .35)])
+    # --- Harp, keyboards and percussion -------------------------------------
+    hp = harp(dyn=[(0, .45), (beat(21), .45), (beat(37), .38)])
     hp.add(arpeggio(intro, [0, 2, 4, 5, 6, 4], 0.5, pitch("F2"), pitch("C5")))
     hp.add(arpeggio(mem, [0, 2, 4, 5, 4, 2], 0.5, pitch("D2"), pitch("D5")))
+    # C E G: the C7 under the sweep, and the fifth and the ninth of the F it lands on.
+    hp.add(gliss(beat(36) + 1, 2.0, pitch("C3"), pitch("C6"), {0, 4, 7}))
     hp.add(arpeggio(a2, [0, None, 3, 4, 5, None], 0.5, pitch("F2"), pitch("C5")))
 
     cel = celesta(dyn=[(0, .45)])
@@ -97,20 +169,18 @@ def build() -> Piece:
     cel.add(at("r:2 A5:.5 F6:.5", 12, B, vel=60))
     cel.add(at("r:1 D6:.5 E6:.5 F6:1", 28, B, vel=55))
 
-    vln = violins(dyn=[(beat(37), .4), (beat(41), .5), (beat(45), .48), (beat(49), .52), (beat(51), .42), (beat(53), .25)])
-    vln.add(at(HEARTH_1, 37, B)).add(at(HEARTH_2, 45, B))
-
-    flt = flute(dyn=[(beat(37), .35), (beat(45), .4), (beat(51), .32), (beat(53), .2)])
-    flt.add(at("A5:3 | Bb5:3 | A5:2 C6:1 | Bb5:2 G5:1 | A5:3 | F5:3 | G5:1.5 Bb5:1.5 | A5:3", 37, B))
-    flt.add(at(HEARTH_2, 45, B, transpose=12, vel=55))
-
     gl = glock(dyn=[(0, .35)])
     for bar in (39, 47):
         gl.add(at("r:1 C6:.25 B5:.25 C6:.25 A5:.25 G5:1", bar, B, vel=65))
 
-    kt = kit(dyn=[(0, .3)])
-    kt.add(roll(beat(36) + 1, 2, 57, rate=0.0625, v0=10, v1=50))
+    tp = timpani(dyn=[(0, .3)])
+    tp.add(roll(beat(36), 3, pitch("C3"), v0=25, v1=60))
+    tp.add(at("F2:3", 37, B, vel=70))
+    tp.add(at("F2:3", 45, B, vel=55))
 
-    parts = [hn, vc, bsn, pz, vla, ob, cl, strings, hp, cel, vln, flt, gl, kt]
-    return Piece("town", bpm=96, beats=52 * B, parts=parts, rt60=2.0, wet=0.3, lufs=-19.0,
+    kt = kit(dyn=[(0, .3)])
+    kt.add(swell(beat(36) + 1, 2, v0=10, v1=50))
+
+    parts = [ob, cl, flt, bsn, hn, vln, vln2, vla, wz, vc, pz, cb, hp, cel, gl, tp, kt]
+    return Piece("town", bpm=96, beats=52 * B, parts=orchestra(parts), rt60=2.0, wet=0.3, lufs=-19.0,
                  chords=allc, tempo=breathe(96, B, [4, 12, 20, 28, 36, 44, 52], 0.07))

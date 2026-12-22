@@ -43,7 +43,7 @@ RANGES = {
     "horns": ("B1", "F5"), "trumpets": ("F#3", "D6"), "trombones": ("E2", "F5"),
     "harp": ("C1", "G7"), "celesta": ("C4", "C8"), "glock": ("G5", "C8"),
     "pizz": ("C1", "C7"), "timpani": ("D2", "A3"), "choir": ("E3", "A5"),
-    "bells": ("C4", "F5"), "bells_far": ("C4", "F5"),
+    "bells": ("C4", "F5"), "bells_far": ("C4", "F5"), "piccolo": ("D5", "C8"), "tuba": ("D1", "F4"),
 }
 # Unpitched parts that play on a melodic channel, so ``Part.drum`` is false.
 UNPITCHED = {"bass_drum"}

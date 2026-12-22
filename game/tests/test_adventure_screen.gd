@@ -25,6 +25,7 @@ func _make(cls: String, hero: Vector2i, setup: Callable = func(): pass, width: i
 	holder.size = Vector2(width, 720)
 	adv = Adventure.new()
 	adv.walk_step_time = 0.0
+	adv.day_change_scale = 0.0
 	holder.add_child(adv)
 	reached_log = []
 	days_log = []
@@ -975,3 +976,212 @@ func test_hero_sheet_shows_that_skills_scroll() -> void:
 	check(bar.max_value > bar.page + 1, "the hero column needs more than one screen: %d of %d" % [bar.page, bar.max_value])
 	check(bar.visible and bar.size.x >= 8, "the hero column's scroll bar is %.1f wide" % bar.size.x)
 	sheet.free()
+
+# --- Today's reach and the change of day ----------------------------------------
+
+## The screen position of the middle of a map tile, for input through the
+## viewport. The view moves there first if needed.
+func _screen_of(cell: Vector2i) -> Vector2:
+	var mv: Control = adv.map
+	var px: Vector2 = mv._center(cell) - mv.cam
+	if not Rect2(Vector2(40, 90), mv.size - Vector2(80, 180)).has_point(px):
+		mv.center_on(mv._center(cell), true)
+		px = mv._center(cell) - mv.cam
+	return tree.root.get_final_transform() * (mv.get_global_transform() * px)
+
+func _press_at(pos: Vector2, pressed: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	e.position = pos
+	e.global_position = pos
+	tree.root.push_input(e)
+
+## The outline shows while the hero waits for an order and hides while a
+## story page or a panel covers the map.
+func test_reach_outline_hides_under_a_panel() -> void:
+	await _make("guardian", World.START)
+	await _frames(2)
+	check(adv.map.reach_shown(), "the outline shows on day one")
+	var cover := Control.new()
+	holder.add_child(cover)
+	await _frames(2)
+	check(not adv.map.reach_shown(), "the outline hides under a panel")
+	cover.free()
+	await _frames(2)
+	check(adv.map.reach_shown(), "the outline shows again")
+
+## The change of day covers the screen, names the new day and ends by itself
+## after about 1.5 seconds. The Moves bar is then full and the hint bar still
+## holds the night's news.
+func test_day_change_names_the_day_and_ends_by_itself() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 4)
+	adv.day_change_scale = 1.0
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	adv._end_day()
+	check(adv.day_changing(), "the change of day shows")
+	var dc: Control = adv._day_change
+	if dc == null:
+		Sound.reduced_motion = was
+		return
+	await _frames(2)
+	eq(dc._title.text, "Day 2", "the title")
+	check(absf(dc.total - 1.5) < 0.001, "it lasts 1.5 seconds, not %.2f" % dc.total)
+	check(dc.get_global_rect().encloses(adv.get_global_rect()), "it covers the whole screen")
+	check(not adv.map.reach_shown(), "the outline hides while the day changes")
+	eq(int(adv._moves_bar.get_meta("value")), 4, "the Moves bar keeps last night's moves until morning")
+	check(adv.handle_back(), "Android Back waits")
+	await tree.create_timer(1.7).timeout
+	check(not adv.day_changing() and not is_instance_valid(dc), "the change ends by itself")
+	var full := int(game.stats()["max_mp"])
+	eq(int(adv._moves_bar.get_meta("value")), full, "the Moves bar is full in the morning")
+	check(adv._info.text.contains("Day 2"), "the hint bar keeps the news: " + adv._info.text)
+	await _frames(2)
+	check(adv.map.reach_shown(), "the outline shows again in the morning")
+	check(not adv.handle_back(), "Android Back works again")
+	Sound.reduced_motion = was
+
+## While the day changes, the map, the sidebar and End day take no input.
+## The press that reaches the screen goes to the change of day, never to
+## the map.
+func test_day_change_blocks_map_input() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.day_change_scale = 10.0
+	adv._end_day()
+	await _frames(1)
+	var got: Array = []
+	adv.map.gui_input.connect(func(e): got.append(e))
+	var motion := InputEventMouseMotion.new()
+	motion.position = _screen_of(Vector2i(7, 10))
+	motion.global_position = motion.position
+	tree.root.push_input(motion)
+	await _frames(1)
+	eq(got.size(), 0, "events that reach the map")
+	adv._end_day()
+	eq(int(game.state["day"]), 2, "End day during the change ends no second day")
+	await adv.walk_on()
+	eq(int(game.state["day"]), 2, "Walk on during the change ends no day")
+	check(adv.day_changing(), "the change still shows")
+	_press_at(_screen_of(Vector2i(7, 10)), true)
+	_press_at(_screen_of(Vector2i(7, 10)), false)
+	await _frames(2)
+	eq(got.size(), 0, "events that reach the map after a tap")
+	check(not adv.day_changing(), "the tap ends the change")
+	# Once the day has changed, the same movement reaches the map.
+	tree.root.push_input(motion)
+	await _frames(1)
+	check(got.size() > 0, "the map takes input again")
+
+## A tap ends the change at once. It gives no order, even on the tile whose
+## way the map shows, where a second tap would walk.
+func test_a_tap_ends_the_day_change_without_an_order() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	var goal := Vector2i(7, 10)
+	_tap_cell(goal)
+	eq(adv.map.preview_goal, goal, "the way is shown")
+	adv.day_change_scale = 10.0
+	adv._end_day()
+	await _frames(1)
+	var at := _screen_of(goal)
+	_press_at(at, true)
+	await _frames(1)
+	check(not adv.day_changing(), "the press ends the change")
+	_press_at(at, false)
+	await _frames(2)
+	eq(walks_log.size(), 0, "walks after the tap")
+	eq(game.hero_pos(), World.START, "hero position")
+	eq(int(game.state["day"]), 2, "days")
+	eq(adv.map.preview_goal, goal, "the way is still shown")
+	eq(int(adv._moves_bar.get_meta("value")), int(game.stats()["max_mp"]), "the Moves bar is full")
+	# The same tap now walks, so the test tapped the right place.
+	_press_at(at, true)
+	_press_at(at, false)
+	await _frames(2)
+	eq(walks_log.size(), 1, "walks after the next tap")
+
+## With reduced motion the night, the title and the report show at once and
+## leave with one short fade. Without it, dusk falls first.
+func test_day_change_with_reduced_motion_uses_one_fade() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [true, false]:
+		await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+		adv.day_change_scale = 10.0
+		Sound.reduced_motion = reduced
+		adv._end_day()
+		var dc: Control = adv._day_change
+		if dc == null:
+			check(false, "the change of day shows")
+			continue
+		dc.set_process(false)
+		dc.advance(0.05)
+		if reduced:
+			check(dc.still, "the change knows about reduced motion")
+			eq(dc.veil(), 1.0, "the night at the start")
+			eq(dc.text_alpha(), 1.0, "the title and report at the start")
+			dc.advance(dc.total * 0.5)
+			eq([dc.veil(), dc.text_alpha()], [1.0, 1.0], "nothing moves in the middle")
+			dc.advance(dc.total * 0.5 - 0.06 - dc.STILL_FADE * 0.5)
+			check(dc.veil() < 1.0 and dc.veil() > 0.0, "the one fade runs at the end: %.2f" % dc.veil())
+		else:
+			check(not dc.still, "normal motion")
+			check(dc.veil() < 0.5 and dc.text_alpha() < 0.1, "dusk falls first: veil %.2f, text %.2f" % [dc.veil(), dc.text_alpha()])
+		dc.finish()
+	Sound.reduced_motion = was
+
+## A night on a journey has the short change of day, and a walk of several
+## days still arrives.
+func test_a_journey_of_several_days_arrives_through_short_nights() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.day_change_scale = 1.0
+	var nights: Array = []
+	adv.child_entered_tree.connect(func(c):
+		if c.has_method("morning_at"):
+			nights.append([c.day, c.total]))
+	var goal := Vector2i(13, 1)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	var tries := 0
+	while not adv.journey.is_empty() and tries < 6:
+		tries += 1
+		await adv.walk_on()
+	check(adv.journey.is_empty(), "the journey ended")
+	check(_adjacent(game.hero_pos(), goal), "the hero arrived by %s, at %s" % [goal, game.hero_pos()])
+	check(nights.size() >= 2, "the journey took several nights: %s" % [nights])
+	for n in nights:
+		check(absf(n[1] - 0.9) < 0.001, "night before day %d lasted %.2f s" % [n[0], n[1]])
+	eq(nights.map(func(n): return n[0]), range(2, 2 + nights.size()), "the day numbers")
+	Sound.reduced_motion = was
+	# The last walk resumed inside the last night's signal. Let it return first.
+	await _frames(1)
+
+## The title and a long morning report fit on every phone and on the
+## desktop, without clipping.
+func test_day_change_report_fits_every_screen() -> void:
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", World.START, func():
+			game.state["hero"]["mp"] = 0
+			game.state["day"] = 7
+			game.state["town"]["last_day"] = 7
+			game.state["mines"] = 1
+			game.state["town"]["auto_build"] = true
+			game.state["town"]["auto_recruit"] = true, width)
+		adv.day_change_scale = 10.0
+		adv._end_day()
+		var dc: Control = adv._day_change
+		if dc == null:
+			check(false, "the change of day shows")
+			continue
+		dc.set_process(false)
+		await _frames(3)
+		eq(dc._title.text, "Day 8", "width=%d: title" % width)
+		check(dc._week.visible and dc._week.text == "Week 2 begins", "width=%d: the new week is named" % width)
+		var text: String = dc._report.text
+		check(text.contains("You earned 700 gold.") and text.contains("New recruits wait in Saltmere"), "width=%d: report %s" % [width, text])
+		var screen: Rect2 = adv.get_global_rect()
+		for c in [dc._title, dc._week, dc._report]:
+			check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s fits the screen" % [width, (c as Label).text.left(20)])
+		check(dc._report.get_line_count() <= dc._report.get_visible_line_count(), "width=%d: every report line shows" % width)
+		dc.finish()

@@ -641,7 +641,8 @@ func _end_day() -> void:
 	_end_day_armed = false
 	var summary := _rest()
 	var tail := ""
-	if not journey.is_empty():
+	# Walk on shows only while the map draws the journey's way or no way.
+	if not journey.is_empty() and (map.preview.is_empty() or map.preview_goal == journey["goal"]):
 		tail = "Walk on to %s when you are ready." % journey["label"]
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))

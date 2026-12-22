@@ -197,6 +197,27 @@ func test_end_day_keeps_the_journey_and_renews_the_hint() -> void:
 	check(adv._info.text.begins_with("Walk on to") and adv._info.text.contains("\nDay 2"), "the hint shows the next step and the new day: " + adv._info.text)
 	check(not adv._info.text.contains("Out of moves"), "yesterday's advice is gone")
 
+## While the map draws the way to another place, the journey's Walk on button
+## hides. The hint after End day then describes the drawn way and never names
+## the hidden button.
+func test_end_day_hint_never_names_a_hidden_walk_on() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	var goal := Vector2i(12, 7)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	check(not adv.journey.is_empty(), "a journey is kept")
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv.map.preview_goal != goal and not adv.map.preview.is_empty(), "the map draws the way to another place")
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	await _frames(1)
+	check(not adv._action.visible, "the journey button hides")
+	check(not adv._info.text.contains("Walk on"), "the hint names a hidden button: " + adv._info.text)
+	check(adv._info.text.contains("Tap it again"), "the hint describes the drawn way: " + adv._info.text)
+	check(not adv.journey.is_empty(), "the journey survives the rest")
+
 ## A previewed place that needed a camp yesterday is described again after a
 ## rest, so the hint does not promise the wrong arrival day.
 func test_preview_hint_is_renewed_after_a_rest() -> void:

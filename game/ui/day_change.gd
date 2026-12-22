@@ -11,8 +11,10 @@ extends Control
 ## walk of several days stays quick. A night that brings more than gold holds
 ## the report for HOLD seconds more, so the player can read it. With reduced
 ## motion the dark, the title and the report show at once and leave with one
-## short fade. A tap ends it at once. The tap goes no further, so it never
-## gives the map an order. The screen under it takes no input until it ends.
+## short fade. A tap ends it at once, but only TAP_DELAY_MS after it starts,
+## so the second tap of a double tap on End day cannot skip the report. The
+## tap goes no further, so it never gives the map an order. The screen under
+## it takes no input until it ends.
 
 ## Morning starts: the adventure screen fills the Moves bar in `seconds`.
 signal morning(seconds: float)
@@ -38,6 +40,8 @@ const STILL_FADE := 0.25
 ## The size of a troop tile and a building picture in the report.
 const TILE_PX := 84.0
 const BUILDING := Vector2(132, 88)
+## A press this soon after the change starts does not end it.
+const TAP_DELAY_MS := 400
 ## The colour of the gold that Hester spent.
 const SPENT := Color(0.94, 0.62, 0.5)
 
@@ -52,6 +56,7 @@ var base := FULL
 var hold := 0.0
 var total := FULL
 var t := 0.0
+var _opened_ms := 0
 var _morning_sent := false
 var _ended := false
 var _veil := 0.0
@@ -191,6 +196,7 @@ static func _troop_kind(count: int, name: String) -> String:
 	return ""
 
 func _ready() -> void:
+	_opened_ms = Time.get_ticks_msec()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var centre := CenterContainer.new()
@@ -367,7 +373,7 @@ func progress() -> float:
 
 func _gui_input(event: InputEvent) -> void:
 	accept_event()
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.pressed and Time.get_ticks_msec() - _opened_ms >= TAP_DELAY_MS:
 		finish()
 
 ## How visible the title and the report are, from 0 to 1.

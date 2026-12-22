@@ -38,8 +38,10 @@ const FRAME_DARK := Color(0.3, 0.19, 0.08)
 ## A walk that passes this close to a candle with an unseen memory names the
 ## candle once on the hint line, in tiles each way.
 const CANDLE_NOTICE := 2
-## Map taps wait this long after the change of day ends, in milliseconds.
+## Taps on the map and the sidebar wait this long after the change of day
+## ends, in milliseconds. `_tap_shield` takes them meanwhile.
 const TAP_GRACE_MS := 350
+var _tap_shield: Control
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
 const COIN_FLIGHT := 0.6
 const COIN_GAP := 0.07
@@ -778,9 +780,14 @@ func _rest(short: bool = false) -> String:
 func day_changing() -> bool:
 	return _day_change != null and is_instance_valid(_day_change) and not _day_change.is_over()
 
-## Android Back waits while the day changes, so it cannot open the menu over it.
+## Android Back ends the change of day, as a tap does. It opens no menu
+## during the change or the short pause after it, so a Back that Android
+## delivers twice cannot open the menu either.
 func handle_back() -> bool:
-	return day_changing()
+	if day_changing():
+		_day_change.finish()
+		return true
+	return _tap_shield != null and is_instance_valid(_tap_shield) and not _tap_shield.is_queued_for_deletion()
 
 func _show_day_change(news: Array, growth: Dictionary, short: bool, gold_before: int) -> void:
 	if day_change_scale <= 0.0:
@@ -832,9 +839,28 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
-	# A double tap that skips the night must not walk with its second tap.
+	# A double tap that skips the night must not walk with its second tap, or
+	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
+	_shield_taps()
 	_refresh()
+
+## Covers the screen with a clear panel that takes every press for
+## TAP_GRACE_MS, and then goes.
+func _shield_taps() -> void:
+	if _tap_shield != null and is_instance_valid(_tap_shield):
+		_tap_shield.queue_free()
+	_tap_shield = Control.new()
+	_tap_shield.name = "TapShield"
+	_tap_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tap_shield.mouse_filter = Control.MOUSE_FILTER_STOP
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.autostart = true
+	timer.wait_time = TAP_GRACE_MS / 1000.0
+	timer.timeout.connect(_tap_shield.queue_free)
+	_tap_shield.add_child(timer)
+	add_child(_tap_shield)
 
 ## Returns once the change of day has ended, or at once when none shows.
 func _day_changed() -> void:

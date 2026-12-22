@@ -22,7 +22,8 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 | 5. Art and controls | Playable | Both landscape directions keep every control clear of a simulated hole or tall cutout. |
 | 6. First adventure | Played to both endings on the emulator | Wren with Bram reached the beacon ending on version 0.2.0 in 8 days and 7 battles. Thea with Odile reached the flotilla ending on version 0.3.0 in 6 days and 4 battles with no defeat. See [the playtest record](docs/PLAYTEST.md). |
 | 7. Desktop | Packages verified | `tools/desktop-build.sh --ref HEAD` built the 0.3.1 archives in `build/desktop/` and all 17 checks passed. The Mac app passed its start-up check on Apple Silicon and under Rosetta. Nobody has run the Windows build. See [Desktop builds](tools/desktop-README.md). |
-| 8. Sound | Awaiting David | David asked for a more orchestral score and for quieter, softer effects. Both are in version 0.3.1. No agent can hear audio. David compares the old and new sound in `build/feedback/Sounds.html` and in the clips `build/feedback/*-0.3.mp4`. |
+| 8. Sound | Frozen by David | David heard version 0.3.1 on 22 December and asked for no further sound changes for now. His notes for later are under "Decisions from David". |
+| 9. Phone install | Ready for David | `build/release/` holds the 0.3.1 APK, `How to install on Android.txt` and a ZIP of both. David wants to install without a USB connection. No real phone has run the game. |
 
 ### Work in progress
 
@@ -44,11 +45,12 @@ Decisions that David has not seen yet:
 - A lantern scene now ends on Fight or Not yet (`4b146cf`). Both buttons wait 0.6 s before they take a tap (`b2c1ac5`).
 - A second tap on Goal walks to the goal while the view still shows it (`e3c50a3`, `b8b48cd`).
 - Story choices ignore taps for 0.6 s after they appear, so a double tap on "Tap to continue" cannot pick one (`dfbc125`).
-- I assumed that the "dunking noises" are the tap, footstep, building and defend sounds. David has not confirmed this.
 
 ### Local recovery
 
-The repository started empty. GitHub rejected the push from the active SSH account. David asked for signed local commits and backup branches. Leave SSH credentials alone. Run `git branch --list 'backup/*' -vv` to see the brief, rules, first playable UI and later checkpoints. Keep working on the development branch.
+Nothing is pushed yet. The remote `origin` is `git@github-personal:daveprime88/Heroes_3_remake.git`. The alias `github-personal` in `~/.ssh/config` selects David's personal key, `~/.ssh/id_ed25519_personal`. On 22 December GitHub accepted that key but the push failed, because the key has a passphrase that the macOS keychain does not hold. David loads it with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_personal`. Do not ask for the passphrase. The plain host `github.com` signs in as the work account, which has no write access.
+
+The GitHub repository was public and empty on 22 December. The commits carry the agent address `david.prime+llm@o8t.com`, and this file describes the present. Ask David before the first push whether the repository stays public. Until then, keep signed local commits and backup branches. Run `git branch --list 'backup/*' -vv` to see the checkpoints. Keep working on the development branch.
 
 The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. The dedicated Android 36 test device is `LanternPixel6a` on `emulator-5580`. Preserve the existing release key and password folder at `~/.local/share/three-lanterns-signing/`. Never commit that folder.
 
@@ -61,6 +63,8 @@ The toolchain lives outside the repository under `~/.local/share/three-lanterns-
 - Design for landscape on her Google Pixel 6a first and his Samsung Galaxy A55 5G second. Use the Mac for development. Preserve a route to Windows.
 - Start every adventure with manual construction, hiring and troop transfers. David changed this preference after the first build. Let the player enable each task separately. Automatic purchases respect the gold reserve.
 - In the first adventure, only melee attacks can trigger retaliation. Moving past or away from an enemy is safe. This decision supersedes the movement reactions suggested in the recordings.
+- Sound is frozen since 22 December 2026. Change no music, effect or level until David asks. His notes for that time: the quieter effects are much better, most of all the map footsteps. The music is a little better but still feels "too 8-bit game", and he would fix that with "even more strings" and more variety. The little "dun" on entering a town is annoying, and a few jingly sounds should be muted down. The "dunking noises" were mostly the map effects and the town sounds.
+- The repository belongs to David's personal GitHub account, `daveprime88`. Never use the work account `davidprime-dev` or the `gh` CLI for it.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
 ## Adventure outline

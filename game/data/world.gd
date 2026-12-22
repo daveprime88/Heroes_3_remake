@@ -51,7 +51,7 @@ const OBJECTS := [
 	{"id": "prints_a", "type": "prints", "pos": Vector2i(6, 5)},
 	{"id": "prints_b", "type": "prints", "pos": Vector2i(7, 4)},
 	{"id": "prints_c", "type": "prints", "pos": Vector2i(8, 3)},
-	{"id": "glade_wisps", "type": "guard", "pos": Vector2i(9, 2), "label": "A few fog wisps",
+	{"id": "glade_wisps", "type": "guard", "pos": Vector2i(9, 2), "label": "Fog wisps in the glade",
 		"army": [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 5}], "obstacles": 3},
 	{"id": "moth", "type": "moth", "pos": Vector2i(9, 1), "until": "moth"},
 	{"id": "chest_crossroads", "type": "chest", "pos": Vector2i(4, 13)},
@@ -120,16 +120,19 @@ const PEOPLE := {
 ## Use World.pages() to read a story. It applies the conditions and adds the
 ## pages that depend on the save: the offer to light a family's hearth, Hester's
 ## list of cold hearths after Callum's story, and the chest's choices.
+## "candle" is the question at an unseen candle. The candle code answers its
+## "glimmer" choice itself, so Game.apply_effect() never sees it.
+## A clue that a later scene or choice needs sits in a scene that every player
+## sees first: the intro, Mote's scene or a lantern scene, never a memory.
 const STORY := {
 	"intro": [
-		{"who": "narrator", "text": "A month ago, all three of Saltmere's harbour lanterns went dark. Since then, each morning, a cold blue candle appears on the steps of a different empty house."},
-		{"who": "hester", "text": "{hero}, thank the tide you're back! Half the town blames Old Callum, the ferryman, but he won't leave his boat."},
-		{"who": "hester", "text": "Please help me find out who leaves the candles. This morning's candle is on the Arden steps, just north of the road."},
+		{"who": "narrator", "text": "A month ago, all three harbour lanterns went dark at once. The blue candles stand on four houses left empty by the great flood, eight years ago."},
+		{"who": "hester", "text": "Thank the tide you're back, {hero}! Half the town blames Old Callum, the ferryman, because he won't leave his boat or say why."},
+		{"who": "hester", "text": "Please help me find out who leaves the candles. The newest one is on the Arden steps, just north of the road."},
 	],
 	"memory_arden": [
-		{"who": "narrator", "unless": "moth", "text": "Fresh wax prints lead north from the steps, toward the starry glade."},
 		{"who": "memory", "text": "Glimmer stirs the flame. A girl in a yellow coat stands at a ferry rail. She waves at this house as the water rises around the town."},
-		{"who": "hero", "class": "guardian", "text": "Maisie Arden. I counted every family onto Callum's ferry the night of the flood, and I've waited eight years to count them home."},
+		{"who": "hero", "class": "guardian", "text": "Maisie Arden: I lifted her aboard myself. Why light a candle for her house now?"},
 		{"who": "hero", "class": "spellcaster", "text": "The Ardens left in the great flood, eight years ago. Why would anyone light a candle for them now?"},
 	],
 	"memory_pell": [
@@ -141,15 +144,18 @@ const STORY := {
 	"memory_quill": [
 		{"who": "memory", "text": "The flame shows a boy writing a letter: 'Dear Saltmere, we'll sail home at midwinter. Leave the lights on.'"},
 	],
-	"candle_plain": [
-		{"who": "narrator", "text": "A blue candle burns on the steps. Its flame flickers as if it remembers something."},
+	"candle": [
+		{"who": "narrator", "text": "A blue candle burns on the empty steps. Its flame flickers, as if it remembers something.", "choices": [
+			{"text": "Cast Glimmer on the flame (free outside battle)", "effect": "glimmer"},
+			{"text": "Leave it", "effect": ""},
+		]},
 	],
 	"moth": [
-		{"who": "mote", "text": "You carry a candle flame. I am Mote, and I keep old memories and turn them into light."},
+		{"who": "mote", "text": "I am Mote, a memory moth. I keep old memories and turn them into light, the same cold blue as the candles."},
 		{"who": "mote", "text": "A month ago, somebody asked my sisters and me to carry the lantern flames out to sea. I burned the memory of who asked, and kept only this: their hand was warm."},
-		{"who": "hero", "class": "guardian", "text": "A warm hand. That isn't much to go on, but it's a start."},
+		{"who": "hero", "class": "guardian", "text": "On the night of the flood, eight years ago, I counted every family onto Callum's ferry. I've waited ever since to count them home."},
 		{"who": "hero", "class": "spellcaster", "text": "I lit those lanterns every dusk for eleven years. I need to know who asked you to take them."},
-		{"who": "mote", "text": "The starry fog has buried the old market road, and my glow can open it. Light the market lantern at the end of the road, and the market wakes up."},
+		{"who": "mote", "text": "My glow has opened the old market road through the starry fog, south of the town. Light the market lantern at its end, and the market wakes up."},
 	],
 	"lantern1_before": [
 		{"who": "mote", "text": "Fog creatures circle the market lantern. A dark lamp draws them in. Drive them off, and I can call its flame home."},
@@ -198,38 +204,33 @@ const STORY := {
 		{"who": "mote", "text": "The mill lantern is close. Drakes nest around it now. They don't like light."},
 	],
 	"lantern2_after": [
-		{"who": "narrator", "text": "The mill lantern catches. Its beam swings east and falls on the inlet. Under the water, a line of stones rises: the tide road."},
-		{"who": "narrator", "text": "In the lantern room, a ledger lies open: the passenger list from the flood ferry. A brass Tide Compass marks the page."},
-		{"who": "hero", "class": "guardian", "text": "This is my tally from the flood night. Arden. Pell. Morrow. Quill. Every house with a candle is on it."},
-		{"who": "hero", "class": "spellcaster", "text": "Arden. Pell. Morrow. Quill. Every house with a candle is on this list. They all left on the flood ferry."},
-		{"who": "bram", "with": "bram", "text": "Somebody kept this dry for eight years. That's not a thief's work. That's care."},
+		{"who": "narrator", "text": "The mill lantern catches, and its beam falls on the inlet. A line of stones rises from the water: the tide road."},
+		{"who": "narrator", "text": "In the lantern room lies a ledger: the passenger list from the flood ferry. A brass Tide Compass marks the page."},
+		{"who": "hero", "class": "guardian", "text": "This is my tally from the flood night. Arden, Pell, Morrow, Quill: four families, and four candles."},
+		{"who": "hero", "class": "spellcaster", "text": "Arden, Pell, Morrow, Quill. Four families on the flood ferry, and four candles."},
+		{"who": "bram", "with": "bram", "text": "Somebody kept this dry for eight years. That's care, not a thief's work."},
 		{"who": "odile", "with": "odile", "text": "The ink on the last page is fresh. Someone still writes in it."},
-		{"who": "narrator", "text": "You take the Tide Compass. It gives +1 luck and +8 movement each day."},
-		{"who": "mote", "text": "These names feel warm. I think my sisters carried the flames out for them."},
-		{"who": "narrator", "text": "Who do you think leaves the candles?", "choices": [
+		{"who": "mote", "text": "These names feel warm, {hero}. Who do you think leaves the candles?", "choices": [
 			{"text": "Old Callum. He rowed every one of them out.", "effect": "guess_callum"},
 			{"text": "Hester. She knows every house in town.", "effect": "guess_hester"},
 			{"text": "The families. Someone has come home in secret.", "effect": "guess_families"},
 		]},
 	],
 	"ferryman": [
-		{"who": "callum", "guess": "callum", "text": "You've worked it out, then. Aye, the candles are mine."},
-		{"who": "callum", "guess": "hester", "text": "Hester? She'd have tied a ribbon on each one. No. The candles are mine."},
-		{"who": "callum", "guess": "families", "text": "I wish they were home to do it. No. The candles are mine."},
+		{"who": "callum", "guess": "callum", "text": "You worked it out, and still you came as a friend. Aye, the candles are mine."},
+		{"who": "callum", "guess": "hester", "text": "Hester would have tied a ribbon on each one. No, the candles are mine."},
+		{"who": "callum", "guess": "families", "text": "I wish they were home to light them. No, the candles are mine."},
 		{"who": "callum", "guess": "", "text": "So you found the list. Aye, the candles are mine."},
-		{"who": "callum", "text": "One for each family on its way home. I wanted their houses to know them."},
-		{"who": "callum", "text": "The boats set out from the far shore at first frost. Then the storm spirits came, and the fog with them. No captain can find this harbour in fog like that."},
-		{"who": "callum", "text": "So I walked up to the glade and asked the moths to carry the lantern flames out to the boats. I couldn't tell the town. They'd have said I stole the lights."},
-		{"who": "callum", "text": "One of them sat on my hand before it flew. It was you, little one."},
-		{"who": "mote", "text": "A warm hand. So it was you. I spent the memory to light the way, but I kept the warmth."},
+		{"who": "callum", "text": "One for each family on its way home. The boats set out at first frost, but storm spirits brought a fog no captain can see through."},
+		{"who": "callum", "text": "So I asked the moths to carry the lantern flames out to the boats. I told no one, or the town would say I stole the lights."},
+		{"who": "mote", "text": "Yours is the warm hand, Callum. I spent the memory to light the way, but I kept the warmth."},
 		{"who": "hero", "class": "guardian", "text": "You kept my tally all these years, Callum. Let's finish the count."},
 		{"who": "hero", "class": "spellcaster", "text": "You could have asked me. I'd have climbed up and handed you the flames myself."},
-		{"who": "bram", "with": "bram", "text": "Next time, ask for help, Callum. I'd have built you a bigger boat."},
-		{"who": "odile", "with": "odile", "text": "You crossed the marsh at night to reach that glade? You're braver than you look, old man."},
-		{"who": "mote", "text": "We are tired, {hero}. The storm spirits are at the breakwater, snapping at us. Defend us there, and we'll bring the last flame home."},
 	],
 	"lantern3_before": [
 		{"who": "narrator", "text": "The breakwater shakes. Storm spirits wheel over the moths that carry the last flame. Keep the Lantern Moths alive."},
+		{"who": "bram", "with": "bram", "text": "Callum should have asked for help. I'd have built him a bigger boat."},
+		{"who": "odile", "with": "odile", "text": "Callum crossed the marsh at night to reach these moths. He's braver than he looks."},
 	],
 	"lantern3_after": [
 		{"who": "narrator", "text": "The last storm spirit breaks apart into rain. The moths settle on the breakwater lantern, and it lights."},
@@ -248,11 +249,13 @@ const STORY := {
 		{"who": "narrator", "text": "The families step onto the quay. On every step, the blue candle turns gold."},
 	],
 	"ending_common": [
-		{"who": "callum", "text": "Eight years. Eight years I kept that list. Thank you, {hero}."},
-		{"who": "hester", "text": "I'll have the inn open all night. Saltmere has guests."},
-		{"who": "bram", "with": "bram", "text": "Bridge held, didn't it? I'll start on the quay next. There'll be a lot of boats to tie up."},
+		{"who": "callum", "guess": "callum", "text": "You guessed it was me, {hero}, and you were right. Eight years I kept that list, and now every name on it is home."},
+		{"who": "callum", "guess": "hester", "text": "Hester still laughs that you guessed it was her. Eight years I kept that list, and now every name on it is home."},
+		{"who": "callum", "guess": "families", "text": "You guessed the families had come back in secret. Eight years I kept that list, and now they're home for good."},
+		{"who": "callum", "guess": "", "text": "Eight years I kept that list, and now every name on it is home. Thank you, {hero}."},
+		{"who": "bram", "with": "bram", "text": "Bridge held, didn't it? Next I'll build a quay for all these boats."},
 		{"who": "odile", "with": "odile", "text": "The marsh path will need a lantern too, now. I'll carry one out tomorrow."},
-		{"who": "hero", "class": "guardian", "text": "Arden. Pell. Morrow. Quill. Every family I counted out, I've counted home."},
+		{"who": "hero", "class": "guardian", "text": "Arden, Pell, Morrow, Quill: every family I counted out, I've counted home."},
 		{"who": "hero", "class": "spellcaster", "text": "Tomorrow at dusk I'll climb up and light the lanterns again. This time I know who they're for."},
 		{"who": "mote", "text": "I'll keep the old memories safe. Come and find me when you have new ones."},
 	],
@@ -284,6 +287,10 @@ const STORY := {
 		{"who": "hester", "text": "No shame in falling back. Try calling reinforcements at a signal post, or cast Glimmer before your strongest stack attacks."},
 	],
 }
+
+## What the hero finds in a scene, by artifact. When the scene ends, the map
+## shows the find and what it gives.
+const SCENE_FINDS := {"lantern2_after": "compass"}
 
 ## What Hester charges to light the hearth in one family's house.
 const HOME_COST := 300

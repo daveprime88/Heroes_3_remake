@@ -24,12 +24,14 @@ const DayChange := preload("res://ui/day_change.gd")
 const PANEL_MIN := 300.0
 const PANEL_MAX := 344.0
 const HINT := "Tap a place to see the way. Tap it again to go."
-## One-sentence hints for a beginner. Each shows once on the hint line, after
-## the first walk, and the save records it. HINT is the first hint of all.
+## Short hints for a beginner. Each shows once, and the save records it.
+## HINT is the first hint of all. The end_day and town hints show on the hint
+## line after a walk, once no scene covers the map. The guard hint shows in
+## the first Fight or Not yet panel.
 const HINTS := {
-	"guard": "Your army will fight them, but you can choose Not yet to leave first.",
+	"guard": "You can fight now, or tap Not yet to step back and get ready.",
 	"end_day": "You are out of moves, so tap End day to rest until morning.",
-	"town": "Saltmere has gold to spend, so tap Town to build or hire troops.",
+	"town": "Saltmere has gold to spend. Tap Town, and Hester can build and hire for you.",
 }
 const FRAME_GOLD := Color(0.86, 0.68, 0.36)
 const FRAME_DARK := Color(0.3, 0.19, 0.08)
@@ -76,6 +78,13 @@ var _end_day_btn: Button
 var _town_btn: Button
 ## True while the Town button wears its gold frame.
 var _town_glow := false
+## True while the End day button wears its gold frame.
+var _end_day_glow := false
+## A walk has ended, and its hint waits until no scene covers the map. The
+## count of frames in a row with a clear map, and the walk's day news.
+var _hint_due := false
+var _hint_clear := 0
+var _hint_summary := ""
 var _end_day_armed := false
 ## True while the way drawn on the map is the one that Goal planned and the
 ## view still shows the goal, so the next Goal tap walks it.
@@ -411,6 +420,7 @@ func _layout() -> void:
 func _process(delta: float) -> void:
 	map.set_reach_wanted(not day_changing() and not _overlay_open())
 	_glow_town()
+	_hint_when_clear()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
@@ -1018,23 +1028,21 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			return
 		"guard":
 			journey = {}
-			var advice := "Fight now, or back away."
-			if Game.hint_shown("move") and not Game.hint_shown("guard"):
-				Game.mark_hint("guard")
-				advice = HINTS["guard"]
-			_say(summary, "Guards ahead: %s. %s" % [_lower(map.describe(met)), advice])
+			_say(summary, "Guards ahead: %s. Fight now, or back away." % _lower(map.describe(met)))
 			_refresh()
 			reached.emit("@battle:" + String(met["id"]), met)
 			return
 	journey = {}
 	_say(summary, HINT)
-	_offer_hint(summary)
 	_refresh()
 	# Use the object the walk was heading for once the hero stands next to it.
 	if not target.is_empty() and Game.object_visible(target):
 		var d: Vector2i = target["pos"] - Game.hero_pos()
 		if absi(d.x) <= 1 and absi(d.y) <= 1:
 			_use_object(target)
+	_hint_due = true
+	_hint_clear = 0
+	_hint_summary = summary
 
 ## The walk stopped before the goal. The journey keeps the goal, and the map
 ## keeps showing the rest of the way. `expected` holds the guards the player
@@ -1097,9 +1105,24 @@ func _call_troops(place: String) -> void:
 
 # --- Hints -------------------------------------------------------------------
 
+## Offers a walk's hint once no story, panel or change of day has covered the
+## map for two frames in a row. The second frame lets a level-up that waits for
+## the end of the frame open first.
+func _hint_when_clear() -> void:
+	if not _hint_due:
+		return
+	if map.walking or _busy or day_changing() or _overlay_open():
+		_hint_clear = 0
+		return
+	_hint_clear += 1
+	if _hint_clear < 2:
+		return
+	_hint_due = false
+	_offer_hint(_hint_summary)
+
 ## After a walk that ends where the player chose, the hint line can teach one
-## new thing in place of HINT. The guard hint comes when a walk stops at guards.
-## A walk that ends at Saltmere opens the town, so it needs no town hint.
+## new thing in place of HINT. A walk that ends at Saltmere opens the town, so
+## it needs no town hint.
 func _offer_hint(summary: String) -> void:
 	if not Game.hint_shown("move"):
 		return
@@ -1115,33 +1138,39 @@ func _offer_hint(summary: String) -> void:
 	_say(summary, HINTS[key])
 
 ## After the town hint, the Town button has a gold frame and pulses until the
-## player opens the town. With reduced motion the frame holds still.
+## player opens the town. The End day button does the same while its hint is on
+## the hint line and the hero is still out of moves.
 func _glow_town() -> void:
 	if _town_btn == null or Game.state.is_empty():
 		return
-	var on := Game.hint_shown("town") and not Game.hint_shown("town_opened")
-	if on != _town_glow:
-		_town_glow = on
+	_town_glow = _glow(_town_btn, Game.hint_shown("town") and not Game.hint_shown("town_opened"), _town_glow)
+	_end_day_glow = _glow(_end_day_btn, _info.text.begins_with(HINTS["end_day"]) and Game.out_of_moves(), _end_day_glow)
+
+## Gives `b` a pulsing gold frame while `on`. `was_on` is the frame's state
+## from the last frame. With reduced motion the frame holds still. Returns `on`.
+func _glow(b: Button, on: bool, was_on: bool) -> bool:
+	if on != was_on:
 		for s in ["normal", "hover", "pressed"]:
-			_town_btn.remove_theme_stylebox_override(s)
+			b.remove_theme_stylebox_override(s)
 			if on:
-				var box: StyleBox = _town_btn.get_theme_stylebox(s).duplicate()
+				var box: StyleBox = b.get_theme_stylebox(s).duplicate()
 				if box is StyleBoxFlat:
 					box.border_color = UI.GOLD
 					box.set_border_width_all(3)
 					box.shadow_color = Color(UI.GOLD, 0.55)
 					box.shadow_size = 8
-				_town_btn.add_theme_stylebox_override(s, box)
+				b.add_theme_stylebox_override(s, box)
 		if on:
-			_town_btn.add_theme_color_override("font_color", UI.GOLD)
+			b.add_theme_color_override("font_color", UI.GOLD)
 		else:
-			_town_btn.remove_theme_color_override("font_color")
+			b.remove_theme_color_override("font_color")
 	var k := 1.0
 	if on and not Sound.reduced_motion:
 		k += 0.35 * (0.5 + 0.5 * sin(Time.get_ticks_msec() / 220.0))
 	var tint := Color(k, k, k)
-	if _town_btn.self_modulate != tint:
-		_town_btn.self_modulate = tint
+	if b.self_modulate != tint:
+		b.self_modulate = tint
+	return on
 
 # --- Camp marks on the route -------------------------------------------------
 

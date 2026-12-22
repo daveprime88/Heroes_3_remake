@@ -833,7 +833,8 @@ func test_ending_recap_matches_the_save() -> void:
 
 ## Walks the hero to `cell` as a second tap on the map would, without waiting
 ## between steps. It also turns off the change of day, so a test that ends
-## the day can walk again at once.
+## the day can walk again at once. The walk's hint waits two frames with a
+## clear map, so this waits four.
 func _walk_to(cell: Vector2i) -> void:
 	var adv: Control = main.adventure
 	adv.walk_step_time = 0.0
@@ -841,7 +842,7 @@ func _walk_to(cell: Vector2i) -> void:
 	var found: Dictionary = game.find_path(game.hero_pos(), cell, true)
 	check(not found["path"].is_empty(), "a way leads to %s" % cell)
 	await adv._walk(found["path"], found["costs"], found.get("target", {}))
-	await _frames()
+	await _frames(4)
 
 ## Gives the hero exactly the moves that the way to `cell` costs.
 func _moves_for(cell: Vector2i) -> void:
@@ -871,8 +872,10 @@ func test_a_new_adventure_reaches_the_map_after_three_taps() -> void:
 		check(not adv._town_glow, "%s: the Town button does not glow yet" % cls)
 	_kill()
 
-## The town hint waits for the first walk, shows once, and the Town button
-## glows until the town opens. With reduced motion the glow holds still.
+## The town hint waits for the first walk. That walk goes to the Arden candle,
+## so the hint waits until the candle's question closes, and then shows on a
+## clear map. It shows once, and the Town button glows until the town opens.
+## With reduced motion the glow holds still.
 func test_town_hint_shows_once_after_the_first_walk() -> void:
 	_new_save("guardian", 40)
 	game.state["hero"]["mp"] = 60
@@ -882,8 +885,16 @@ func test_town_hint_shows_once_after_the_first_walk() -> void:
 	eq(adv._info.text, adv.HINT, "the move hint comes first")
 	check(game.town_can_spend(), "the town can build and hire at the start")
 	check(not game.hint_shown("town"), "no town hint before a walk")
-	await _walk_to(Vector2i(6, 9))
-	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint after the first walk: " + adv._info.text)
+	await _walk_to(World.object_by_id("candle_steps")["pos"])
+	var d := _dialogue()
+	check(d != null and _read(d).contains("as if it remembers something"), "the first walk opens the candle")
+	check(not game.hint_shown("town"), "no town hint under the candle")
+	eq(adv._info.text, adv.HINT, "the hint line waits under the candle")
+	if d == null:
+		return
+	await _finish(d, "")
+	await _frames(3)
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint once the candle closes: " + adv._info.text)
 	check(_saved()["hints"].get("move", false) and _saved()["hints"].get("town", false), "the save records both hints")
 	check(not adv._overlay_open(), "the hint covers nothing")
 	await _frames(3)
@@ -939,9 +950,15 @@ func test_end_day_hint_when_the_hero_is_out_of_moves() -> void:
 	check(game.out_of_moves(), "the hero is out of moves")
 	check(adv._info.text.begins_with(adv.HINTS["end_day"]), "the End day hint: " + adv._info.text)
 	check(not game.hint_shown("town"), "one hint at a time")
+	await _frames(2)
+	check(adv._end_day_glow, "the End day button glows while its hint shows")
+	eq(adv._end_day_btn.get_theme_stylebox("normal").border_color, UI.GOLD, "the End day button has a gold frame")
+	check(not adv._town_glow, "the Town button does not glow")
 	adv._end_day()
-	await _frames()
+	await _frames(2)
 	check(not game.out_of_moves(), "moves come back after End day")
+	check(not adv._end_day_glow, "the glow stops after End day")
+	eq(adv._end_day_btn.self_modulate, Color.WHITE, "the pulse stops after End day")
 	game.state["hero"]["mp"] = 60
 	await _walk_to(Vector2i(5, 8))
 	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint comes next: " + adv._info.text)
@@ -951,8 +968,10 @@ func test_end_day_hint_when_the_hero_is_out_of_moves() -> void:
 	eq(adv._info.text, adv.HINT, "the End day hint shows once")
 	_kill()
 
-## The first walk that meets guards says that the army will fight and that
-## the player can leave first. The next guards get the plain line.
+## The first Fight or Not yet panel says what Not yet does, inside the panel,
+## where the player is looking. The hint line keeps its plain words, and the
+## next panel has no hint. The panel's title and body name the guards with
+## the same words as the hint line.
 func test_guard_hint_at_the_first_guards() -> void:
 	_new_save("guardian", 42)
 	game.state["hero"]["pos"] = [8, 6]
@@ -962,23 +981,39 @@ func test_guard_hint_at_the_first_guards() -> void:
 	await _continue_game()
 	var adv: Control = main.adventure
 	await _walk_to(Vector2i(8, 3))
-	check(adv._info.text.begins_with("Guards ahead: "), "the line names the guards: " + adv._info.text)
-	check(adv._info.text.contains(adv.HINTS["guard"]), "the guard hint: " + adv._info.text)
+	eq(adv._info.text, "Guards ahead: a pack of fog wisps. Fight now, or back away.", "the hint line")
 	check(_saved()["hints"].get("guard", false), "the save records the guard hint")
 	var not_yet := _button_in(main, "Not yet")
 	check(not_yet != null, "the guard panel offers Not yet")
 	if not_yet == null:
 		return
+	var panel: Node = main.get_child(main.get_child_count() - 1)
+	eq(_texts_in(panel, adv.HINTS["guard"]), 1, "the panel gives the guard hint")
+	eq(_texts_in(panel, "Fog wisps in the glade"), 1, "the panel's title")
+	eq(_texts_in(panel, "a pack of fog wisps"), 1, "the panel's body uses the hint line's words")
+	eq(_texts_in(panel, "A few"), 0, "no second count word")
 	not_yet.pressed.emit()
 	await _frames()
 	await _walk_to(Vector2i(7, 7))
 	await _walk_to(Vector2i(8, 3))
-	check(adv._info.text.contains("Fight now, or back away."), "the guard hint shows once: " + adv._info.text)
+	panel = main.get_child(main.get_child_count() - 1)
+	check(_button_in(panel, "Not yet") != null, "the second panel opens")
+	eq(_texts_in(panel, adv.HINTS["guard"]), 0, "the guard hint shows once")
 	_kill()
 
-## A save from before hints existed loads, starts with every hint still to
-## come, and records the first one it shows. The saves of earlier builds load
-## with no hint state. A hint state that is not a dictionary is refused.
+## The labels under `node` that contain `text`.
+func _texts_in(node: Node, text: String) -> int:
+	var n := 0
+	for l in node.find_children("*", "Label", true, false):
+		if l.text.contains(text):
+			n += 1
+	return n
+
+## A save from before hints existed loads. A player on day 5 of it knows the
+## map, so no hint shows and the Town button does not glow. On day 1 every
+## hint is still to come, and the first one it shows is recorded. The saves
+## of earlier builds load with no hint state. A hint state that is not a
+## dictionary is refused.
 func test_an_old_save_without_hints_loads() -> void:
 	_new_save("guardian", 43)
 	game.state.erase("hints")
@@ -993,10 +1028,20 @@ func test_an_old_save_without_hints_loads() -> void:
 		return
 	eq(adv._info.text, adv.HINT, "the move hint")
 	for k in ["move", "town", "end_day", "guard", "town_opened"]:
-		check(not game.hint_shown(k), "no %s hint yet" % k)
+		check(game.hint_shown(k), "day 5: the %s hint counts as shown" % k)
 	await _walk_to(Vector2i(6, 9))
-	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint: " + adv._info.text)
-	eq(_saved().get("hints", {}).get("town", false), true, "the first hint is saved")
+	eq(adv._info.text, adv.HINT, "day 5: no town hint after a walk")
+	check(not adv._town_glow, "day 5: the Town button does not glow")
+	check(not _saved().has("hints"), "day 5: nothing to record")
+	_new_save("guardian", 43)
+	game.state.erase("hints")
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	adv = main.adventure
+	await _walk_to(Vector2i(6, 9))
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "day 1: the town hint: " + adv._info.text)
+	eq(_saved().get("hints", {}).get("town", false), true, "day 1: the first hint is saved")
 	_kill()
 	var dir := "res://tests/old_saves/"
 	for f in DirAccess.get_files_at(dir):
@@ -1008,8 +1053,89 @@ func test_an_old_save_without_hints_loads() -> void:
 		w.store_string(text)
 		w.close()
 		check(game.load_game(), f + " loads")
-		check(not game.hint_shown("town"), f + ": every hint is still to come")
+		var played := int(game.state["day"]) > 1 or int(game.state["lanterns"]) > 0
+		eq(game.hint_shown("town"), played, f + ": the hints count as shown once a day has ended or a lantern is lit")
 	var bad: Dictionary = game.state.duplicate(true)
 	bad["hints"] = []
 	eq(game._check_state(bad), "hints", "a hint state that is not a dictionary")
 	game.state = {}
+
+## A player who chooses Leave it at the Arden candle still meets each hero's
+## backstory, the flood and the eight years before the mill. The intro gives
+## the flood, and Mote's scene, which every player sees, gives the backstory.
+## Mote's first page says what Mote is and does not say that the hero carries
+## a flame.
+func test_leave_it_at_the_candle_keeps_every_clue() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		await _fresh_main()
+		main._start(cls)
+		await _frames()
+		var seen := ""
+		var d := _dialogue()
+		if d != null:
+			seen += _read(d) + "\n"
+			await _finish(d)
+		var adv: Control = main.adventure
+		game.state["hero"]["mp"] = 99
+		await _walk_to(World.object_by_id("candle_steps")["pos"])
+		d = _dialogue()
+		check(d != null and _button_in(d, "Leave it") != null, "%s: the candle asks Glimmer or Leave it" % cls)
+		if d == null:
+			continue
+		await _finish(d, "")
+		await _frames(3)
+		check(not game.flag("memory_candle_steps"), "%s: no memory seen" % cls)
+		check(_dialogue() == null, "%s: Leave it opens no scene" % cls)
+		check(adv._info.text.begins_with(adv.HINTS["town"]), "%s: the town hint once the candle closes" % cls)
+		# The glade's guards are beaten, as after a won fight.
+		game.state["done"]["glade_wisps"] = true
+		game.state["hero"]["mp"] = 99
+		await _walk_to(World.object_by_id("moth")["pos"])
+		d = _dialogue()
+		check(d != null and _read(d).begins_with("I am Mote, a memory moth"), "%s: Mote says what Mote is first" % cls)
+		if d == null:
+			continue
+		seen += _read(d)
+		check(not seen.contains("You carry a candle flame"), "%s: nobody says the hero carries a flame" % cls)
+		check(seen.contains("great flood, eight years ago"), "%s: the flood and the eight years" % cls)
+		if cls == "guardian":
+			check(seen.contains("I counted every family onto Callum's ferry"), "Wren's ferry count")
+		else:
+			check(seen.contains("I lit those lanterns every dusk for eleven years"), "Thea's lamplighter years")
+		await _finish(d)
+	_kill()
+
+## The troops page at a signal post is not the town's buildings, so it leaves
+## the town hint and the Town glow to come. The Town button counts.
+func test_a_signal_post_does_not_count_as_a_town_visit() -> void:
+	_new_save("guardian", 45)
+	game.save()
+	await _continue_game()
+	main.show_town(false, true)
+	await _frames()
+	check(not game.hint_shown("town_opened"), "the signal post's troops page")
+	for c in main.get_children():
+		if c.has_meta("town"):
+			c.queue_free()
+	await _frames()
+	main.show_town(false)
+	await _frames()
+	check(game.hint_shown("town_opened"), "the Town button")
+	_kill()
+
+## When the mill scene ends, the map names the Tide Compass and what it gives,
+## in place of a page in the middle of the reveal.
+func test_the_ledger_scene_ends_with_the_compass_toast() -> void:
+	_new_save("spellcaster", 46)
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.state["pending_story"] = "lantern2_after"
+	game.save()
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null and not _read(d).contains("+1 luck"), "the scene has no page of numbers")
+	if d == null:
+		return
+	await _finish(d, "guess_callum")
+	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast")
+	_kill()

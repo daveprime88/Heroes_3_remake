@@ -139,7 +139,7 @@ func show_title() -> void:
 	lower.add_theme_color_override("font_color", Color("ffe3a0"))
 	logo.add_child(lower)
 	col.add_child(logo)
-	var sub := UI.prose("Saltmere’s harbour lights have gone dark. Each morning, a blue candle burns on a different doorstep.", 24)
+	var sub := UI.prose("Saltmere’s harbour lights have gone dark, and blue candles burn on empty doorsteps.", 24)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_color_override("font_shadow_color", Color.BLACK)
 	col.add_child(sub)
@@ -335,6 +335,10 @@ func _confirm_guard(o: Dictionary) -> void:
 	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
 		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
+	# The first panel says what Not yet does, where the player is looking.
+	if not Game.hint_shown("guard"):
+		Game.mark_hint("guard")
+		col.add_child(UI.label(Adventure.HINTS["guard"], 20, UI.GOLD, true))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -367,9 +371,7 @@ func _candle(id: String) -> void:
 	if Game.flag("memory_" + id):
 		story(o["memory"])
 		return
-	var page := {"who": "narrator", "text": "A blue candle burns on the empty steps. Its flame flickers, as if it remembers something.",
-		"choices": [{"text": "Cast Glimmer on the flame (free outside battle)", "effect": "glimmer"}, {"text": "Leave it", "effect": ""}]}
-	_pages([page], func(e):
+	_pages(World.pages("candle", Game.state), func(e):
 		if e == "glimmer":
 			Sound.sfx("spell")
 			var key := Game.glimmer_candle(id)
@@ -416,6 +418,9 @@ func story(key: String, after: Callable = Callable()) -> void:
 				Sound.sfx("pickup")
 			if effect.begins_with("home:"):
 				_home_result(effect.substr(5))
+		if World.SCENE_FINDS.has(key) and is_instance_valid(adventure):
+			var a: Dictionary = Progression.ARTIFACTS[World.SCENE_FINDS[key]]
+			adventure.toast("Found the %s: %s" % [a["name"], a["text"]])
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())
@@ -490,8 +495,10 @@ func show_levelup() -> void:
 # --- Town ----------------------------------------------------------------
 
 func show_town(at_town: bool, at_post: bool = false) -> void:
-	# The Town button stops glowing once the player has seen the town.
-	Game.mark_hint("town_opened")
+	# The Town button stops glowing once the player has seen the town. A signal
+	# post opens on the troops, so it does not count.
+	if at_town or not at_post:
+		Game.mark_hint("town_opened")
 	if at_town:
 		# Resting in town restores mana.
 		Game.state["hero"]["mana"] = Game.stats()["max_mana"]

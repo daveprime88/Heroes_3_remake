@@ -169,6 +169,8 @@ static func news_summary(news: Array, day: int) -> String:
 	var other: Array = []
 	var rx := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
+	var hired := RegEx.create_from_string("^Hester hired (.+) for the garrison\\.$")
+	var troops: Array = []
 	for n in news:
 		var line := String(n)
 		var m := rx.search(line)
@@ -182,7 +184,15 @@ static func news_summary(news: Array, day: int) -> String:
 		# "Hester built the Town Hall. +250 gold each day." keeps its first sentence.
 		if line.begins_with("Hester built"):
 			line = line.split(". ")[0] + "."
+		# Every troop that Hester hired goes into one sentence, so a busy
+		# night still fits the hint line.
+		m = hired.search(line)
+		if m:
+			troops.append(m.get_string(1))
+			continue
 		other.append(line)
+	if not troops.is_empty():
+		other.append("Hester hired %s." % ", ".join(troops))
 	var parts: Array = ["Day %d" % day]
 	if gold > 0:
 		parts.append("+%d gold" % gold)

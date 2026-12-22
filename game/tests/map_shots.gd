@@ -7,7 +7,9 @@ extends Node
 ##   Godot --path . --resolution 1600x720 --audio-driver Dummy \
 ##     --rendering-method gl_compatibility --script res://tests/map_shots_main.gd \
 ##     -- --out=/tmp/map_shots
-## Add --only=reach-day for only the reach outline and the change of day.
+## Add --only=reach-day for only the reach outline and the change of day, or
+## --only=map-2 for those and the sidebar's lanterns, candles, Town dot and
+## flying gold.
 ## It never writes a save, and it builds only the adventure screen.
 ## `map_shots_main.gd` starts it once the autoloads exist.
 
@@ -68,8 +70,10 @@ func _run() -> void:
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(holder)
 	var t0 := Time.get_ticks_msec()
-	if only == "reach-day":
+	if only == "reach-day" or only == "map-2":
 		await _reach_and_day()
+		if only == "map-2":
+			await _sidebar_and_gold()
 		Sound.release_and_quit()
 		return
 
@@ -181,6 +185,28 @@ func _reach_and_day() -> void:
 		game.set_flag("bridge_mended")
 		_reveal([Vector2i(9, 10), Vector2i(15, 8)]))
 	await shot(tag + "32_reach_beside_fog_water_and_guards")
+	# The glade wisps' zone after Not yet: the outline holds the zone's tiles.
+	await _scene("guardian", Vector2i(8, 3), func(): game.state["hero"]["mp"] = 20)
+	await shot(tag + "34_reach_inside_a_guard_zone")
+	# The harbour squall's zone holds a signal post and a candle.
+	await _scene("spellcaster", Vector2i(28, 8), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 2
+		game.state["companion"] = "odile"
+		_reveal([Vector2i(28, 12), Vector2i(30, 10)])
+		game.state["hero"]["mp"] = 14)
+	await shot(tag + "35_reach_harbour_14_moves")
+	# The whole map explored, full moves: the outer limit of a day shows.
+	await _scene("guardian", Vector2i(20, 10), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 1
+		game.state["companion"] = "bram"
+		game.set_flag("bridge_mended")
+		var all := PackedByteArray()
+		all.resize(World.WIDTH * World.HEIGHT)
+		all.fill(1)
+		game.state["explored"] = Marshalls.raw_to_base64(all))
+	await shot(tag + "36_reach_open_map_full_moves")
 	await _scene("spellcaster", Vector2i(10, 16), func(): game.set_flag("moth"))
 	for cell in [Vector2i(8, 19), Vector2i(7, 18), Vector2i(12, 18)]:
 		if game.passable(cell):
@@ -201,7 +227,8 @@ func _reach_and_day() -> void:
 	adv._end_day()
 	var dc: Control = adv._day_change
 	dc.set_process(false)
-	for moment in [[0.2, "40_day_dusk"], [0.75, "41_day_title_and_report"], [1.2, "42_day_morning"], [1.38, "43_day_morning_late"]]:
+	# A busy night holds the report, so the morning moments come later.
+	for moment in [[0.2, "40_day_dusk"], [0.75, "41_day_title_and_report"], [1.2 + dc.hold, "42_day_morning"], [1.38 + dc.hold, "43_day_morning_late"]]:
 		dc.advance(moment[0] - dc.t)
 		await shot(tag + moment[1], 0.15)
 	dc.finish()
@@ -216,3 +243,52 @@ func _reach_and_day() -> void:
 	dc.finish()
 	Sound.reduced_motion = false
 	print("reach search at the start: %.2f ms" % (adv.map.reach_usec / 1000.0))
+
+## The sidebar with 0, 1 and 3 lanterns lit and some candle memories seen,
+## the Town dot on and off, and coins on their way to the gold figure from a
+## pickup and from the morning report.
+func _sidebar_and_gold() -> void:
+	var w := int(get_viewport().get_visible_rect().size.x)
+	var tag := "%d_" % w
+	Sound.reduced_motion = false
+	var memories := [[], ["candle_steps"], ["candle_steps", "candle_pell", "candle_morrow", "candle_quill"]]
+	var lit := [0, 1, 3]
+	for i in range(3):
+		await _scene("guardian", Vector2i(10, 16), func():
+			game.set_flag("moth")
+			game.state["lanterns"] = lit[i]
+			for m in memories[i]:
+				game.set_flag("memory_" + m))
+		await shot(tag + "5%d_sidebar_%d_lanterns" % [i, lit[i]])
+	# A journey shows its action, so the sidebar is at its fullest.
+	await _scene("guardian", World.START, func():
+		game.set_flag("moth")
+		game.state["companion"] = "bram"
+		game.state["lanterns"] = 1
+		game.state["hero"]["mp"] = 12
+		game.state["army"] = []
+		for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "quay_guard", "briar_scout"]:
+			game.state["army"].append({"type": t, "count": 1240}))
+	adv.map._tap(adv.map._o(Vector2i(12, 7)) + Vector2(36, 36))
+	adv.map._tap(adv.map._o(Vector2i(12, 7)) + Vector2(36, 36))
+	await shot(tag + "53_sidebar_full_with_journey")
+	await _scene("guardian", World.START, func(): game.state["gold"] = 300)
+	await shot(tag + "54_town_dot_off_300_gold")
+	await _scene("guardian", World.START, func(): pass)
+	await shot(tag + "55_town_dot_on")
+	# Gold picked up beside the hero flies to the counter.
+	await _scene("guardian", Vector2i(3, 5), func(): _reveal([Vector2i(5, 8)]))
+	await get_tree().create_timer(0.5).timeout
+	adv._use_object(World.object_by_id("gold_west"))
+	await shot(tag + "56_coins_in_flight", 0.45)
+	await shot(tag + "57_coins_landed", 1.0)
+	# The night's gold leaves the report's coin in the morning.
+	await _scene("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var dc: Control = adv._day_change
+	dc.set_process(false)
+	dc.advance(1.12 + dc.hold)
+	await get_tree().process_frame
+	dc.set_process(true)
+	await shot(tag + "58_morning_coins", 0.25)

@@ -905,8 +905,11 @@ func test_town_hint_shows_once_after_the_first_walk() -> void:
 		pulse[adv._town_btn.self_modulate] = true
 		await _wait(0.05)
 	check(pulse.size() > 1, "the Town button pulses")
+	# Leave it kept the Arden memory unseen, and the candle is no longer the
+	# goal, so this walk names it once in place of a second town hint.
 	await _walk_to(Vector2i(5, 8))
-	eq(adv._info.text, adv.HINT, "the town hint shows once")
+	check(not adv._info.text.begins_with(adv.HINTS["town"]), "the town hint shows once: " + adv._info.text)
+	check(adv._info.text.contains("Arden steps"), "the walk names the Arden candle: " + adv._info.text)
 	var saved_motion: bool = Sound.reduced_motion
 	Sound.reduced_motion = true
 	await _frames(2)
@@ -969,9 +972,10 @@ func test_end_day_hint_when_the_hero_is_out_of_moves() -> void:
 	_kill()
 
 ## The first Fight or Not yet panel says what Not yet does, inside the panel,
-## where the player is looking. The hint line keeps its plain words, and the
-## next panel has no hint. The panel's title and body name the guards with
-## the same words as the hint line.
+## where the player is looking and the dark backdrop does not dim it. The hint
+## line keeps its plain words and names the guards both times. The next panel
+## has no hint. The panel's title and body name the guards with the same words
+## as the hint line.
 func test_guard_hint_at_the_first_guards() -> void:
 	_new_save("guardian", 42)
 	game.state["hero"]["pos"] = [8, 6]
@@ -989,6 +993,9 @@ func test_guard_hint_at_the_first_guards() -> void:
 		return
 	var panel: Node = main.get_child(main.get_child_count() - 1)
 	eq(_texts_in(panel, adv.HINTS["guard"]), 1, "the panel gives the guard hint")
+	var col: Node = not_yet.get_parent().get_parent()
+	var own_line: Array = col.find_children("*", "Label", true, false).filter(func(l): return l.text == adv.HINTS["guard"])
+	eq(own_line.size(), 1, "the guard hint has its own line in the column with Not yet")
 	eq(_texts_in(panel, "Fog wisps in the glade"), 1, "the panel's title")
 	eq(_texts_in(panel, "a pack of fog wisps"), 1, "the panel's body uses the hint line's words")
 	eq(_texts_in(panel, "A few"), 0, "no second count word")
@@ -996,9 +1003,11 @@ func test_guard_hint_at_the_first_guards() -> void:
 	await _frames()
 	await _walk_to(Vector2i(7, 7))
 	await _walk_to(Vector2i(8, 3))
+	check(adv._info.text.contains("Fight now, or back away."), "the line names the guards again: " + adv._info.text)
 	panel = main.get_child(main.get_child_count() - 1)
 	check(_button_in(panel, "Not yet") != null, "the second panel opens")
-	eq(_texts_in(panel, adv.HINTS["guard"]), 0, "the guard hint shows once")
+	eq(_texts_in(panel, adv.HINTS["guard"]), 0, "the second panel has no guard hint")
+	eq(_labels_with(adv.HINTS["guard"]), 0, "the guard hint shows once")
 	_kill()
 
 ## The labels under `node` that contain `text`.

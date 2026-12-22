@@ -1,6 +1,6 @@
 extends RefCounted
 ## The tiles the hero can still reach today without a fight. The map draws a
-## thin green dotted border round them.
+## thin green dotted line round the outer edge of them.
 ##
 ## One search from the hero covers the whole map. It weighs each step as
 ## `Game.find_path()` does with `hide_unseen_guards`, and it breaks ties in
@@ -9,9 +9,18 @@ extends RefCounted
 ## never steps into the zone of a guard that the player has seen, because
 ## the walk stops there for a fight. A tile that holds a chest, a candle or
 ## another object that is not a guard counts when the way to the tile beside
-## it counts, because a tap there walks beside it and uses it.
+## it counts, because a tap there walks beside it and uses it. A dark lantern
+## and the moth that the glade wisps keep start a fight, so they never count.
 ## `test_map_view.gd` compares the result with `Game.find_path()` for every
-## tile.
+## tile, and walks each way with `Game.step_to()`.
+##
+## The line follows only the outer edge. A house, a clump of trees or a guard
+## zone that reached tiles surround is a hole, and the line leaves it out.
+## Edges toward water, toward the starry fog on the market road and toward
+## the fog of the unexplored map have no line, because each of them already
+## shows where the walk ends.
+
+const MapPaint := preload("res://ui/map/paint.gd")
 
 ## Returns one byte for each map tile, in `y * World.WIDTH + x` order. A tile
 ## is 1 when the hero can stand on it, or use the object on it, by the end of
@@ -29,7 +38,7 @@ static func cells(game: Node) -> PackedByteArray:
 	var mp := int(game.state["hero"]["mp"])
 	if mp <= 0:
 		return out
-	var grid: Dictionary = game._search_grid(true)
+	var grid: Dictionary = game._search_grid(true, start)
 	var cost: PackedInt32Array = grid["cost"]
 	var objs: Dictionary = grid["objs"]
 	var zone: PackedByteArray = grid["zone"]
@@ -107,7 +116,7 @@ static func cells(game: Node) -> PackedByteArray:
 		if closed[i] == 1 and fight[i] == 0 and moves[i] <= mp:
 			out[i] = 1
 	for i in objs:
-		if objs[i]["type"] == "guard":
+		if objs[i]["type"] == "guard" or fights(game, objs[i]):
 			continue
 		var gx: int = i % w
 		var gy: int = i / w
@@ -139,6 +148,62 @@ static func cells(game: Node) -> PackedByteArray:
 			out[i] = 1
 	return out
 
+## True if using `o` starts a battle: a lantern not yet lit, or an object that
+## a living guard keeps, as `Game.interact()` decides.
+static func fights(game: Node, o: Dictionary) -> bool:
+	if o["type"] == "lantern":
+		return int(game.state["lanterns"]) < int(o["lantern"])
+	return not game.quest_guard(o).is_empty()
+
+## True if the reach holds a tile the hero can step onto, other than the
+## hero's own tile. Objects beside the hero do not count, so with too few
+## moves for a step the line hides, as the End day hint says.
+static func has_step(game: Node, reach: PackedByteArray) -> bool:
+	var w := World.WIDTH
+	var hero: Vector2i = game.hero_pos()
+	var hi := hero.y * w + hero.x
+	for i in range(reach.size()):
+		if reach[i] == 1 and i != hi and game.passable(Vector2i(i % w, i / w)):
+			return true
+	return false
+
+## The reach with its holes filled: 1 on each reached tile and on each
+## unreached tile that reached tiles enclose. A tile is open to the outside
+## when four-way steps over unreached tiles lead from it to the map's edge.
+## Tiles under the fog count by the same rule as the reach does, so a house
+## at the fog's edge with open ground behind it is a hole too. The line is
+## drawn only between explored tiles, so it still shows nothing of the fog.
+static func filled(_game: Node, reach: PackedByteArray) -> PackedByteArray:
+	var w := World.WIDTH
+	var h := World.HEIGHT
+	var outside := PackedByteArray()
+	outside.resize(w * h)
+	var todo: Array[int] = []
+	for y in range(h):
+		for x in range(w):
+			var i := y * w + x
+			if reach[i] == 0 and (x == 0 or y == 0 or x == w - 1 or y == h - 1):
+				outside[i] = 1
+				todo.append(i)
+	while not todo.is_empty():
+		var i: int = todo.pop_back()
+		var x := i % w
+		var y := i / w
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx: int = x + d.x
+			var ny: int = y + d.y
+			if nx < 0 or ny < 0 or nx >= w or ny >= h:
+				continue
+			var ni := ny * w + nx
+			if outside[ni] == 0 and reach[ni] == 0:
+				outside[ni] = 1
+				todo.append(ni)
+	var out := PackedByteArray()
+	out.resize(w * h)
+	for i in range(w * h):
+		out[i] = 1 if reach[i] == 1 or outside[i] == 0 else 0
+	return out
+
 ## One bit for each guard that the player has seen, set on every tile of
 ## that guard's zone. A step enters a zone when the new tile has a bit that
 ## the tile before it lacks, as in `Game.guards_on_path()`.
@@ -160,13 +225,15 @@ static func _guard_masks(game: Node) -> PackedInt64Array:
 		bit += 1
 	return out
 
-## Dashes along the border of the reach, in big-map pixels, as pairs of
-## points for `draw_multiline()`. A border edge is drawn only between two
+## Dashes along the outer border of the reach, in big-map pixels, as pairs
+## of points for `draw_multiline()`. A border edge is drawn only between two
 ## explored tiles, so the line never shows what the fog hides. The line stops
-## at the edge of the fog, because the hero may walk on into it.
+## at the edge of the fog, because the hero may walk on into it. It leaves
+## out holes and edges toward water that no one can walk on.
 static func border_dashes(game: Node, reach: PackedByteArray, tile: float, dash: float, gap: float) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var w := World.WIDTH
+	var inside := filled(game, reach)
 	var sides := [[Vector2i(1, 0), Vector2(1, 0), Vector2(1, 1)], [Vector2i(-1, 0), Vector2(0, 1), Vector2(0, 0)],
 		[Vector2i(0, 1), Vector2(1, 1), Vector2(0, 1)], [Vector2i(0, -1), Vector2(0, 0), Vector2(1, 0)]]
 	var period := dash + gap
@@ -178,7 +245,9 @@ static func border_dashes(game: Node, reach: PackedByteArray, tile: float, dash:
 				continue
 			for s in sides:
 				var q: Vector2i = Vector2i(x, y) + s[0]
-				if not game._on_map(q) or not game.is_explored(q) or reach[q.y * w + q.x] == 1:
+				if not game._on_map(q) or not game.is_explored(q) or inside[q.y * w + q.x] == 1:
+					continue
+				if game.tile_cost(q) <= 0 and (MapPaint.is_water(q) or World.tile(q) == "f"):
 					continue
 				var a: Vector2 = (Vector2(x, y) + s[1]) * tile
 				var b: Vector2 = (Vector2(x, y) + s[2]) * tile

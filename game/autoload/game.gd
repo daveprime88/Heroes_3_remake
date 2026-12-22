@@ -600,7 +600,9 @@ const _IDX_MASK := (1 << _IDX_BITS) - 1
 
 ## Tile costs, blocking objects and guard zones for one search, by tile index.
 ## A search reads them for every step it considers, so they are built once.
-func _search_grid(hide_unseen_guards: bool) -> Dictionary:
+## The zones leave out each guard whose zone holds `start`. A hero who stands
+## in a zone after backing away walks inside that zone without a fight.
+func _search_grid(hide_unseen_guards: bool, start: Vector2i = Vector2i(-100, -100)) -> Dictionary:
 	var n := World.WIDTH * World.HEIGHT
 	assert(n <= _IDX_MASK + 1, "The map has more tiles than a search entry can index.")
 	var cost := PackedInt32Array()
@@ -620,7 +622,7 @@ func _search_grid(hide_unseen_guards: bool) -> Dictionary:
 		var i := p.y * World.WIDTH + p.x
 		if not objs.has(i):
 			objs[i] = o
-		if o["type"] == "guard":
+		if o["type"] == "guard" and (absi(p.x - start.x) > 1 or absi(p.y - start.y) > 1):
 			for dy in range(-1, 2):
 				for dx in range(-1, 2):
 					var q := p + Vector2i(dx, dy)
@@ -639,7 +641,7 @@ static func _on_map(p: Vector2i) -> bool:
 func find_path(start: Vector2i, goal: Vector2i, hide_unseen_guards: bool = false) -> Dictionary:
 	if start == goal or not _on_map(start) or not _on_map(goal):
 		return {"path": [], "costs": []}
-	var grid := _search_grid(hide_unseen_guards)
+	var grid := _search_grid(hide_unseen_guards, start)
 	var cost: PackedInt32Array = grid["cost"]
 	var objs: Dictionary = grid["objs"]
 	var zone: PackedByteArray = grid["zone"]

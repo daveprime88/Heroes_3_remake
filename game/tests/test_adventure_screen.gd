@@ -440,6 +440,13 @@ func test_sidebar_fits_each_screen_width() -> void:
 		for bar in [adv._top, adv._bottom]:
 			check((bar as Control).get_global_rect().end.x <= side.position.x, "%d: map bar stops before the sidebar" % width)
 		check(adv._bottom.get_global_rect().end.y <= 720.5, "%d: hint bar on screen" % width)
+		# The lanterns and candles sit between the army and the journey action,
+		# at their full height, and touch neither.
+		var row: Rect2 = adv._tracker.get_global_rect()
+		check(side.encloses(row) and row.size.y >= adv.TRACKER_H - 0.5, "%d: the lanterns row fits (%s)" % [width, row])
+		for other in [adv._army_strip, adv._action, adv._town_btn, adv._end_day_btn, adv.minimap]:
+			check(not row.intersects((other as Control).get_global_rect()), "%d: the lanterns row is clear of %s" % [width, other])
+		check(adv.minimap.get_global_rect().end.x <= side.end.x, "%d: the minimap stays in the sidebar" % width)
 
 # --- Cost -----------------------------------------------------------------
 
@@ -1062,10 +1069,17 @@ func test_day_change_blocks_map_input() -> void:
 	tree.root.push_input(motion)
 	await _frames(1)
 	eq(got.size(), 0, "events that reach the map")
+	# With no moves, End day ends the day at the first tap, and Walk on on a
+	# journey that needs a camp rests first. Only the change of day stops them.
+	game.state["hero"]["mp"] = 0
 	adv._end_day()
 	eq(int(game.state["day"]), 2, "End day during the change ends no second day")
+	adv.journey = {"goal": Vector2i(12, 7), "target_id": "", "label": "the place you chose", "expected": 1 << 30}
+	check(not adv._can_walk_today(), "the journey needs a camp first")
 	await adv.walk_on()
 	eq(int(game.state["day"]), 2, "Walk on during the change ends no day")
+	adv.journey = {}
+	game.state["hero"]["mp"] = int(game.stats()["max_mp"])
 	check(adv.day_changing(), "the change still shows")
 	_press_at(_screen_of(Vector2i(7, 10)), true)
 	_press_at(_screen_of(Vector2i(7, 10)), false)
@@ -1098,7 +1112,14 @@ func test_a_tap_ends_the_day_change_without_an_order() -> void:
 	eq(int(game.state["day"]), 2, "days")
 	eq(adv.map.preview_goal, goal, "the way is still shown")
 	eq(int(adv._moves_bar.get_meta("value")), int(game.stats()["max_mp"]), "the Moves bar is full")
-	# The same tap now walks, so the test tapped the right place.
+	# The second tap of a double tap comes at once. It gives no order either.
+	_press_at(at, true)
+	_press_at(at, false)
+	await _frames(2)
+	eq(walks_log.size(), 0, "walks after a double tap")
+	eq(adv.map.preview_goal, goal, "the way is still shown after the double tap")
+	# A tap after a short pause walks, so the test tapped the right place.
+	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
 	_press_at(at, true)
 	_press_at(at, false)
 	await _frames(2)
@@ -1182,10 +1203,308 @@ func test_day_change_report_fits_every_screen() -> void:
 		await _frames(3)
 		eq(dc._title.text, "Day 8", "width=%d: title" % width)
 		check(dc._week.visible and dc._week.text == "Week 2 begins", "width=%d: the new week is named" % width)
-		var text: String = dc._report.text
-		check(text.contains("You earned 700 gold.") and text.contains("New recruits wait in Saltmere"), "width=%d: report %s" % [width, text])
+		# The report is pictures: a coin with the gold, troop tiles with their
+		# counts, and the building Hester built with its name.
+		var texts := _texts(dc._report)
+		check(texts.contains("+700"), "width=%d: the gold figure: %s" % [width, texts])
+		check(dc.coin_point().x >= 0.0, "width=%d: the gold line has a coin" % width)
+		var tiles: Array = dc._report.find_children("*", "Control", true, false).filter(func(c): return "type_key" in c)
+		check(tiles.any(func(c): return c.type_key == "quay_guard" and c.label_text() == "+8"), "width=%d: 8 new Quay Guards as a tile" % width)
+		var pics: Array = dc._report.find_children("*", "Control", true, false).filter(func(c): return "state" in c and "key" in c)
+		var built: Array = days_log.back().filter(func(n): return String(n).begins_with("Hester built"))
+		eq(built.size(), 1, "width=%d: Hester built one building" % width)
+		eq(pics.size(), built.size(), "width=%d: one picture for each building" % width)
+		for p in pics:
+			check(texts.contains(Town.BUILDINGS[p.key]["name"]), "width=%d: the picture of %s has its name: %s" % [width, p.key, texts])
+		check(not texts.contains("You earned") and not texts.contains("Hester built the"), "width=%d: no sentences: %s" % [width, texts])
 		var screen: Rect2 = adv.get_global_rect()
-		for c in [dc._title, dc._week, dc._report]:
-			check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s fits the screen" % [width, (c as Label).text.left(20)])
-		check(dc._report.get_line_count() <= dc._report.get_visible_line_count(), "width=%d: every report line shows" % width)
+		var shown: Array = [dc._title, dc._week]
+		shown.append_array(dc._report.find_children("*", "Control", true, false).filter(func(c): return (c as Control).is_visible_in_tree()))
+		for c in shown:
+			check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s fits the screen (%s)" % [width, c, (c as Control).get_global_rect()])
+		for i in range(tiles.size()):
+			for j in range(i + 1, tiles.size()):
+				check(not (tiles[i] as Control).get_global_rect().intersects((tiles[j] as Control).get_global_rect()), "width=%d: tiles do not overlap" % width)
 		dc.finish()
+
+## A night that brings more than gold holds the report still for at least
+## two seconds, so a beginner can read it. A night with only gold stays quick.
+## Each line counts the time that the report is at least 90% visible.
+func test_a_busy_night_holds_the_report() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	for busy in [true, false]:
+		await _make("guardian", World.START, func():
+			game.state["hero"]["mp"] = 0
+			if busy:
+				game.state["day"] = 7
+				game.state["town"]["last_day"] = 7)
+		adv.day_change_scale = 1.0
+		adv._end_day()
+		var dc: Control = adv._day_change
+		if dc == null:
+			check(false, "the change of day shows")
+			continue
+		dc.set_process(false)
+		var readable := 0.0
+		var step := 0.02
+		while not dc.is_over():
+			dc.advance(step)
+			if not dc.is_over() and dc.report_alpha() >= 0.9:
+				readable += step
+		if busy:
+			check(readable >= 2.0, "a new week's report holds for %.2f s, at least 2" % readable)
+			check(dc.total > 3.0, "the busy night lasts %.2f s" % dc.total)
+		else:
+			check(absf(dc.total - 1.5) < 0.001, "a night with only gold lasts %.2f s" % dc.total)
+	Sound.reduced_motion = was
+
+## Hester's hires on a busy night go into one picture group and one hint
+## line, so no news is cut.
+func test_a_busy_night_keeps_every_hire() -> void:
+	await _make("guardian", World.START, func():
+		game.state["hero"]["mp"] = 0
+		game.state["day"] = 7
+		game.state["town"]["last_day"] = 7
+		game.state["gold"] = 40000
+		game.state["town"]["auto_build"] = true
+		game.state["town"]["auto_recruit"] = true
+		for b in ["barracks", "briar", "stables"]:
+			game.state["town"]["built"][b] = true)
+	adv.day_change_scale = 10.0
+	adv._end_day()
+	var news: Array = days_log.back() if not days_log.is_empty() else []
+	var hires: Array = news.filter(func(n): return String(n).begins_with("Hester hired"))
+	check(hires.size() >= 3, "the night hired 3 kinds of troop: %s" % [news])
+	var dc: Control = adv._day_change
+	if dc == null:
+		check(false, "the change of day shows")
+		return
+	dc.set_process(false)
+	await _frames(2)
+	var hired: Array = dc.entries.filter(func(e): return e["kind"] == "hired")
+	eq(hired.size(), 1, "one group of hires")
+	if hired.size() == 1:
+		eq(hired[0]["troops"].size(), hires.size(), "each kind hired has a tile")
+	eq(dc.entries.filter(func(e): return e["kind"] == "text").size(), 0, "no news is left as text")
+	var line: String = adv._info.text
+	eq(line.count("Hester hired"), 1, "the hint line names the hires once: " + line)
+	check(adv._info.get_line_count() <= 2, "the hint line fits 2 lines: " + line)
+	dc.finish()
+
+# --- Hints after a walk ------------------------------------------------------------
+
+## A walk that ends at a signal post with automatic transfers calls the
+## troops. Their message keeps the hint line, so no one-time hint is marked
+## as shown behind it. A walk's hint waits two frames with a clear map, so
+## each check waits four.
+func test_no_hint_hides_behind_a_troop_call() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 6}
+		game.mark_hint("move"))
+	check(game.town_can_spend(), "the town can spend gold")
+	_tap_cell(Vector2i(9, 9))
+	_tap_cell(Vector2i(9, 9))
+	await _frames(4)
+	check(_adjacent(game.hero_pos(), Vector2i(9, 9)), "the hero reached the post")
+	check(adv._info.text.contains("Quay Guards"), "the hint line names the troops: " + adv._info.text)
+	check(not game.hint_shown("town"), "the town hint is still to come")
+	# The next walk that opens nothing shows it.
+	_tap_cell(Vector2i(7, 11))
+	_tap_cell(Vector2i(7, 11))
+	await _frames(4)
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint after a plain walk: " + adv._info.text)
+	check(game.hint_shown("town"), "the town hint is recorded once it shows")
+
+## Without automatic transfers, a signal post opens the town at once. The
+## town hint would be out of date, so it waits.
+func test_no_town_hint_when_the_walk_opens_the_post() -> void:
+	await _make("guardian", World.START, func(): game.mark_hint("move"))
+	_tap_cell(Vector2i(9, 9))
+	_tap_cell(Vector2i(9, 9))
+	await _frames(4)
+	eq(reached_log, ["@reinforce"], "the post opens the troop controls")
+	check(not game.hint_shown("town"), "the town hint is still to come")
+
+## A walk that uses up the moves and ends at Saltmere with automatic
+## transfers keeps the End day hint for a later walk.
+func test_end_day_hint_waits_behind_a_troop_call_in_town() -> void:
+	await _make("guardian", Vector2i(6, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"briar_scout": 4}
+		game.mark_hint("move"))
+	var found: Dictionary = game.find_path(game.hero_pos(), World.TOWN, true)
+	game.state["hero"]["mp"] = int(found["costs"].back())
+	await adv._walk(found["path"], found["costs"], found["target"])
+	await _frames(4)
+	check(game.out_of_moves(), "the hero is out of moves")
+	check(adv._info.text.contains("Briar Scouts"), "the hint line names the troops: " + adv._info.text)
+	check(not game.hint_shown("end_day"), "the End day hint is still to come")
+
+# --- Candle memories -----------------------------------------------------------------
+
+## The hero at the harbour with two lanterns lit. Pell's memory is seen, so
+## only the Morrow and Quill candles have memories left.
+func _harbour(hero: Vector2i) -> void:
+	await _make("spellcaster", hero, func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 2
+		game.state["companion"] = "odile"
+		game.set_flag("memory_candle_pell")
+		game.mark_hint("move")
+		game.mark_hint("town")
+		game.mark_hint("end_day"))
+
+## A walk that passes within two tiles of a candle with an unseen memory
+## names the candle once on the hint line. The walk does not stop for it.
+## The name waits two frames with a clear map, as a hint does.
+func test_a_walk_past_a_candle_names_it_once() -> void:
+	await _harbour(Vector2i(31, 5))
+	_tap_cell(Vector2i(31, 8))
+	_tap_cell(Vector2i(31, 8))
+	await _frames(4)
+	eq(game.hero_pos(), Vector2i(31, 8), "the walk went on to its end")
+	check(adv._info.text.contains("Morrow steps"), "the hint line names the candle: " + adv._info.text)
+	check(game.hint_shown("near_candle_morrow"), "the save records it")
+	_tap_cell(Vector2i(31, 6))
+	_tap_cell(Vector2i(31, 6))
+	await _frames(4)
+	_tap_cell(Vector2i(31, 8))
+	_tap_cell(Vector2i(31, 8))
+	await _frames(4)
+	eq(adv._info.text, adv.HINT, "the candle is named once")
+	eq(adv.candle_near(Vector2i(31, 8)), "", "a named candle is not named again")
+	eq(adv.candle_near(Vector2i(30, 11)), "candle_quill", "a candle not yet named still can be")
+
+## A walk that ends at guards never names a candle. The fight comes first,
+## and the candle is still to be named.
+func test_a_candle_is_never_named_at_a_fight() -> void:
+	await _harbour(Vector2i(31, 9))
+	game.set_flag("memory_candle_morrow")
+	_tap_cell(Vector2i(29, 11))
+	_tap_cell(Vector2i(29, 11))
+	await _frames(4)
+	eq(reached_log, ["@battle:harbour_storm"], "the squall stops the walk")
+	check(adv._info.text.begins_with("Guards ahead"), "the hint line names the guards: " + adv._info.text)
+	check(not game.hint_shown("near_candle_quill"), "the candle is still to be named")
+
+## The candle that the goal points at is never named, because the goal
+## already shows it. A memory that the player saw is never named.
+func test_the_goal_candle_and_seen_memories_are_not_named() -> void:
+	await _make("guardian", Vector2i(6, 9))
+	eq(game.objective()["pos"], Vector2i(6, 7), "the goal is the Arden candle")
+	eq(adv.candle_near(Vector2i(6, 9)), "", "the goal candle")
+	await _harbour(Vector2i(31, 5))
+	eq(adv.candle_near(Vector2i(30, 5)), "", "a candle whose memory was seen")
+	eq(adv.candle_near(Vector2i(30, 8)), "candle_morrow", "a candle with an unseen memory")
+
+# --- Lanterns, candles and the Town dot in the sidebar -----------------------------------
+
+func _tracker_tap(at_lanterns: bool) -> void:
+	var t: Control = adv._tracker
+	_click(t, Vector2(t.size.x * (0.2 if at_lanterns else 0.8), t.size.y / 2.0))
+
+## The lanterns count the lanterns lit, and a tap on them shows the goal
+## without a walk, however often it comes. The candles count the memories
+## seen.
+func test_lanterns_and_candles_in_the_sidebar() -> void:
+	for lit in [0, 1, 3]:
+		await _make("spellcaster", Vector2i(10, 16), func():
+			game.set_flag("moth")
+			game.state["lanterns"] = lit
+			game.set_flag("memory_candle_steps"))
+		var side: Rect2 = adv._side.get_global_rect()
+		var r: Rect2 = adv._tracker.get_global_rect()
+		check(side.encloses(r) and r.size.y >= adv.TRACKER_H - 0.5, "%d lit: the row sits in the sidebar (%s)" % [lit, r])
+		for i in 3:
+			_tracker_tap(true)
+			await _frames(1)
+		check(adv._info.text.begins_with("%d of 3 lanterns lit." % lit), "%d lit: the tap names the count: %s" % [lit, adv._info.text])
+		check(adv._info.text.contains("Goal:"), "%d lit: the tap shows the goal: %s" % [lit, adv._info.text])
+		eq(walks_log.size(), 0, "%d lit: taps on the lanterns never walk" % lit)
+		eq(game.hero_pos(), Vector2i(10, 16), "%d lit: the hero stays" % lit)
+		var want: Vector2 = adv.map._clamp_cam(adv.map._center(game.objective()["pos"]) - adv.map.size / 2.0)
+		await tree.create_timer(0.4).timeout
+		check(adv.map.cam.distance_to(want) < 1.0, "%d lit: the view shows the goal" % lit)
+		_tracker_tap(false)
+		check(adv._info.text.begins_with("Candle memories seen: 1 of 4."), "the candles count the memories: " + adv._info.text)
+
+## A gold dot on the Town button shows while the player can pay for a
+## building or for a waiting recruit. It goes when neither is true.
+func test_town_dot_shows_when_the_town_can_spend() -> void:
+	await _make("guardian", World.START)
+	check(game.town_can_spend(), "a new game can build")
+	check(adv._town_dot.visible, "the dot shows")
+	game.state["gold"] = 0
+	game.changed.emit()
+	check(not adv._town_dot.visible, "with no gold the dot goes")
+	game.state["gold"] = 600
+	game.state["town"]["pool"] = {}
+	game.changed.emit()
+	eq(adv._town_dot.visible, game.town_can_spend(), "the dot follows what the town can buy")
+	var r: Rect2 = adv._town_dot.get_global_rect()
+	check(adv._town_btn.get_global_rect().encloses(r), "the dot sits on the Town button")
+
+# --- Gold to the counter ---------------------------------------------------------------
+
+func _gold_shown() -> int:
+	return int(adv._gold.text.replace(" gold", "").replace(",", ""))
+
+## Picked-up gold flies to the counter as coins, and the figure counts up to
+## the new treasury. With reduced motion the figure changes at once.
+func test_picked_up_gold_flies_to_the_counter() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _make("guardian", Vector2i(3, 5))
+		var before := int(game.state["gold"])
+		adv._use_object(World.object_by_id("gold_west"))
+		var after := int(game.state["gold"])
+		eq(after, before + 300, "the gold is in the treasury")
+		if reduced:
+			check(not adv.coins_flying(), "no coins fly with reduced motion")
+			eq(_gold_shown(), after, "the figure changes at once")
+			check(adv._gold_flash > 0.0, "the figure lights up")
+		else:
+			check(adv.coins_flying(), "coins fly to the counter")
+			eq(_gold_shown(), before, "the figure waits for the first coin")
+			await tree.create_timer(0.3).timeout
+			check(adv.coins_flying(), "the coins are still on their way")
+			await tree.create_timer(1.0).timeout
+			check(not adv.coins_flying(), "the coins have landed")
+			eq(_gold_shown(), after, "the figure counted up to the treasury")
+	Sound.reduced_motion = was
+
+## The night's gold waits for morning, then flies from the report's coin.
+## A tap that ends the night shows the new figure at once.
+func test_the_days_gold_arrives_in_the_morning() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.day_change_scale = 1.0
+	var before := int(game.state["gold"])
+	adv._end_day()
+	var after := int(game.state["gold"])
+	check(after > before, "the night brought gold")
+	await _frames(2)
+	eq(_gold_shown(), before, "the figure waits during the night")
+	var dc: Control = adv._day_change
+	var flew := false
+	while adv.day_changing():
+		await _frames(1)
+		flew = flew or adv.coins_flying()
+	check(flew, "coins flew in the morning")
+	await tree.create_timer(1.2).timeout
+	eq(_gold_shown(), after, "the figure shows the new treasury")
+	adv.day_change_scale = 10.0
+	game.state["hero"]["mp"] = 0
+	before = int(game.state["gold"])
+	adv._end_day()
+	after = int(game.state["gold"])
+	await _frames(2)
+	adv._day_change.finish()
+	await _frames(1)
+	eq(_gold_shown(), after, "after a tap the figure is up to date")
+	check(not adv.coins_flying(), "no coins fly after the tap")
+	Sound.reduced_motion = was

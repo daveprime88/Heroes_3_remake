@@ -122,18 +122,14 @@ const PEOPLE := {
 ## list of cold hearths after Callum's story, and the chest's choices.
 const STORY := {
 	"intro": [
-		{"who": "narrator", "text": "Saltmere has three harbour lanterns. For as long as anyone remembers, they burned every night. A month ago, all three went dark."},
-		{"who": "narrator", "text": "Since then, every morning, a lit candle appears on the steps of a different empty house. The flame is cold and blue."},
-		{"who": "hester", "text": "{hero}! Thank the tide you're back. Half the town blames Old Callum, the ferryman. He won't leave his boat, and he won't explain."},
-		{"who": "hero", "class": "guardian", "text": "The night the flood came, I stood at Callum's ferry rail and counted every family aboard. I've waited eight years to count them home."},
-		{"who": "hero", "class": "spellcaster", "text": "I lit those lanterns every dusk for eleven years. Lanterns don't just go out, Hester. Not all three at once."},
-		{"who": "hester", "text": "I’ll collect the rents. You decide what to build and who to hire. If you want a hand, open Town and give me orders for the morning."},
-		{"who": "hester", "text": "This morning's candle is on the Arden steps, just north of the road. Someone left wax prints in the frost. Will you look?"},
+		{"who": "narrator", "text": "A month ago, all three of Saltmere's harbour lanterns went dark. Since then, each morning, a cold blue candle appears on the steps of a different empty house."},
+		{"who": "hester", "text": "{hero}, thank the tide you're back! Half the town blames Old Callum, the ferryman, but he won't leave his boat."},
+		{"who": "hester", "text": "Please help me find out who leaves the candles. This morning's candle is on the Arden steps, just north of the road."},
 	],
 	"memory_arden": [
-		{"who": "narrator", "unless": "moth", "text": "The candle burns blue on the empty steps. Fresh wax prints lead north, toward the starry glade."},
+		{"who": "narrator", "unless": "moth", "text": "Fresh wax prints lead north from the steps, toward the starry glade."},
 		{"who": "memory", "text": "Glimmer stirs the flame. A girl in a yellow coat stands at a ferry rail. She waves at this house as the water rises around the town."},
-		{"who": "hero", "class": "guardian", "text": "Maisie Arden. I lifted her aboard myself. Why would anyone light a candle for her house now?"},
+		{"who": "hero", "class": "guardian", "text": "Maisie Arden. I counted every family onto Callum's ferry the night of the flood, and I've waited eight years to count them home."},
 		{"who": "hero", "class": "spellcaster", "text": "The Ardens left in the great flood, eight years ago. Why would anyone light a candle for them now?"},
 	],
 	"memory_pell": [
@@ -149,13 +145,11 @@ const STORY := {
 		{"who": "narrator", "text": "A blue candle burns on the steps. Its flame flickers as if it remembers something."},
 	],
 	"moth": [
-		{"who": "narrator", "text": "In the glade, a moth the size of a sparrow sits on a stone. Its wings glow with the same cold blue as the candles."},
-		{"who": "mote", "text": "You carry a candle flame. Good. I am Mote. I keep the memories that would otherwise fade, and I turn them into light."},
-		{"who": "mote", "text": "A month ago, my sisters and I carried the lantern flames out over the sea. Somebody asked us to. I can't remember who."},
-		{"who": "hero", "text": "How do you forget a thing like that?"},
-		{"who": "mote", "text": "A flame has to burn something. Far out over the water, I burned the memory of the one who asked. I kept only this: their hand was warm."},
-		{"who": "mote", "text": "The starry fog has buried the old market road. My glow can open it. Light the market lantern at the end of the road, and the market wakes up."},
-		{"who": "narrator", "text": "Mote settles on your shoulder. South of the town, the starry fog thins and shows a road."},
+		{"who": "mote", "text": "You carry a candle flame. I am Mote, and I keep old memories and turn them into light."},
+		{"who": "mote", "text": "A month ago, somebody asked my sisters and me to carry the lantern flames out to sea. I burned the memory of who asked, and kept only this: their hand was warm."},
+		{"who": "hero", "class": "guardian", "text": "A warm hand. That isn't much to go on, but it's a start."},
+		{"who": "hero", "class": "spellcaster", "text": "I lit those lanterns every dusk for eleven years. I need to know who asked you to take them."},
+		{"who": "mote", "text": "The starry fog has buried the old market road, and my glow can open it. Light the market lantern at the end of the road, and the market wakes up."},
 	],
 	"lantern1_before": [
 		{"who": "mote", "text": "Fog creatures circle the market lantern. A dark lamp draws them in. Drive them off, and I can call its flame home."},

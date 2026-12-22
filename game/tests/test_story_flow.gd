@@ -636,3 +636,186 @@ func test_a_double_tap_on_continue_leaves_the_battle_once() -> void:
 			open += 1
 	eq(open, 1, "victory scenes open")
 	_kill()
+
+# --- Opening and hints -----------------------------------------------------
+
+## Walks the hero to `cell` as a second tap on the map would, without waiting
+## between steps.
+func _walk_to(cell: Vector2i) -> void:
+	var adv: Control = main.adventure
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), cell, true)
+	check(not found["path"].is_empty(), "a way leads to %s" % cell)
+	await adv._walk(found["path"], found["costs"], found.get("target", {}))
+	await _frames()
+
+## Gives the hero exactly the moves that the way to `cell` costs.
+func _moves_for(cell: Vector2i) -> void:
+	var found: Dictionary = game.find_path(game.hero_pos(), cell, true)
+	game.state["hero"]["mp"] = int(found["costs"].back())
+
+## From Begin as, each hero reaches the map after at most three taps on story
+## pages. The map then shows the move hint and nothing covers it.
+func test_a_new_adventure_reaches_the_map_after_three_taps() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		await _fresh_main()
+		main._start(cls)
+		await _frames()
+		var taps := 0
+		while _dialogue() != null and taps < 10:
+			await _wait(0.25)
+			_tap(Vector2(600, 520))
+			await _frames()
+			taps += 1
+		check(taps <= 3, "%s taps %d story pages before the map, at most 3" % [cls, taps])
+		var adv: Control = main.adventure
+		check(adv != null and not adv._overlay_open(), "%s: the map is in front" % cls)
+		if adv == null:
+			continue
+		eq(adv._info.text, adv.HINT, "%s: the first hint says how to move" % cls)
+		eq(_saved().get("hints", null), {}, "%s: a new save starts with no hints" % cls)
+		check(not adv._town_glow, "%s: the Town button does not glow yet" % cls)
+	_kill()
+
+## The town hint waits for the first walk, shows once, and the Town button
+## glows until the town opens. With reduced motion the glow holds still.
+func test_town_hint_shows_once_after_the_first_walk() -> void:
+	_new_save("guardian", 40)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	eq(adv._info.text, adv.HINT, "the move hint comes first")
+	check(game.town_can_spend(), "the town can build and hire at the start")
+	check(not game.hint_shown("town"), "no town hint before a walk")
+	await _walk_to(Vector2i(6, 9))
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint after the first walk: " + adv._info.text)
+	check(_saved()["hints"].get("move", false) and _saved()["hints"].get("town", false), "the save records both hints")
+	check(not adv._overlay_open(), "the hint covers nothing")
+	await _frames(3)
+	check(adv._town_glow, "the Town button glows")
+	eq(adv._town_btn.get_theme_stylebox("normal").border_color, UI.GOLD, "the Town button has a gold frame")
+	var pulse := {}
+	for i in 12:
+		pulse[adv._town_btn.self_modulate] = true
+		await _wait(0.05)
+	check(pulse.size() > 1, "the Town button pulses")
+	await _walk_to(Vector2i(5, 8))
+	eq(adv._info.text, adv.HINT, "the town hint shows once")
+	var saved_motion: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _frames(2)
+	for i in 4:
+		await _wait(0.05)
+		eq(adv._town_btn.self_modulate, Color.WHITE, "with reduced motion the frame holds still")
+	check(adv._town_glow, "with reduced motion the frame stays")
+	Sound.reduced_motion = saved_motion
+	main.show_town(false)
+	await _frames(3)
+	check(not adv._town_glow, "the frame goes once the town opens")
+	eq(adv._town_btn.self_modulate, Color.WHITE, "the pulse stops once the town opens")
+	check(_saved()["hints"].get("town_opened", false), "the save records the visit")
+	_kill()
+
+## A player who opens the town before the hint never gets it.
+func test_no_town_hint_after_a_visit() -> void:
+	_new_save("spellcaster", 44)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	main.show_town(false)
+	await _frames()
+	for c in main.get_children():
+		if c.has_meta("town"):
+			c.queue_free()
+	await _walk_to(Vector2i(6, 9))
+	eq(main.adventure._info.text, main.adventure.HINT, "no town hint")
+	check(not game.hint_shown("town"), "the town hint is not recorded")
+	_kill()
+
+## The first walk that leaves the hero out of moves points at End day, once.
+## It comes before the town hint, and only one hint shows at a time.
+func test_end_day_hint_when_the_hero_is_out_of_moves() -> void:
+	_new_save("spellcaster", 41)
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	_moves_for(Vector2i(6, 9))
+	await _walk_to(Vector2i(6, 9))
+	check(game.out_of_moves(), "the hero is out of moves")
+	check(adv._info.text.begins_with(adv.HINTS["end_day"]), "the End day hint: " + adv._info.text)
+	check(not game.hint_shown("town"), "one hint at a time")
+	adv._end_day()
+	await _frames()
+	check(not game.out_of_moves(), "moves come back after End day")
+	game.state["hero"]["mp"] = 60
+	await _walk_to(Vector2i(5, 8))
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint comes next: " + adv._info.text)
+	_moves_for(Vector2i(6, 9))
+	await _walk_to(Vector2i(6, 9))
+	check(game.out_of_moves(), "out of moves again")
+	eq(adv._info.text, adv.HINT, "the End day hint shows once")
+	_kill()
+
+## The first walk that meets guards says that the army will fight and that
+## the player can leave first. The next guards get the plain line.
+func test_guard_hint_at_the_first_guards() -> void:
+	_new_save("guardian", 42)
+	game.state["hero"]["pos"] = [8, 6]
+	game._reveal_around(Vector2i(8, 6))
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	await _walk_to(Vector2i(8, 3))
+	check(adv._info.text.begins_with("Guards ahead: "), "the line names the guards: " + adv._info.text)
+	check(adv._info.text.contains(adv.HINTS["guard"]), "the guard hint: " + adv._info.text)
+	check(_saved()["hints"].get("guard", false), "the save records the guard hint")
+	var not_yet := _button_in(main, "Not yet")
+	check(not_yet != null, "the guard panel offers Not yet")
+	if not_yet == null:
+		return
+	not_yet.pressed.emit()
+	await _frames()
+	await _walk_to(Vector2i(7, 7))
+	await _walk_to(Vector2i(8, 3))
+	check(adv._info.text.contains("Fight now, or back away."), "the guard hint shows once: " + adv._info.text)
+	_kill()
+
+## A save from before hints existed loads, starts with every hint still to
+## come, and records the first one it shows. The saves of earlier builds load
+## with no hint state. A hint state that is not a dictionary is refused.
+func test_an_old_save_without_hints_loads() -> void:
+	_new_save("guardian", 43)
+	game.state.erase("hints")
+	game.state["day"] = 5
+	game.state["hero"]["mp"] = 60
+	game.save()
+	check(not FileAccess.get_file_as_string(game.save_path).contains("\"hints\""), "the save has no hint state")
+	await _continue_game()
+	var adv: Control = main.adventure
+	check(adv != null, "the old save opens the map")
+	if adv == null:
+		return
+	eq(adv._info.text, adv.HINT, "the move hint")
+	for k in ["move", "town", "end_day", "guard", "town_opened"]:
+		check(not game.hint_shown(k), "no %s hint yet" % k)
+	await _walk_to(Vector2i(6, 9))
+	check(adv._info.text.begins_with(adv.HINTS["town"]), "the town hint: " + adv._info.text)
+	eq(_saved().get("hints", {}).get("town", false), true, "the first hint is saved")
+	_kill()
+	var dir := "res://tests/old_saves/"
+	for f in DirAccess.get_files_at(dir):
+		if not f.ends_with(".json"):
+			continue
+		var text := FileAccess.get_file_as_string(dir + f)
+		check(not text.contains("\"hints\""), f + " has no hint state")
+		var w := FileAccess.open(game.save_path, FileAccess.WRITE)
+		w.store_string(text)
+		w.close()
+		check(game.load_game(), f + " loads")
+		check(not game.hint_shown("town"), f + ": every hint is still to come")
+	var bad: Dictionary = game.state.duplicate(true)
+	bad["hints"] = []
+	eq(game._check_state(bad), "hints", "a hint state that is not a dictionary")
+	game.state = {}

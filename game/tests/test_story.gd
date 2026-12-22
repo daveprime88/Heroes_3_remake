@@ -17,21 +17,76 @@ func _win(object_id: String) -> Dictionary:
 	b.apply({"t": "auto"})
 	return game.finish_battle(b)
 
-## Wren and Thea each get their own lines in the intro, a scene in the middle
-## of the story, and the ending.
+## Wren and Thea each get their own lines in the first candle or Mote's scene,
+## a scene in the middle of the story, and the ending.
 func test_each_hero_has_own_lines() -> void:
 	game.new_game("guardian", 3)
-	var wren := _texts(World.pages("intro", game.state)) + _texts(World.pages("lantern2_after", game.state)) + _texts(World.pages("ending_common", game.state))
-	check(wren.contains("counted every family"), "Wren's intro names the ferry count")
+	var wren := _texts(World.pages("memory_arden", game.state)) + _texts(World.pages("moth", game.state)) \
+		+ _texts(World.pages("lantern2_after", game.state)) + _texts(World.pages("ending_common", game.state))
+	check(wren.contains("counted every family onto Callum's ferry"), "Wren's first candle names the ferry count")
+	check(wren.contains("eight years to count them home"), "Wren waits to count them home")
 	check(wren.contains("my tally"), "Wren knows the ledger")
 	check(wren.contains("counted home"), "Wren's ending closes the count")
 	check(not wren.contains("eleven years"), "Wren never gets Thea's lines")
 	game.new_game("spellcaster", 3)
-	var thea := _texts(World.pages("intro", game.state)) + _texts(World.pages("lantern1_after", game.state)) + _texts(World.pages("ending_common", game.state))
-	check(thea.contains("eleven years"), "Thea's intro names the eleven years")
+	var thea := _texts(World.pages("memory_arden", game.state)) + _texts(World.pages("moth", game.state)) \
+		+ _texts(World.pages("lantern1_after", game.state)) + _texts(World.pages("ending_common", game.state))
+	check(thea.contains("I lit those lanterns every dusk for eleven years"), "Thea tells Mote she was the lamplighter")
 	check(thea.contains("lifted the flame out"), "Thea sees that someone took the flame")
 	check(thea.contains("light the lanterns again"), "Thea's ending")
 	check(not thea.contains("my tally"), "Thea never gets Wren's lines")
+	check(not thea.contains("counted every family"), "Thea never gets Wren's count")
+
+## A new adventure reaches the map after at most three story pages for either
+## hero. The pages give the mystery, who asks for help and the first goal, and
+## no hero's backstory or the steward's orders.
+func test_intro_has_at_most_three_pages() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		game.new_game(cls, 30)
+		var pages := World.pages("intro", game.state)
+		check(pages.size() <= 3, "%s sees %d intro pages, at most 3" % [cls, pages.size()])
+		var txt := _texts(pages)
+		for part in ["three of Saltmere's harbour lanterns went dark", "cold blue candle", "empty house",
+				"hester: ", "Old Callum, the ferryman", "Arden steps, just north of the road"]:
+			check(txt.contains(part), "%s intro gives '%s'" % [cls, part])
+		for cut in ["hero: ", "eleven years", "counted every family", "rents", "orders"]:
+			check(not txt.contains(cut), "%s intro leaves out '%s'" % [cls, cut])
+		for p in pages:
+			check(not p.has("choices"), "%s intro asks for no choice" % cls)
+
+## Every scene the player can meet before the first lantern is lit shows at
+## most four pages, for each hero, with or without a companion, before and
+## after Mote joins, with and without the gold for Hester's offer.
+func test_scenes_before_the_first_lantern_fit_four_pages() -> void:
+	var early := ["intro", "memory_arden", "candle_plain", "moth", "chest", "well", "well_dry", "waypoint",
+		"town_far", "bridge_broken", "sign_marsh", "lantern1_before", "lantern1_after",
+		"defeat_hint_glade_wisps", "defeat_hint_default"]
+	for key in early:
+		check(World.has_story(key), "%s exists" % key)
+		for cls in ["guardian", "spellcaster"]:
+			for comp in ["", "bram", "odile"]:
+				for moth in [false, true]:
+					for gold in [0, 5000]:
+						game.new_game(cls, 31)
+						game.state["companion"] = comp
+						game.state["gold"] = gold
+						if moth:
+							game.set_flag("moth")
+						var n := World.pages(key, game.state).size()
+						check(n <= 4, "%s shows %d pages to %s with '%s' (moth %s, gold %d)" % [key, n, cls, comp, moth, gold])
+
+## Mote's scene keeps every clue that Callum's story and the ending need.
+func test_mote_keeps_the_clues() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		game.new_game(cls, 32)
+		var txt := _texts(World.pages("moth", game.state))
+		for clue in ["I am Mote", "keep old memories and turn them into light", "carry the lantern flames out to sea",
+				"somebody asked", "burned the memory of who asked", "their hand was warm", "old market road",
+				"my glow can open it"]:
+			check(txt.contains(clue), "%s: Mote's scene keeps '%s'" % [cls, clue])
+	var callum := _texts(World.STORY["ferryman"])
+	check(callum.contains("asked the moths to carry the lantern flames out"), "Callum answers who asked")
+	check(callum.contains("A warm hand. So it was you"), "Mote remembers the warm hand")
 
 ## The Bram route with the beacon ending: Bram speaks at the mill, the ledger,
 ## Callum and the ending, Odile never does, and each family whose memory the

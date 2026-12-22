@@ -1382,15 +1382,21 @@ func candle_near(cell: Vector2i) -> String:
 			return o["id"]
 	return ""
 
-## Names the candle `id` on the hint line once. Returns false when there is
-## no candle to name.
+## Names the candle `id` on the hint line once. A candle that the walk
+## passed early, and that is now far from the hero, is one the hero passed.
+## Returns false when there is no candle to name.
 func _name_candle(summary: String, id: String) -> bool:
 	if id == "" or Game.hint_shown("near_" + id):
 		return false
 	Game.mark_hint("near_" + id)
 	var house: String = World.FAMILIES.get(id, {}).get("house", "")
 	var where := (" on the %s steps" % house) if house != "" else ""
-	_say(summary, "A blue candle burns%s, close by. Tap it to see a memory." % where)
+	var p: Vector2i = World.object_by_id(id)["pos"]
+	var hero := Game.hero_pos()
+	if absi(p.x - hero.x) <= CANDLE_NOTICE and absi(p.y - hero.y) <= CANDLE_NOTICE:
+		_say(summary, "A blue candle burns%s, close by. Tap it to see a memory." % where)
+	else:
+		_say(summary, "You passed a blue candle%s. Tap it to see a memory." % where)
 	return true
 
 ## The number of candle memories seen, of all the candles on the map.

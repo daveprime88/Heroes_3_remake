@@ -1396,6 +1396,19 @@ func test_a_walk_past_a_candle_names_it_once() -> void:
 	eq(adv.candle_near(Vector2i(31, 8)), "", "a named candle is not named again")
 	eq(adv.candle_near(Vector2i(30, 11)), "candle_quill", "a candle not yet named still can be")
 
+## A long walk that passes a candle early and ends far from it says that the
+## hero passed the candle, not that it is close by.
+func test_a_candle_passed_early_is_not_called_close() -> void:
+	await _harbour(Vector2i(31, 5))
+	var goal := Vector2i(31, 13)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(4)
+	var end: Vector2i = game.hero_pos()
+	check(absi(end.x - 29) > adv.CANDLE_NOTICE or absi(end.y - 9) > adv.CANDLE_NOTICE, "the walk ends far from the Morrow candle, at %s" % end)
+	check(adv._info.text.contains("You passed a blue candle on the Morrow steps"), "the hint line: " + adv._info.text)
+	check(not adv._info.text.contains("close by"), "not close by: " + adv._info.text)
+
 ## A walk that ends at guards never names a candle. The fight comes first,
 ## and the candle is still to be named.
 func test_a_candle_is_never_named_at_a_fight() -> void:

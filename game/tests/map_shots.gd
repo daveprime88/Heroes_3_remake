@@ -7,12 +7,15 @@ extends Node
 ##   Godot --path . --resolution 1600x720 --audio-driver Dummy \
 ##     --rendering-method gl_compatibility --script res://tests/map_shots_main.gd \
 ##     -- --out=/tmp/map_shots
+## Add --only=reach-day for only the reach outline and the change of day.
 ## It never writes a save, and it builds only the adventure screen.
 ## `map_shots_main.gd` starts it once the autoloads exist.
 
 const Adventure := preload("res://ui/adventure.gd")
 
 var out := "user://map_shots"
+## With --only=reach-day, only today's reach and the change of day.
+var only := ""
 var game: Node
 var holder: Control
 var adv: Control
@@ -21,6 +24,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			out = arg.substr(6)
+		if arg.begins_with("--only="):
+			only = arg.substr(7)
 	DirAccess.make_dir_recursive_absolute(out)
 	OS.low_processor_usage_mode = false
 	game = get_node("/root/Game")
@@ -63,6 +68,10 @@ func _run() -> void:
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(holder)
 	var t0 := Time.get_ticks_msec()
+	if only == "reach-day":
+		await _reach_and_day()
+		Sound.release_and_quit()
+		return
 
 	# Day one: the castle, the first candle (the objective) and the meadow.
 	await _scene("spellcaster", World.START, func(): pass)
@@ -151,4 +160,59 @@ func _run() -> void:
 		draw_total += adv.map.draw_usec
 		frames += 1
 	print("mean frame: %.2f ms over %d frames, map _draw() %.2f ms" % [(Time.get_ticks_usec() - t1) / 1000.0 / frames, frames, draw_total / 1000.0 / frames])
+	print("reach search on the open map: %.2f ms" % (adv.map.reach_usec / 1000.0))
+	await _reach_and_day()
 	Sound.release_and_quit()
+
+## Today's reach at full and low moves, beside the fog and with a way shown,
+## and moments of the change of day. Names carry the window width.
+func _reach_and_day() -> void:
+	var w := int(get_viewport().get_visible_rect().size.x)
+	var tag := "%d_" % w
+	await _scene("guardian", World.START, func(): pass)
+	adv.day_change_scale = 1.0
+	await shot(tag + "30_reach_full_moves")
+	await _scene("guardian", World.START, func(): game.state["hero"]["mp"] = 9)
+	await shot(tag + "31_reach_low_moves")
+	await _scene("guardian", Vector2i(12, 10), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 1
+		game.state["companion"] = "bram"
+		game.set_flag("bridge_mended")
+		_reveal([Vector2i(9, 10), Vector2i(15, 8)]))
+	await shot(tag + "32_reach_beside_fog_water_and_guards")
+	await _scene("spellcaster", Vector2i(10, 16), func(): game.set_flag("moth"))
+	for cell in [Vector2i(8, 19), Vector2i(7, 18), Vector2i(12, 18)]:
+		if game.passable(cell):
+			adv.map._tap(adv.map._o(cell) + Vector2(36, 36))
+			break
+	await shot(tag + "33_reach_with_a_way_shown", 0.3)
+
+	# The night before a new week, with the steward building and hiring.
+	await _scene("guardian", World.START, func():
+		game.state["day"] = 7
+		game.state["town"]["last_day"] = 7
+		game.state["mines"] = 1
+		game.state["town"]["auto_build"] = true
+		game.state["town"]["auto_recruit"] = true
+		game.state["hero"]["mp"] = 4)
+	Sound.reduced_motion = false
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var dc: Control = adv._day_change
+	dc.set_process(false)
+	for moment in [[0.2, "40_day_dusk"], [0.75, "41_day_title_and_report"], [1.2, "42_day_morning"], [1.38, "43_day_morning_late"]]:
+		dc.advance(moment[0] - dc.t)
+		await shot(tag + moment[1], 0.15)
+	dc.finish()
+	await shot(tag + "44_day_after", 0.4)
+	Sound.reduced_motion = true
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	dc = adv._day_change
+	dc.set_process(false)
+	dc.advance(0.3)
+	await shot(tag + "45_day_reduced_motion", 0.15)
+	dc.finish()
+	Sound.reduced_motion = false
+	print("reach search at the start: %.2f ms" % (adv.map.reach_usec / 1000.0))

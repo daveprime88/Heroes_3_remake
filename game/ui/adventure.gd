@@ -18,6 +18,7 @@ signal day_ended(news: Array)
 const Minimap := preload("res://ui/minimap.gd")
 const Journey := preload("res://ui/journey.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
+const DayChange := preload("res://ui/day_change.gd")
 
 ## Sidebar width limits. The sidebar takes about a fifth of the screen.
 const PANEL_MIN := 300.0
@@ -34,6 +35,8 @@ var minimap: Control
 var journey: Dictionary = {}
 ## Seconds per step while walking. Tests set 0 to walk without waiting.
 var walk_step_time := -1.0
+## Multiplies the length of the change of day. Tests set 0 to skip it.
+var day_change_scale := 1.0
 
 var _side: PanelContainer
 var _top: PanelContainer
@@ -80,6 +83,11 @@ var _panel_w := PANEL_MAX
 var _since_side := 0.0
 var _seen := ""
 var _portrait_key := ""
+## The change of day while it shows, and the moves the Moves bar shows until
+## morning fills it. A negative value shows the hero's moves.
+var _day_change: Control
+var _moves_shown := -1.0
+var _moves_fill: Tween
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -389,6 +397,7 @@ func _layout() -> void:
 # --- Refresh -------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	map.set_reach_wanted(not day_changing() and not _overlay_open())
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
@@ -446,7 +455,8 @@ func _refresh() -> void:
 	var to_week := 7 - ((day - 1) % 7)
 	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
 	_income.text = "+%s a day" % _thousands(income)
-	_set_bar(_moves_bar, int(h["mp"]), int(st["max_mp"]), "Moves %d / %d" % [int(h["mp"]), int(st["max_mp"])])
+	var mp := int(h["mp"]) if _moves_shown < 0.0 else int(round(_moves_shown))
+	_set_bar(_moves_bar, mp, int(st["max_mp"]), "Moves %d / %d" % [mp, int(st["max_mp"])])
 	_set_bar(_mana_bar, int(h["mana"]), int(st["max_mana"]), "Mana %d / %d" % [int(h["mana"]), int(st["max_mana"])])
 	_army_strip.queue_redraw()
 	_refresh_companions()
@@ -630,7 +640,7 @@ func _preview_text(what: String) -> String:
 # --- Day -------------------------------------------------------------------
 
 func _end_day() -> void:
-	if map.walking or _busy:
+	if map.walking or _busy or day_changing():
 		return
 	# Ending a day with moves left needs a second tap, so a mis-tap cannot waste a day.
 	if int(Game.state["hero"]["mp"]) > 6 and not _end_day_armed:
@@ -649,12 +659,66 @@ func _end_day() -> void:
 	_info.text = (tail + "\n" if tail != "" else "") + summary
 	_refresh()
 
-## Ends the day once. Returns the news as one line.
-func _rest() -> String:
+## Ends the day once and shows the change of day. A night on a journey is
+## `short`. Returns the news as one line.
+func _rest(short: bool = false) -> String:
 	Sound.sfx("turn")
+	var mp_before := int(Game.state["hero"]["mp"])
+	var growth := Town.weekly_growth(Game.state["town"])
+	if day_change_scale > 0.0:
+		_moves_shown = mp_before
 	var news := Game.end_day()
 	day_ended.emit(news)
+	_show_day_change(news, growth, short)
 	return Journey.news_summary(news, int(Game.state["day"]))
+
+# --- Change of day -------------------------------------------------------------
+
+## True while the change of day covers the screen.
+func day_changing() -> bool:
+	return _day_change != null and is_instance_valid(_day_change) and not _day_change.is_over()
+
+## Android Back waits while the day changes, so it cannot open the menu over it.
+func handle_back() -> bool:
+	return day_changing()
+
+func _show_day_change(news: Array, growth: Dictionary, short: bool) -> void:
+	if day_change_scale <= 0.0:
+		return
+	var day := int(Game.state["day"])
+	var dc: Control = DayChange.new()
+	dc.setup(day, DayChange.report(news, growth), (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
+	dc.morning.connect(_fill_moves)
+	dc.finished.connect(_on_day_changed)
+	_day_change = dc
+	add_child(dc)
+	map.set_reach_wanted(false)
+	_refresh()
+
+## Morning fills the Moves bar from last night's moves to full.
+func _fill_moves(seconds: float) -> void:
+	if _moves_fill:
+		_moves_fill.kill()
+	if seconds <= 0.0 or Sound.reduced_motion or not is_inside_tree():
+		_moves_shown = -1.0
+		_refresh()
+		return
+	_moves_fill = create_tween()
+	_moves_fill.tween_method(func(v: float):
+		_moves_shown = v
+		_refresh(), _moves_shown, float(Game.state["hero"]["mp"]), seconds * 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+func _on_day_changed() -> void:
+	if _moves_fill:
+		_moves_fill.kill()
+	_moves_shown = -1.0
+	_day_change = null
+	_refresh()
+
+## Returns once the change of day has ended, or at once when none shows.
+func _day_changed() -> void:
+	if day_changing():
+		await _day_change.finished
 
 # --- Journeys ----------------------------------------------------------------
 
@@ -773,12 +837,13 @@ func cancel_journey() -> void:
 ## the goal today, it walks. Otherwise it ends the day once and walks the next
 ## day's part. It stops and explains when the way closed or became longer.
 func walk_on() -> void:
-	if journey.is_empty() or map.walking or _busy or _overlay_open():
+	if journey.is_empty() or map.walking or _busy or _overlay_open() or day_changing():
 		return
 	_busy = true
 	var summary := ""
 	if not _detour and not _can_walk_today():
-		summary = _rest()
+		summary = _rest(true)
+		await _day_changed()
 	_relabel()
 	var r := Journey.reassess(Game, journey)
 	var label: String = journey["label"]
@@ -856,7 +921,7 @@ func _show_route(found: Dictionary) -> void:
 ## The map asks for a walk after the second tap. A walk that cannot finish
 ## today becomes a journey, so its destination survives the rest.
 func _walk(path: Array, costs: Array, target: Dictionary) -> void:
-	if map.walking or _busy:
+	if map.walking or _busy or day_changing():
 		return
 	var goal := Journey.goal_of(path, target)
 	journey = {"goal": goal, "target_id": String(target.get("id", "")),

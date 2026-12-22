@@ -94,6 +94,8 @@ var _btn_auto: Button
 var _btn_speed: Button
 var _spell_popup: Control
 var _result_shown := false
+## The objective chip for a battle with a stack to protect. Null otherwise.
+var _objective: Label
 
 func setup(b: Battle, obj_id: String) -> void:
 	battle = b
@@ -112,7 +114,8 @@ func _ready() -> void:
 	fx.setup_ambient(terrain)
 	for s in battle.stacks:
 		disp[s["id"]] = {"pos": _px(s["pos"]), "count": s["start_count"], "alpha": 1.0, "flash": 0.0, "white": 0.0,
-			"off": Vector2.ZERO, "lift": 0.0, "face": _rest_face(s), "squash": 0.0, "rot": 0.0, "sink": 0.0, "bump": 0.0}
+			"off": Vector2.ZERO, "lift": 0.0, "face": _rest_face(s), "squash": 0.0, "rot": 0.0, "sink": 0.0, "bump": 0.0,
+			"ward": s["ward"]}
 	# Stacks that the replay already moved, killed or changed appear in their saved state.
 	_sync_all()
 	_ev_i = battle.events.size()
@@ -139,6 +142,8 @@ func _build_ui() -> void:
 	_order_row = UI.hbox(6)
 	_order_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_order_row)
+	if battle.protect_type != "":
+		top.add_child(_build_objective())
 	_round_label = UI.label("", 18, UI.INK)
 	_round_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_outline(_round_label)
@@ -207,6 +212,46 @@ func _build_ui() -> void:
 	_log_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_log_panel.visible = false
 	add_child(_log_panel)
+
+## The stack the player must keep alive, its count and its ward, in the top bar.
+func _build_objective() -> Control:
+	var chip := PanelContainer.new()
+	var st := UI.panel_box(Color(0.1, 0.16, 0.26, 0.92))
+	st.shadow_size = 0
+	st.border_color = UI.GOLD
+	st.set_border_width_all(2)
+	st.content_margin_left = 6
+	st.content_margin_right = 10
+	st.content_margin_top = 2
+	st.content_margin_bottom = 2
+	chip.add_theme_stylebox_override("panel", st)
+	var row := UI.hbox(6)
+	row.add_child(UI.troop_icon(battle.protect_type, 34))
+	_objective = UI.label("", 17, UI.INK)
+	_objective.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(_objective)
+	chip.add_child(row)
+	return chip
+
+## Reads the shown counts and wards, not the rules' final state, so a loss
+## appears when its blow lands and the ward fades with the shown round.
+func _update_objective() -> void:
+	if _objective == null or disp.is_empty():
+		return
+	var count := 0
+	var start := 0
+	var ward := 0
+	for s in battle.stacks:
+		if s["side"] == "player" and s["type"] == battle.protect_type:
+			count += int(disp[s["id"]]["count"])
+			start += int(s["start_count"])
+			ward = maxi(ward, int(disp[s["id"]]["ward"]))
+	var shield: String = "Ward: %d %s" % [ward, "round" if ward == 1 else "rounds"] if ward > 0 else "No ward"
+	var txt := "Keep moths alive: %d/%d · %s" % [count, start, shield]
+	if _objective.text != txt:
+		_objective.text = txt
+		_objective.add_theme_color_override("font_color", UI.INK if ward > 0 else Color(1.0, 0.7, 0.45))
 
 func _toggle_log() -> void:
 	_log_panel.visible = not _log_panel.visible
@@ -336,6 +381,7 @@ func _process(delta: float) -> void:
 		d["flash"] = maxf(0.0, d["flash"] - delta * 3.0)
 		d["white"] = maxf(0.0, d["white"] - delta * 7.0)
 		d["bump"] = maxf(0.0, d["bump"] - delta * 4.0)
+	_update_objective()
 	_hero_cast = maxf(0.0, _hero_cast - delta * 1.6 * _speed())
 	if fx.shake > 0.0 and not Sound.reduced_motion:
 		_so = Vector2(sin(_time * 93.0), cos(_time * 71.0)) * fx.shake
@@ -368,13 +414,23 @@ func _play_next() -> void:
 	_anim = create_tween()
 	match e["t"]:
 		"round":
+			# The same countdown as Battle._new_round(), for the shown ward.
+			for id in disp:
+				if e["n"] > 1 and disp[id]["ward"] > 0:
+					disp[id]["ward"] -= 1
 			_banner = "Round %d" % e["n"]
 			_banner_t = 0.7 / sp
 			_anim.tween_interval(0.35 / sp)
 		"turn":
 			_acting_id = e["id"]
 			_refresh_hud(e["id"])
-			if battle.stack_by_id(e["id"])["side"] == "enemy":
+			var who := battle.stack_by_id(e["id"])
+			var shown := Creatures.group_text(who["type"], disp[e["id"]]["count"])
+			if who["side"] == "enemy":
+				_info.text = "Enemy turn: %s. Tap to skip to your turn." % shown
+			elif battle.auto_player:
+				_info.text = "Quick combat: %s. Tap to skip to the result." % shown
+			if who["side"] == "enemy":
 				Sound.sfx("turn")
 				_anim.tween_interval(0.12 / sp)
 			else:
@@ -655,6 +711,8 @@ func _animate_spell(e: Dictionary, sp: float, reduced: bool) -> void:
 			_float(disp[e["target"]]["pos"], "Mended", UI.GREEN)
 		elif spell in ["ward", "haste", "glimmer"]:
 			_float(disp[e["target"]]["pos"], Creatures.SPELLS[spell]["name"], UI.BLUE)
+			if spell == "ward":
+				disp[e["target"]]["ward"] = 2
 	if reduced:
 		for id in ids:
 			fx.add("glow", _chest(id), 0.45, Color(tint, 0.9), R * 0.9)
@@ -789,6 +847,7 @@ func _sync_all() -> void:
 		d["rot"] = 0.0
 		d["sink"] = 0.0
 		d["face"] = _rest_face(s)
+		d["ward"] = s["ward"]
 
 # --- Commands ------------------------------------------------------------
 
@@ -992,21 +1051,22 @@ func _open_spells() -> void:
 		var cell := UI.vbox(4)
 		cell.custom_minimum_size = Vector2(370, 0)
 		var b := UI.button("%s  (%d)" % [info["name"], info["cost"]], func(): _pick_spell(sp))
-		b.disabled = not battle.can_cast(sp)
+		var has_target := battle.spell_has_target(sp)
+		b.disabled = not battle.can_cast(sp) or not has_target
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		cell.add_child(b)
 		var amount := Creatures.spell_amount(sp, int(battle.hero["power"]))
 		var t := String(info["text"]).split(" Outside battle")[0]
 		if amount > 0:
 			t += " Now: %d." % amount
+		if not has_target:
+			t += " Every stack is at full strength." if sp == "mend" else " No stack can take it now."
 		var l := UI.label(t, 16, UI.DIM, true)
 		l.custom_minimum_size.x = 360
 		cell.add_child(l)
 		grid.add_child(cell)
 	col.add_child(grid)
-	col.add_child(UI.button("Close", func():
-		_spell_popup.queue_free()
-		_spell_popup = null))
+	col.add_child(UI.button("Close", _close_spells))
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, minf(520.0, size.y - 120.0))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1023,68 +1083,123 @@ func _fit_spellbook(scroll: ScrollContainer, col: Control) -> void:
 	var need := col.get_combined_minimum_size()
 	scroll.custom_minimum_size = Vector2(need.x, minf(need.y, size.y - 120.0))
 
+func _close_spells() -> void:
+	if _spell_popup:
+		_spell_popup.queue_free()
+		_spell_popup = null
+
 func _pick_spell(sp: String) -> void:
-	_spell_popup.queue_free()
-	_spell_popup = null
+	_close_spells()
 	_clear_selection()
 	var info: Dictionary = Creatures.SPELLS[sp]
-	if info["target"] == "all_enemies":
-		_command({"t": "spell", "spell": sp, "target": -1})
-		return
 	spell_mode = sp
+	if info["target"] == "all_enemies":
+		_forecast_all_enemies(sp)
+		return
 	_info.text = "%s: tap %s." % [info["name"], "an enemy stack" if info["target"] == "enemy" else "one of your stacks"]
 
-## The same test the rules apply in Battle._cast(), for highlighting targets.
+## Shows what a spell on every enemy stack would do, before the player commits.
+## A tap on any enemy casts it. Back cancels.
+func _forecast_all_enemies(sp: String) -> void:
+	var info: Dictionary = Creatures.SPELLS[sp]
+	var hits := battle.spell_forecast(sp, -1)
+	var multi := []
+	var fall := 0
+	var wiped := 0
+	var dmg_lo := 999999
+	var dmg_hi := 0
+	for h in hits:
+		multi.append({"target": h["id"], "text": _spell_hit_label(h), "color": UI.RED})
+		fall += int(h["kills"])
+		wiped += 1 if h["count"] == 0 else 0
+		dmg_lo = mini(dmg_lo, h["dmg"])
+		dmg_hi = maxi(dmg_hi, h["dmg"])
+	_pv = {"multi": multi}
+	var who: String = "all %d enemy stacks" % hits.size() if hits.size() > 1 else "the last enemy stack"
+	var dmg: String = ("%d damage each" % dmg_hi) if dmg_lo == dmg_hi else ("%s damage" % _range(dmg_lo, dmg_hi))
+	var result := "None fall."
+	if wiped == hits.size():
+		result = "Every enemy falls."
+	elif fall > 0:
+		result = "%d %s." % [fall, "creature falls" if fall == 1 else "creatures fall"]
+	_info.text = "%s costs %d of %d mana and hits %s for %s. %s Tap any enemy to cast." % [
+		info["name"], info["cost"], int(battle.hero["mana"]), who, dmg, result]
+
+## The short label over one stack that a damage spell would hit.
+func _spell_hit_label(h: Dictionary) -> String:
+	if h["count"] == 0:
+		return "Defeated"
+	if h["kills"] > 0:
+		return "Kills %d" % h["kills"]
+	return "%d dmg" % h["dmg"]
+
+## True if a spell aims at the enemy side.
+func _spell_hits_enemies(sp: String) -> bool:
+	return Creatures.SPELLS[sp]["target"] in ["enemy", "all_enemies"]
+
+## The rules' own target test, for highlighting. A spell on every enemy stack
+## takes a tap on any living enemy as its confirmation.
 func _spell_target_ok(sp: String, st: Dictionary) -> bool:
 	if st.is_empty() or not battle.alive(st):
 		return false
-	var want := "enemy" if Creatures.SPELLS[sp]["target"] == "enemy" else "player"
-	return st["side"] == want
+	if Creatures.SPELLS[sp]["target"] == "all_enemies":
+		return st["side"] == "enemy"
+	return battle.spell_target_ok(sp, st["id"])
 
 func _tap_spell(st: Dictionary) -> void:
 	var info: Dictionary = Creatures.SPELLS[spell_mode]
-	var want := "enemy" if info["target"] == "enemy" else "player"
 	if not _spell_target_ok(spell_mode, st):
-		_info.text = "%s needs %s." % [info["name"], "an enemy stack" if want == "enemy" else "one of your stacks"]
+		if spell_mode == "mend" and not st.is_empty() and st["side"] == "player":
+			_info.text = "%s %s unhurt. Mend needs a wounded stack." % [_name(st), "is" if st["count"] == 1 else "are"]
+		else:
+			_info.text = "%s needs %s." % [info["name"], "an enemy stack" if _spell_hits_enemies(spell_mode) else "one of your stacks"]
 		return
-	if sel_target == st["id"]:
+	if info["target"] == "all_enemies" or sel_target == st["id"]:
 		var sp := spell_mode
 		_command({"t": "spell", "spell": sp, "target": st["id"]})
 		return
 	sel_target = st["id"]
-	var amount := Creatures.spell_amount(spell_mode, int(battle.hero["power"]))
 	var txt := "Cast %s on %s" % [info["name"], _name(st)]
 	var label: String = info["name"]
 	var color := UI.BLUE
 	if spell_mode == "ember":
-		var dmg := amount / 2 if Creatures.has_trait(st["type"], "ward") else amount
-		var k := battle.kills_for(st, dmg)
-		txt += ": kills %d" % k
-		label = "Defeated" if k >= st["count"] else ("Kills %d" % k if k > 0 else "%d dmg" % dmg)
+		var h: Dictionary = battle.spell_forecast("ember", st["id"])[0]
+		txt += ": %d damage, %s" % [h["dmg"], "all fall" if h["count"] == 0 else "kills %d" % h["kills"]]
+		label = _spell_hit_label(h)
 		color = UI.RED
 	elif spell_mode == "mend":
-		# The same arithmetic as Battle._cast() for Mend.
-		var hp: int = Creatures.t(st["type"])["hp"]
-		var total := mini(int(st["start_count"]) * hp, battle.total_hp(st) + amount)
-		var back := int(ceil(float(total) / hp)) - int(st["count"])
-		if total == battle.total_hp(st):
-			txt += ": it is already at full strength"
-			label = "Full strength"
-		elif back > 0:
-			txt += ": %d stand again" % back
-			label = "+%d" % back
-		else:
-			label = "Heals"
+		var gain := battle.mend_result(st)
+		txt += ": restores %d health" % gain["heal"]
+		label = "Heals %d" % gain["heal"]
+		if gain["back"] > 0:
+			txt += ", %d %s again" % [gain["back"], "stands" if gain["back"] == 1 else "stand"]
+			label = "+%d" % gain["back"]
 		color = UI.GREEN
 	txt += ". Tap again to cast."
 	_info.text = txt
 	_pv = {"target": st["id"], "text": label, "color": color}
 
+## Android Back. Closes the spellbook or the log, or cancels a chosen target, a
+## spell forecast or an armed Quick combat. It never gives an order. Returns
+## false when there is nothing to close.
+func handle_back() -> bool:
+	if _spell_popup:
+		_close_spells()
+		return true
+	if _log_panel.visible:
+		_toggle_log()
+		return true
+	if spell_mode != "" or sel_kind != "" or sel_target >= 0 or _auto_armed:
+		_clear_selection()
+		_refresh_hud()
+		return true
+	return false
+
 func _range(a: int, b: int) -> String:
 	return str(a) if a == b else "%d–%d" % [a, b]
 
 func _name(s: Dictionary) -> String:
-	return "%d %s" % [s["count"], Creatures.t(s["type"])["name"]]
+	return Creatures.group_text(s["type"], s["count"])
 
 func _describe(s: Dictionary) -> String:
 	var t := Creatures.t(s["type"])
@@ -1097,10 +1212,12 @@ func _describe(s: Dictionary) -> String:
 func _refresh_hud(active_override: int = -1) -> void:
 	for c in _order_row.get_children():
 		c.queue_free()
-	var ids := battle.upcoming(9)
+	# The objective chip takes the room of two turn-order slots.
+	var slots := 7 if _objective else 9
+	var ids := battle.upcoming(slots)
 	if active_override >= 0 and (ids.is_empty() or ids[0] != active_override):
 		ids.push_front(active_override)
-	for i in range(mini(ids.size(), 9)):
+	for i in range(mini(ids.size(), slots)):
 		var s := battle.stack_by_id(ids[i])
 		var box := PanelContainer.new()
 		var st := UI.panel_box(Color(0.16, 0.22, 0.34) if s["side"] == "player" else Color(0.34, 0.14, 0.14))
@@ -1131,7 +1248,7 @@ func _refresh_hud(active_override: int = -1) -> void:
 		_btn_spell.disabled = battle.hero_cast_round == battle.round_no or battle.hero["spells"].is_empty()
 		if sel_kind == "" and spell_mode == "":
 			var hint := "Shoot an enemy, or move." if battle.can_shoot(a) else "Tap an enemy to attack, or a glowing hex to move."
-			_info.text = "%s acts. %s" % [_name(a), hint]
+			_info.text = "Your turn: %s. %s" % [_name(a), hint]
 	var lines := battle.log_lines.slice(-2)
 	_log_label.text = "  ·  ".join(lines)
 
@@ -1408,7 +1525,7 @@ func _draw_stack(s: Dictionary, act: Dictionary, can: bool, att_ok: Dictionary) 
 		draw_polyline(FX.ellipse(feet, R * 0.74, R * 0.26, 28, true), ring, 2.5, true)
 	if can and spell_mode != "":
 		if _spell_target_ok(spell_mode, s):
-			var sc := Color(0.75, 0.6, 1.0) if Creatures.SPELLS[spell_mode]["target"] == "enemy" else Color(0.55, 1.0, 0.7)
+			var sc := Color(0.75, 0.6, 1.0) if _spell_hits_enemies(spell_mode) else Color(0.55, 1.0, 0.7)
 			draw_polyline(FX.ellipse(feet, R * 0.76, R * 0.27, 28, true), Color(sc, 0.5 + 0.4 * pulse), 3.0, true)
 		else:
 			dim = 0.55
@@ -1416,7 +1533,7 @@ func _draw_stack(s: Dictionary, act: Dictionary, can: bool, att_ok: Dictionary) 
 		draw_polyline(FX.ellipse(feet, R * 0.72, R * 0.25, 28, true), Color(1.0, 0.42, 0.32, 0.35 + 0.3 * pulse), 2.5, true)
 	if id == sel_target and can:
 		var tc := UI.RED
-		if spell_mode != "" and Creatures.SPELLS[spell_mode]["target"] != "enemy":
+		if spell_mode != "" and not _spell_hits_enemies(spell_mode):
 			tc = UI.GREEN
 		draw_polyline(FX.ellipse(feet, R * 0.8, R * 0.29, 28, true), Color(0, 0, 0, 0.5), 7.0, true)
 		draw_polyline(FX.ellipse(feet, R * 0.8, R * 0.29, 28, true), tc, 4.0, true)
@@ -1486,19 +1603,32 @@ func _draw_count(s: Dictionary, d: Dictionary, c: Vector2) -> void:
 func _draw_preview_labels(_act: Dictionary) -> void:
 	if _pv.is_empty():
 		return
-	var t := battle.stack_by_id(_pv["target"])
-	if t.is_empty() or not battle.alive(t):
-		return
 	var font := get_theme_default_font()
-	var react: String = _pv.get("react", "")
-	var feet := _feet(t["id"])
-	var top := feet.y - _sprite_size(t["type"]).y - 16.0
+	if _pv.has("multi"):
+		# One smaller label per stack. A label near the top bar stays just under
+		# the bar: below the feet it would cover the label of the stack beneath.
+		for m in _pv["multi"]:
+			_labels_over(font, m["target"], [[m["text"], m["color"], 18]], true)
+		return
 	var lines := [[_pv["text"], _pv["color"], 22]]
+	var react: String = _pv.get("react", "")
 	if react != "":
 		lines.append([react, Color(1.0, 0.7, 0.4), 17])
+	_labels_over(font, _pv["target"], lines)
+
+## Draws `lines` of [text, colour, size] over a stack. Near the top bar they move
+## under its feet, or with `clamp_top` stay over it just below the bar.
+func _labels_over(font: Font, id: int, lines: Array, clamp_top := false) -> void:
+	var t := battle.stack_by_id(id)
+	if t.is_empty() or not battle.alive(t):
+		return
+	var feet := _feet(t["id"])
+	var top := feet.y - _sprite_size(t["type"]).y - 16.0
 	var y := top
 	var step := -32.0
-	if top - 32.0 * (lines.size() - 1) < 96.0:
+	if clamp_top:
+		y = maxf(top, 84.0)
+	elif top - 32.0 * (lines.size() - 1) < 96.0:
 		y = feet.y + 40.0
 		step = 32.0
 	for l in lines:
@@ -1610,5 +1740,5 @@ func _losses_text(d: Dictionary) -> String:
 		return "none"
 	var parts := []
 	for t in d:
-		parts.append("%d %s" % [d[t], Creatures.t(t)["name"]])
+		parts.append(Creatures.group_text(t, d[t]))
 	return ", ".join(parts)

@@ -145,3 +145,123 @@ func test_morale_gives_at_most_one_bonus_action_per_round() -> void:
 	b.apply({"t": "move", "to": [cell.x + 1, cell.y]})
 	rallies = b.events.filter(func(e): return e["t"] == "morale")
 	eq(rallies.size(), 1, "still one rally in round 1")
+
+## Log lines with `verb` between two stack names, such as "shoot" or "attacks".
+func _attack_lines(b: Battle, verb: String) -> Array:
+	return b.log_lines.filter(func(l): return String(l).contains(" %s " % verb))
+
+## A player reads "6 Briar Scouts shoot 2 Coal Sprites", the size of each
+## stack before the shot lands, never the survivors' count of zero.
+func test_log_names_each_stack_by_its_count_before_the_hit() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "briar_scout", "count": 6}], "enemy": [{"type": "coal_sprite", "count": 2}],
+		"hero": {}, "seed": 4, "obstacles": 0})
+	b.start()
+	check(b.apply({"t": "shoot", "target": 1}), "the scouts may shoot")
+	var hit: Dictionary = b.events.filter(func(e): return e["t"] == "attack")[0]
+	var line: String = _attack_lines(b, "shoot")[0]
+	check(line.begins_with("6 Briar Scouts shoot 2 Coal Sprites for %d damage." % hit["dmg"]), "shot line: " + line)
+	var tail := "Both fall." if hit["count"] == 0 else ("1 falls, 1 remains." if hit["kills"] == 1 else "None fall.")
+	check(line.ends_with(tail), "casualties after the shot: " + line)
+	for l in b.log_lines:
+		check(not String(l).contains(" 0 "), "no line names an empty stack: " + l)
+
+## One creature reads as one: "1 Hillrunner attacks", and the stack that
+## strikes back is named by the count that survived the first blow.
+func test_single_creatures_and_retaliation_read_naturally() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "hillrunner", "count": 1}], "enemy": [{"type": "reed_drake", "count": 3}],
+		"hero": {}, "seed": 3, "obstacles": 0})
+	b.stacks[0]["pos"] = Vector2i(4, 3)
+	b.stacks[1]["pos"] = Vector2i(5, 3)
+	b.round_no = 1
+	b.active_id = 0
+	check(b.apply({"t": "attack", "target": 1, "from": [4, 3]}), "the rider may attack")
+	var melee: String = _attack_lines(b, "attacks")[0]
+	check(melee.begins_with("1 Hillrunner attacks 3 Reed Drakes for "), "melee line: " + melee)
+	var hit: Dictionary = b.events.filter(func(e): return e["t"] == "attack" and e["kind"] == "melee")[0]
+	var back_lines := b.log_lines.filter(func(l): return String(l).contains("back at"))
+	if hit["count"] > 0:
+		var who := Creatures.group_text("reed_drake", hit["count"])
+		var verb := "strikes back at" if hit["count"] == 1 else "strike back at"
+		eq(back_lines.size(), 1, "one retaliation line")
+		check(String(back_lines[0]).begins_with("%s %s 1 Hillrunner for " % [who, verb]), "retaliation line: " + str(back_lines))
+		var ret: Dictionary = b.events.filter(func(e): return e["t"] == "attack" and e["kind"] == "retaliate")[0]
+		check(String(back_lines[0]).ends_with("It falls." if ret["kills"] == 1 else "It survives."), "one rider falls or survives: " + str(back_lines))
+
+## A lucky blow says so at the start of its line and keeps the same grammar.
+func test_lucky_strike_line_explains_the_double_damage() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "briar_scout", "count": 1}], "enemy": [{"type": "fog_wisp", "count": 30}],
+		"hero": {"luck": 13}, "seed": 5, "obstacles": 0})
+	b.start()
+	check(b.apply({"t": "shoot", "target": 1}), "the scout may shoot")
+	var line: String = _attack_lines(b, "shoots")[0]
+	check(line.begins_with("Lucky strike! Double damage. 1 Briar Scout shoots 30 Fog Wisps for "), "lucky line: " + line)
+
+## Starfall's log names each stack before the stars land, as in "Starfall
+## hits 6 Fog Wisps for 16 damage. 2 fall, 4 remain."
+func test_spell_log_names_each_stack_before_the_damage() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 10}], "enemy": [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 1}],
+		"hero": {"power": 2, "mana": 20, "spells": ["starfall"]}, "seed": 2, "obstacles": 0})
+	b.start()
+	check(b.apply({"t": "spell", "spell": "starfall", "target": -1}), "Starfall is legal")
+	check(b.log_lines.has("Starfall hits 6 Fog Wisps for 16 damage. 2 fall, 4 remain."), "line for the large stack: " + str(b.log_lines))
+	check(b.log_lines.has("Starfall hits 1 Fog Wisp for 16 damage. It falls."), "line for the single wisp: " + str(b.log_lines))
+
+## The forecast that the battle screen shows before Starfall commits matches
+## what the spell then does to every enemy stack.
+func test_spell_forecast_matches_the_cast() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 10}],
+		"enemy": [{"type": "fog_wisp", "count": 9}, {"type": "storm_spirit", "count": 2}, {"type": "coal_sprite", "count": 1}],
+		"hero": {"power": 3, "mana": 20, "spells": ["starfall"]}, "seed": 2, "obstacles": 0})
+	b.start()
+	var forecast := b.spell_forecast("starfall", -1)
+	eq(forecast.size(), 3, "every enemy stack is in the forecast")
+	b.apply({"t": "spell", "spell": "starfall", "target": -1})
+	for f in forecast:
+		eq(b.stack_by_id(f["id"])["count"], f["count"], "stack %d after Starfall" % f["id"])
+
+## Mend on a stack that has lost nothing would spend 4 mana and the hero's
+## spell for the round on nothing, so the rules refuse it and record nothing.
+func test_mend_refuses_an_unhurt_stack() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 10}], "enemy": [{"type": "fog_wisp", "count": 6}],
+		"hero": {"power": 1, "mana": 20, "spells": ["mend"]}, "seed": 2, "obstacles": 0})
+	b.start()
+	check(not b.spell_has_target("mend"), "no stack needs Mend")
+	check(not b.apply({"t": "spell", "spell": "mend", "target": 0}), "Mend on an unhurt stack")
+	eq(int(b.hero["mana"]), 20, "mana after the refused Mend")
+	eq(b.commands.size(), 0, "a refused spell leaves no command to replay")
+	b.stacks[0]["count"] = 7
+	check(b.spell_has_target("mend"), "a wounded stack needs Mend")
+	check(b.apply({"t": "spell", "spell": "mend", "target": 0}), "Mend on a wounded stack")
+	eq(b.stacks[0]["count"], 10, "guards after Mend")
+	check(b.log_lines.has("Mend restores 22 health to 7 Quay Guards. 3 stand again."), "Mend line: " + str(b.log_lines))
+
+## A stack that fell has left its hex, and another stack may stand there now.
+## Mend never raises it, so two stacks can never share a hex.
+func test_mend_cannot_raise_a_fallen_stack() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 4}],
+		"enemy": [{"type": "fog_wisp", "count": 6}], "hero": {"power": 3, "mana": 20, "spells": ["mend"]}, "seed": 2, "obstacles": 0})
+	b.start()
+	var scout: Dictionary = b.stacks[1]
+	scout["count"] = 0
+	b.stacks[2]["pos"] = scout["pos"]
+	check(not b.spell_target_ok("mend", 1), "a fallen stack is not a Mend target")
+	check(not b.apply({"t": "spell", "spell": "mend", "target": 1}), "Mend on a fallen stack")
+	eq(scout["count"], 0, "the scouts stay fallen")
+	var cells := {}
+	for s in b.side_alive("player") + b.side_alive("enemy"):
+		check(not cells.has(s["pos"]), "two stacks share hex %s" % s["pos"])
+		cells[s["pos"]] = true
+
+## Plural names come from one helper that every screen can share.
+func test_group_text_uses_the_right_number() -> void:
+	eq(Creatures.group_text("fog_wisp", 1), "1 Fog Wisp", "one wisp")
+	eq(Creatures.group_text("fog_wisp", 6), "6 Fog Wisps", "six wisps")
+	eq(Creatures.group_text("moth_swarm", 1), "1 Lantern Moth", "one moth")
+	eq(Creatures.group_text("moth_swarm", 20), "20 Lantern Moths", "twenty moths")

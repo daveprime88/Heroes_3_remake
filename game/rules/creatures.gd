@@ -13,6 +13,7 @@ extends RefCounted
 #           slow = a hit lowers the target's speed by 2 for one round.
 #           ward = takes half damage from spells.
 #           drain = recovers health equal to half the damage it deals.
+#   one, many: names for one creature and for several, where "name" plus "s" is wrong.
 const TYPES := {
 	"quay_guard": {"name": "Quay Guard", "tier": 1, "hp": 10, "atk": 4, "def": 6, "dmin": 2, "dmax": 3,
 		"speed": 4, "shots": 0, "traits": ["steadfast"], "side": "player", "cost": 60,
@@ -26,7 +27,7 @@ const TYPES := {
 	"bell_warden": {"name": "Bell Warden", "tier": 4, "hp": 40, "atk": 9, "def": 11, "dmin": 6, "dmax": 9,
 		"speed": 3, "shots": 0, "traits": ["steadfast", "ward"], "side": "player", "cost": 420,
 		"blurb": "Slow bronze sentinel. Spells only half hurt it."},
-	"moth_swarm": {"name": "Lantern Moths", "tier": 2, "hp": 8, "atk": 3, "def": 6, "dmin": 1, "dmax": 2,
+	"moth_swarm": {"name": "Lantern Moths", "one": "Lantern Moth", "many": "Lantern Moths", "tier": 2, "hp": 8, "atk": 3, "def": 6, "dmin": 1, "dmax": 2,
 		"speed": 7, "shots": 0, "traits": ["flyer"], "side": "player", "cost": 0,
 		"blurb": "Gentle moths that carry the lantern flames. Keep them alive."},
 
@@ -67,6 +68,17 @@ const SPELLS := {
 
 static func t(type_key: String) -> Dictionary:
 	return TYPES[type_key]
+
+## The creature name for a group of `count`: "Fog Wisp" for one, "Fog Wisps" otherwise.
+static func group_name(type_key: String, count: int) -> String:
+	var t: Dictionary = TYPES[type_key]
+	if count == 1:
+		return t.get("one", t["name"])
+	return t.get("many", t["name"] + "s")
+
+## A count with its name, such as "1 Fog Wisp" or "6 Fog Wisps".
+static func group_text(type_key: String, count: int) -> String:
+	return "%d %s" % [count, group_name(type_key, count)]
 
 static func has_trait(type_key: String, trait_name: String) -> bool:
 	return trait_name in TYPES[type_key]["traits"]

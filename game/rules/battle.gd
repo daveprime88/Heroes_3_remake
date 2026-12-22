@@ -289,13 +289,13 @@ func apply(cmd: Dictionary) -> bool:
 			if not waited_this_round.has(s["id"]):
 				waited_this_round[s["id"]] = true
 				waited.push_front(s["id"])
-				_log("%s waits." % _name(s))
+				_log("%s %s." % [_who(s), _agree(s["count"], "waits", "wait")])
 				events.append({"t": "wait", "id": s["id"]})
 				active_id = -1
 				ok = true
 		"defend":
 			s["defending"] = true
-			_log("%s braces and will take 30%% less damage." % _name(s))
+			_log("%s %s and will take 30%% less damage." % [_who(s), _agree(s["count"], "braces", "brace")])
 			events.append({"t": "defend", "id": s["id"]})
 			_end_turn(s, false)
 			ok = true
@@ -327,20 +327,66 @@ func can_cast(spell: String) -> bool:
 		return false
 	return int(hero["mana"]) >= int(Creatures.SPELLS[spell]["cost"])
 
+## True if `spell` may target stack `target_id`. A spell for all enemies ignores
+## the target. Every targeted spell needs a living stack, so Mend cannot raise a
+## stack whose hex another stack may now hold, and Mend needs a wounded stack.
+func spell_target_ok(spell: String, target_id: int) -> bool:
+	var target := stack_by_id(target_id)
+	match Creatures.SPELLS[spell]["target"]:
+		"all_enemies", "none":
+			return true
+		"enemy":
+			return alive(target) and target["side"] == "enemy"
+		"ally":
+			if not alive(target) or target["side"] != "player":
+				return false
+			return spell != "mend" or mend_result(target)["heal"] > 0
+	return false
+
+## True if the hero could cast `spell` now and some stack is a legal target.
+func spell_has_target(spell: String) -> bool:
+	if Creatures.SPELLS[spell]["target"] in ["all_enemies", "none"]:
+		return true
+	for s in stacks:
+		if spell_target_ok(spell, s["id"]):
+			return true
+	return false
+
+## Health that Mend would restore to `s` and the creatures that would stand again.
+func mend_result(s: Dictionary) -> Dictionary:
+	var hp: int = Creatures.t(s["type"])["hp"]
+	var amount := Creatures.spell_amount("mend", int(hero["power"]))
+	var total := mini(int(s["start_count"]) * hp, total_hp(s) + amount)
+	return {"heal": total - total_hp(s), "back": int(ceil(float(total) / hp)) - int(s["count"])}
+
+## The exact result of a damage spell before it is cast, one entry per stack hit:
+## {id, before, dmg, kills, count}. Spell damage has no random part.
+func spell_forecast(spell: String, target_id: int) -> Array:
+	var amount := Creatures.spell_amount(spell, int(hero["power"]))
+	var targets := []
+	match spell:
+		"ember":
+			if spell_target_ok(spell, target_id):
+				targets.append(stack_by_id(target_id))
+		"starfall":
+			targets = side_alive("enemy")
+	var out := []
+	for t in targets:
+		var dmg := _spell_damage_amount(t, amount)
+		var k := kills_for(t, dmg)
+		out.append({"id": t["id"], "before": t["count"], "dmg": dmg, "kills": k, "count": t["count"] - k})
+	return out
+
+func _spell_damage_amount(target: Dictionary, amount: int) -> int:
+	if Creatures.has_trait(target["type"], "ward"):
+		return int(amount / 2.0)
+	return amount
+
 func _cast(spell: String, target_id: int) -> bool:
-	if not can_cast(spell):
+	if not can_cast(spell) or not spell_target_ok(spell, target_id):
 		return false
 	var info: Dictionary = Creatures.SPELLS[spell]
 	var target := stack_by_id(target_id)
-	match info["target"]:
-		"enemy":
-			if not alive(target) or target["side"] != "enemy":
-				return false
-		"ally":
-			if target.is_empty() or target["side"] != "player":
-				return false
-			if spell != "mend" and not alive(target):
-				return false
 	hero["mana"] = int(hero["mana"]) - int(info["cost"])
 	hero_cast_round = round_no
 	var power := int(hero["power"])
@@ -349,37 +395,40 @@ func _cast(spell: String, target_id: int) -> bool:
 	match spell:
 		"glimmer":
 			target["marked"] = true
-			_log("Glimmer marks %s. The next allied attack ignores its defence." % _name(target))
+			_log("Glimmer marks %s. The next allied attack ignores %s defence." % [_who(target), _agree(target["count"], "its", "their")])
 		"ember":
-			ev["hits"].append(_spell_damage(target, amount))
+			ev["hits"].append(_spell_damage(info["name"], target, amount))
 		"starfall":
 			for e in side_alive("enemy"):
-				ev["hits"].append(_spell_damage(e, amount))
+				ev["hits"].append(_spell_damage(info["name"], e, amount))
 		"mend":
+			var who := _who(target)
+			var gain := mend_result(target)
 			var hp: int = Creatures.t(target["type"])["hp"]
-			var cap: int = target["start_count"] * hp
-			var before: int = target["count"]
-			var total := mini(cap, total_hp(target) + amount)
+			var total: int = total_hp(target) + int(gain["heal"])
 			target["count"] = int(ceil(float(total) / hp))
 			target["top_hp"] = total - (target["count"] - 1) * hp
-			_log("Mend restores %s. %d creatures stand again." % [_name(target), target["count"] - before])
+			var line := "Mend restores %d health to %s." % [gain["heal"], who]
+			if gain["back"] > 0:
+				line += " %d %s again." % [gain["back"], _agree(gain["back"], "stands", "stand")]
+			_log(line)
 			ev["count"] = target["count"]
 		"ward":
 			target["ward"] = 2
-			_log("Lantern Ward shields %s for 2 rounds." % _name(target))
+			_log("Lantern Ward shields %s for 2 rounds." % _who(target))
 		"haste":
 			target["haste"] = 2
-			_log("Tailwind speeds %s for 2 rounds." % _name(target))
+			_log("Tailwind speeds %s for 2 rounds." % _who(target))
 	events.append(ev)
 	_check_outcome()
 	return true
 
-func _spell_damage(target: Dictionary, amount: int) -> Dictionary:
-	var dmg := amount
-	if Creatures.has_trait(target["type"], "ward"):
-		dmg = int(dmg / 2.0)
+func _spell_damage(spell_name: String, target: Dictionary, amount: int) -> Dictionary:
+	var dmg := _spell_damage_amount(target, amount)
+	var before: int = target["count"]
+	var who := _who(target)
 	var k := _apply_damage_to(target, dmg)
-	_log("%s takes %d damage. %d perish." % [_name(target), dmg, k])
+	_log("%s hits %s for %d damage. %s" % [spell_name, who, dmg, _casualties(before, k)])
 	if not alive(target):
 		events.append({"t": "death", "id": target["id"]})
 	return {"id": target["id"], "dmg": dmg, "kills": k, "count": target["count"]}
@@ -414,6 +463,11 @@ func _shoot(att: Dictionary, def: Dictionary) -> void:
 	_strike(att, def, "ranged")
 
 func _strike(att: Dictionary, def: Dictionary, kind: String) -> void:
+	# The log names both stacks by their counts before this blow lands.
+	var actor := _who(att)
+	var att_before: int = att["count"]
+	var target := _who(def)
+	var def_before: int = def["count"]
 	var dr := damage_range(att, def, kind)
 	var dmg := rng.randi_range(dr.x, dr.y)
 	var lucky := false
@@ -436,20 +490,20 @@ func _strike(att: Dictionary, def: Dictionary, kind: String) -> void:
 		drained = att["count"] - before
 	if Creatures.has_trait(att["type"], "slow") and alive(def):
 		def["slowed"] = 2
-	var verb: String = {"melee": "attacks", "ranged": "shoots", "retaliate": "strikes back at"}[kind]
-	var line := "%s %s %s: %d damage, %d perish." % [_name(att), verb, _name(def), dmg, kills]
+	var verbs: Array = {"melee": ["attacks", "attack"], "ranged": ["shoots", "shoot"],
+		"retaliate": ["strikes back at", "strike back at"]}[kind]
+	var line := "%s %s %s for %d damage. %s" % [actor, _agree(att_before, verbs[0], verbs[1]), target, dmg, _casualties(def_before, kills)]
 	if lucky:
-		line = "Lucky strike! " + line
+		line = "Lucky strike! Double damage. " + line
 	if pierced:
-		line += " Glimmer pierced its armour."
+		line += " Glimmer pierced %s armour." % _agree(def_before, "its", "their")
 	if drained > 0:
-		line += " %d return to the swarm." % drained
+		line += " %d %s to the swarm." % [drained, _agree(drained, "returns", "return")]
 	_log(line)
 	events.append({"t": "attack", "id": att["id"], "target": def["id"], "kind": kind,
 		"dmg": dmg, "kills": kills, "lucky": lucky, "count": def["count"], "self_count": att["count"]})
 	if not alive(def):
 		events.append({"t": "death", "id": def["id"]})
-		_log("%s is defeated." % Creatures.t(def["type"])["name"])
 	_check_outcome()
 
 # --- Turn flow -----------------------------------------------------------
@@ -513,7 +567,7 @@ func _end_turn(s: Dictionary, may_rally: bool) -> void:
 		if bonus_used.get(s["id"], 0) != round_no:
 			if rng.randf() < MORALE_CHANCE_PER_POINT * int(hero["morale"]):
 				bonus_used[s["id"]] = round_no
-				_log("High morale! %s acts again." % _name(s))
+				_log("High morale! %s %s again." % [_who(s), _agree(s["count"], "acts", "act")])
 				events.append({"t": "morale", "id": s["id"]})
 				events.append({"t": "turn", "id": s["id"]})
 				return
@@ -618,7 +672,7 @@ func _ai_turn(s: Dictionary) -> void:
 				goal_cell = c
 	if goal_cell == s["pos"]:
 		s["defending"] = true
-		_log("%s holds its ground." % _name(s))
+		_log("%s %s ground." % [_who(s), _agree(s["count"], "holds its", "hold their")])
 		events.append({"t": "defend", "id": s["id"]})
 	else:
 		_do_move(s, goal_cell)
@@ -682,8 +736,23 @@ func survivors() -> Array:
 			out.append({"type": s["type"], "count": s["count"]})
 	return out
 
-func _name(s: Dictionary) -> String:
-	return "%d %s" % [s["count"], Creatures.t(s["type"])["name"]]
+## The stack as the log names it, by its current count.
+func _who(s: Dictionary) -> String:
+	return Creatures.group_text(s["type"], s["count"])
+
+## `one` for a count of 1, `many` otherwise, so a verb agrees with its stack.
+static func _agree(count: int, one: String, many: String) -> String:
+	return one if count == 1 else many
+
+## What a hit did to a stack of `before` creatures, as one short sentence.
+static func _casualties(before: int, kills: int) -> String:
+	if kills <= 0:
+		return "It survives." if before == 1 else "None fall."
+	if kills >= before:
+		if before <= 2:
+			return "It falls." if before == 1 else "Both fall."
+		return "All %d fall." % before
+	return "%d %s, %d %s." % [kills, _agree(kills, "falls", "fall"), before - kills, _agree(before - kills, "remains", "remain")]
 
 func _log(line: String) -> void:
 	log_lines.append(line)

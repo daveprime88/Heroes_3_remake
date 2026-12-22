@@ -141,3 +141,132 @@ func test_screen_plays_a_battle_to_the_end() -> void:
 	for s in bs.battle.stacks:
 		eq(bs.disp[s["id"]]["count"], s["count"], "shown count of stack %d" % s["id"])
 	_close(bs)
+
+## Plays recorded events one at a time until an enemy stack's turn starts,
+## the way the tweens would if the screen had frames.
+func _play_until_enemy_turn(bs: Control) -> void:
+	while bs._ev_i < bs.battle.events.size():
+		var e: Dictionary = bs.battle.events[bs._ev_i]
+		if bs._anim:
+			bs._anim.kill()
+		bs._play_next()
+		if e["t"] == "turn" and bs.battle.stack_by_id(e["id"])["side"] == "enemy":
+			return
+
+## The hint line says whose turn it is: "Your turn: 10 Quay Guards." when the
+## player decides, and "Enemy turn: ..." while an enemy stack acts.
+func test_hint_says_whose_turn_it_is() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}]))
+	check(bs._info.text.begins_with("Your turn: 10 Quay Guards."), "player's turn hint: " + bs._info.text)
+	bs._command({"t": "defend"})
+	_play_until_enemy_turn(bs)
+	check(bs._info.text.begins_with("Enemy turn: 6 Fog Wisps."), "enemy's turn hint: " + bs._info.text)
+	_close(bs)
+
+## Choosing Starfall in the spellbook casts nothing. It shows the mana cost
+## and the exact losses over every enemy stack, and a tap on an enemy casts.
+func test_starfall_forecasts_before_it_commits() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 1}])
+	var bs := _screen(data)
+	bs._open_spells()
+	bs._pick_spell("starfall")
+	eq(bs.battle.commands.size(), 0, "commands after choosing Starfall")
+	eq(int(bs.battle.hero["mana"]), 30, "mana after choosing Starfall")
+	check(bs._info.text.begins_with("Starfall costs 9 of 30 mana and hits all 2 enemy stacks for 16 damage each. 3 creatures fall."),
+		"forecast hint: " + bs._info.text)
+	var labels := {}
+	for m in bs._pv["multi"]:
+		labels[m["target"]] = m["text"]
+	eq(labels, {1: "Kills 2", 2: "Defeated"}, "labels over the enemy stacks")
+	_tap(bs, bs._px(bs.battle.stack_by_id(0)["pos"]))
+	eq(bs.battle.commands.size(), 0, "a tap on an ally does not cast Starfall")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	eq(bs.battle.commands.size(), 1, "a tap on an enemy casts Starfall")
+	eq(bs.battle.commands[0]["spell"], "starfall", "the cast spell")
+	_close(bs)
+
+## Android Back closes the spellbook, then the log, then cancels a spell that
+## waits for a target. It never casts or spends mana, and it reports false
+## when there is nothing left to close.
+func test_back_closes_overlays_and_cancels_targeting() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}]))
+	bs._open_spells()
+	check(bs._spell_popup != null, "the spellbook is open")
+	check(bs.handle_back(), "Back closes the spellbook")
+	check(bs._spell_popup == null, "the spellbook is closed")
+	bs._toggle_log()
+	check(bs.handle_back(), "Back closes the log")
+	check(not bs._log_panel.visible, "the log is closed")
+	bs._open_spells()
+	bs._pick_spell("starfall")
+	check(bs.handle_back(), "Back cancels the Starfall forecast")
+	eq(bs.spell_mode, "", "spell mode after Back")
+	eq(bs._pv, {}, "field labels after Back")
+	eq(bs.battle.commands.size(), 0, "commands after Back")
+	eq(int(bs.battle.hero["mana"]), 30, "mana after Back")
+	check(bs._info.text.begins_with("Your turn:"), "the turn hint returns: " + bs._info.text)
+	check(not bs.handle_back(), "Back has nothing left to close")
+	_close(bs)
+
+## Mend is greyed out in the spellbook while every stack is unhurt, and a tap
+## on an unhurt stack explains why instead of selecting it.
+func test_mend_ignores_unhurt_stacks() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 6}], [{"type": "fog_wisp", "count": 6}])
+	var bs := _screen(data)
+	check(not bs.battle.spell_has_target("mend"), "no stack needs Mend")
+	bs.battle.stacks[1]["count"] = 4
+	bs.spell_mode = "mend"
+	var guards: Dictionary = bs.battle.stack_by_id(0)
+	_tap(bs, bs._px(guards["pos"]))
+	eq(bs.sel_target, -1, "an unhurt stack is not selected")
+	check(bs._info.text.contains("unhurt"), "hint for an unhurt stack: " + bs._info.text)
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	eq(bs.sel_target, 1, "the wounded scouts are selected")
+	eq(bs._pv["text"], "+2", "label for two scouts that stand again")
+	_close(bs)
+
+## At the breakwater the top bar shows the moths' count and how long their
+## ward lasts, and warns when the ward has faded.
+func test_moth_objective_shows_count_and_ward() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}, {"type": "moth_swarm", "count": 20}], [{"type": "fog_wisp", "count": 6}])
+	data["protect"] = "moth_swarm"
+	var bs := _screen(data)
+	check(bs._objective != null, "the screen has an objective")
+	bs._update_objective()
+	eq(bs._objective.text, "Keep moths alive: 20/20 · Ward: 4 rounds", "objective at the start")
+	bs.disp[1]["ward"] = 0
+	bs.disp[1]["count"] = 13
+	bs._update_objective()
+	eq(bs._objective.text, "Keep moths alive: 13/20 · No ward", "objective after the ward fades")
+	_close(bs)
+
+## A battle without a stack to protect has no objective chip in the top bar.
+func test_plain_battle_has_no_objective() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}]))
+	check(bs._objective == null, "no objective in a plain battle")
+	_close(bs)
+
+## During playback the chip follows the rounds on screen, not the rules, which
+## may already be a round ahead. The shown ward drops when the round banner plays.
+func test_moth_ward_follows_the_shown_round() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}, {"type": "moth_swarm", "count": 20}], [{"type": "fog_wisp", "count": 6}])
+	data["protect"] = "moth_swarm"
+	var bs := _screen(data)
+	# The moths act first, then the wisps, then the guards. The guards' order starts round 2.
+	bs._command({"t": "defend"})
+	_finish(bs)
+	eq(bs.battle.round_no, 1, "round before the guards act")
+	bs._command({"t": "defend"})
+	eq(bs.battle.stack_by_id(1)["ward"], 3, "the rules' ward in round 2")
+	bs._update_objective()
+	check(bs._objective.text.ends_with("Ward: 4 rounds"), "objective before round 2 plays: " + bs._objective.text)
+	while bs._ev_i < bs.battle.events.size():
+		var e: Dictionary = bs.battle.events[bs._ev_i]
+		if bs._anim:
+			bs._anim.kill()
+		bs._play_next()
+		if e["t"] == "round":
+			break
+	bs._update_objective()
+	check(bs._objective.text.ends_with("Ward: 3 rounds"), "objective after the round banner: " + bs._objective.text)
+	_close(bs)

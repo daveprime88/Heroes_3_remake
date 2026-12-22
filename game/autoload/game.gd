@@ -264,6 +264,24 @@ static func _check_state(s, in_checkpoint := false) -> String:
 			return "hero." + k
 	if not hero.get("skills_taught") is Dictionary:
 		return "hero.skills_taught"
+	# The rules look up each name below without a default.
+	if not s["companion"] in ["", "bram", "odile"]:
+		return "companion"
+	if not s["ending"] in ["", "beacon", "flotilla"]:
+		return "ending"
+	for p in hero["picks"]:
+		if not p is Dictionary or not _is_number(p.get("level")) or not p.get("offers") is Array \
+				or not Progression.UPGRADES.has(p.get("pick")):
+			return "hero.picks"
+	for a in hero["artifacts"]:
+		if not Progression.ARTIFACTS.has(a):
+			return "hero.artifacts"
+	for sp in hero["learned"]:
+		if not Creatures.SPELLS.has(sp):
+			return "hero.learned"
+	for k in hero["skills_taught"]:
+		if not k in Progression.SKILL_KEYS or not _is_number(hero["skills_taught"][k]):
+			return "hero.skills_taught"
 	var pos = hero.get("pos")
 	if not pos is Array or pos.size() != 2 or not _is_number(pos[0]) or not _is_number(pos[1]):
 		return "hero.pos"
@@ -294,6 +312,9 @@ static func _check_state(s, in_checkpoint := false) -> String:
 	for k in ["spells", "news"]:
 		if not town.get(k) is Array:
 			return "town." + k
+	for sp in town["spells"]:
+		if not Creatures.SPELLS.has(sp):
+			return "town.spells"
 	for k in ["reserve", "last_day"]:
 		if not _is_number(town.get(k)):
 			return "town." + k
@@ -308,6 +329,14 @@ static func _check_state(s, in_checkpoint := false) -> String:
 		if not battle.get("setup") is Dictionary or not battle.get("commands") is Array \
 				or not battle.get("checkpoint") is String:
 			return "battle"
+		var setup: Dictionary = battle["setup"]
+		if not setup.get("object_id") is String or World.object_by_id(setup["object_id"]).is_empty() \
+				or not setup.get("player") is Array or not setup.get("enemy") is Array \
+				or not setup.get("hero") is Dictionary:
+			return "battle.setup"
+		for unit in setup["player"] + setup["enemy"]:
+			if not unit is Dictionary or not Creatures.TYPES.has(unit.get("type")) or not _whole(unit.get("count")):
+				return "battle.setup"
 		# A defeat restores the checkpoint, so it must load as well as the save.
 		if not in_checkpoint:
 			var json := JSON.new()

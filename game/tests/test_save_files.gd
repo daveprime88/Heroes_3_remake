@@ -275,6 +275,16 @@ func test_a_save_with_the_wrong_shape_is_not_loaded() -> void:
 		"a short fog map": func(s): s["explored"] = "AAAA",
 		"a cut battle checkpoint": func(s): s["battle"] = {"setup": {}, "commands": [], "checkpoint": "{\"day\""},
 		"a checkpoint without a hero": func(s): s["battle"] = {"setup": {}, "commands": [], "checkpoint": "{\"day\": 1}"},
+		"an unknown companion": func(s): s["companion"] = "nobody",
+		"an unknown ending": func(s): s["ending"] = "moon",
+		"an unknown artifact": func(s): s["hero"]["artifacts"] = ["ring"],
+		"an unknown learned spell": func(s): s["hero"]["learned"] = ["fly"],
+		"an unknown town spell": func(s): s["town"]["spells"] = ["fly"],
+		"a level pick without a choice": func(s): s["hero"]["picks"] = [{"level": 2}],
+		"an unknown level pick": func(s): s["hero"]["picks"] = [{"level": 2, "offers": ["attack", "wings"], "pick": "wings"}],
+		"an unknown taught skill": func(s): s["hero"]["skills_taught"] = {"juggling": 1},
+		"a battle without a setup": func(s): s["battle"] = {"setup": {}, "commands": [], "checkpoint": good},
+		"a battle at an unknown place": func(s): s["battle"] = {"setup": {"object_id": "moon", "player": [], "enemy": [], "hero": {}}, "commands": [], "checkpoint": good},
 	}
 	for name in edits:
 		var s: Dictionary = GameScript._from_json(JSON.parse_string(good))
@@ -296,6 +306,37 @@ func test_a_save_with_the_wrong_shape_is_not_loaded() -> void:
 		eq(_read(h.save_path + ".corrupt"), bad[name], name + ": the file is kept")
 		eq(_messages, [GameScript.MSG_UNREADABLE], name + ": messages without a backup")
 		_done()
+
+## Every companion, ending, artifact, spell, level pick and taught skill that
+## the game can write passes the check, so no real save is turned away.
+func test_every_name_the_game_writes_passes_the_check() -> void:
+	var src := _game("names_source")
+	src.save_enabled = false
+	src.new_game("guardian", 7)
+	var s: Dictionary = src.state
+	s["hero"]["artifacts"] = Progression.ARTIFACTS.keys()
+	s["hero"]["learned"] = Creatures.SPELLS.keys()
+	s["town"]["spells"] = Creatures.SPELLS.keys()
+	s["hero"]["picks"] = []
+	for key in Progression.UPGRADES:
+		s["hero"]["picks"].append({"level": 2, "offers": [key, "attack"], "pick": key})
+	for k in Progression.SKILL_KEYS:
+		s["hero"]["skills_taught"][k] = 1
+	for companion in ["", "bram", "odile"]:
+		for ending in ["", "beacon", "flotilla"]:
+			s["companion"] = companion
+			s["ending"] = ending
+			var loaded: Dictionary = GameScript._from_json(JSON.parse_string(src.snapshot()))
+			eq(GameScript._check_state(loaded), "", "companion '%s', ending '%s'" % [companion, ending])
+	for o in World.OBJECTS:
+		if o.has("army"):
+			s["battle"] = {}
+			var b: Battle = src.begin_battle(o["id"])
+			b.apply({"t": "defend"})
+			src.record_command({"t": "defend"})
+			var loaded: Dictionary = GameScript._from_json(JSON.parse_string(src.snapshot()))
+			eq(GameScript._check_state(loaded), "", "a battle at " + o["id"])
+	_done()
 
 ## A bug that breaks the game in memory must not overwrite a good save. The
 ## save is refused, the player sees one message, and Continue loads the last

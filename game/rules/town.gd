@@ -189,10 +189,11 @@ static func process_days(state: Dictionary, day: int) -> Array:
 			var nb := next_building(town)
 			var first := 0 if nb.is_empty() else recruits_when_built(town, nb["key"])
 			if not nb.is_empty() and build(state, nb["key"], true):
+				# The views keep only the first sentence of this line, so the
+				# new recruits go in that sentence.
 				var b: Dictionary = BUILDINGS[nb["key"]]
-				news.append("Hester built the %s. %s" % [b["name"], b["text"]])
-				if first > 0:
-					news.append("%s arrived at the %s." % [Creatures.group_text(b["unit"], first), b["name"]])
+				var came := ", and %s arrived" % Creatures.group_text(b["unit"], first) if first > 0 else ""
+				news.append("Hester built the %s%s. %s" % [b["name"], came, b["text"]])
 		if town["auto_recruit"]:
 			var bought := recruit_all(state, true)
 			for t in bought:

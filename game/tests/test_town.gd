@@ -1,6 +1,7 @@
 extends "res://tests/test_case.gd"
 
 const GameScript := preload("res://autoload/game.gd")
+const DayChange := preload("res://ui/day_change.gd")
 
 func _state(gold: int) -> Dictionary:
 	return {"gold": gold, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
@@ -308,8 +309,10 @@ func test_steward_dwelling_brings_its_first_recruits_once() -> void:
 	check(t["built"].has("briar"), "Hester built the Briar Range")
 	eq(int(s["gold"]), 1000 + Town.BASE_INCOME - 800, "gold after the build")
 	eq(t["pool"], {"quay_guard": 8, "briar_scout": 6}, "six scouts wait to be hired")
-	eq(news, ["Day 2: +500 gold.", "Hester built the Briar Range. +6 Briar Scouts each week.",
-		"6 Briar Scouts arrived at the Briar Range."], "the morning news")
+	eq(news, ["Day 2: +500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived. +6 Briar Scouts each week."],
+		"the morning news")
+	eq(DayChange.report(news, {}), ["You earned 500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived."],
+		"the morning report keeps the recruits")
 	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
 	var snap := JSON.stringify(loaded)
 	eq(Town.process_days(s, 2), [], "no news on a second pass")
@@ -320,7 +323,10 @@ func test_steward_dwelling_brings_its_first_recruits_once() -> void:
 	s["gold"] = 2000
 	news = Town.process_days(s, 3)
 	check(t["built"].has("stables"), "Hester built the Hill Stables")
-	check("4 Hillrunners arrived at the Hill Stables." in news, "the news names the Hillrunners: " + str(news))
+	check(news.has("Hester built the Hill Stables, and 4 Hillrunners arrived. +4 Hillrunners each week."), "the news names the Hillrunners: " + str(news))
+	s["gold"] = 3000
+	news = Town.process_days(s, 4)
+	check(news.size() > 1 and String(news[1]).begins_with("Hester built the Anchor Forge. "), "a building without troops keeps the old news: " + str(news))
 	eq(int(t["pool"]["hillrunner"]), 0, "Hester hired them the same morning")
 	eq(int(t["garrison"]["hillrunner"]), 4, "the Hillrunners wait in the garrison")
 

@@ -136,6 +136,13 @@ func _press(prefix: String, read := 1.3, linger := 0.13) -> void:
 		_check(false, "missing " + prefix)
 		await _hold(2.0)
 		return
+	# Story choices take taps only after a delay in wall-clock time. A movie
+	# runs faster than real time, so wait here without drawing extra frames.
+	for i in 10:
+		if button.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			break
+		OS.delay_msec(200)
+		await process_frame
 	_log(prefix)
 	await _tap(button.get_global_rect().get_center(), linger)
 	await _hold(read)

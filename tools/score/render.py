@@ -30,6 +30,8 @@ import numpy as np  # noqa: E402
 import engine  # noqa: E402
 
 MUSIC = ["title", "map", "town", "battle"]
+# The other map areas, in the order the hero reaches them.
+MUSIC += ["map_2", "map_3"]
 ENDINGS = ["beacon", "flotilla"]
 # Both endings ship together, so a lower Vorbis quality keeps the pair under 3 MiB.
 ENDING_QUALITY = 0.5

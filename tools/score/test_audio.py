@@ -51,6 +51,12 @@ UNPITCHED = {"bass_drum"}
 # Every looping track: the four scene tracks and the two endings.
 LOOPS = MUSIC + ENDINGS
 
+# The extra tracks of each mode. They share one level trim in
+# game/autoload/sound.gd with the mode's first track.
+FAMILIES = {
+    "map": ["map_2", "map_3"],
+}
+
 
 def read(name: str) -> tuple[np.ndarray, int]:
     x, sr = sf.read(AUDIO / name, dtype="float64", always_2d=True)
@@ -95,6 +101,20 @@ class MusicFiles(unittest.TestCase):
                 self.assertEqual(int((np.abs(x) >= 0.999).sum()), 0)
                 self.assertLessEqual(engine.true_peak_db(x), -1.0)
                 self.assertTrue(-20.0 <= engine.loudness(x) <= -16.0)
+
+    def test_each_extra_track_matches_the_loudness_of_its_mode(self):
+        """Each extra track of a mode is within 0.5 LUFS of the mode's first track.
+
+        The game plays all tracks of a mode with one level trim, so a change
+        of area or of lanterns must not change the music's level.
+        """
+        for first, extras in FAMILIES.items():
+            x, _ = read(f"{first}.ogg")
+            target = engine.loudness(x)
+            for name in extras:
+                with self.subTest(name):
+                    y, _ = read(f"{name}.ogg")
+                    self.assertLessEqual(abs(engine.loudness(y) - target), 0.5)
 
     def test_loop_seam_is_no_larger_than_an_ordinary_step(self):
         """The jump from the last sample to the loop start is smaller than a normal step in the music.

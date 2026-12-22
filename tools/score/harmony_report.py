@@ -1,6 +1,6 @@
 """List long notes that are not in the chord under them, for a composer to review.
 
-Usage: python -B harmony_report.py [title map town battle beacon flotilla]
+Usage: python -B harmony_report.py [title map map_2 map_3 town battle beacon flotilla]
 
 A note is listed when it starts on a beat (on a dotted-quarter pulse in the
 6/8 map track), lasts a beat or more and is not a tone of the written chord.
@@ -21,7 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from notation import chord_at, name  # noqa: E402
 
 PULSE = {"title": 1.0, "map": 1.5, "town": 1.0, "battle": 1.0, "beacon": 1.0, "flotilla": 1.0}
+PULSE |= {"map_2": 1.5, "map_3": 1.5}
 BAR = {"title": 4, "map": 3, "town": 3, "battle": 4, "beacon": 4, "flotilla": 4}
+BAR |= {"map_2": 3, "map_3": 3}
 
 
 def main() -> None:

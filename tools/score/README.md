@@ -8,6 +8,8 @@ This folder holds the source for every music track and sound effect in `game/ass
 | --- | --- | --- |
 | `title.ogg` | 107.0 s, loops | "Lanterns over Saltmere". D major, 72 bpm, full orchestra. Mist, the theme on flute, a build as cellos and horns take it over, the full theme for the whole orchestra with trumpets and timpani, a B minor fog section, then a fade back to the start. |
 | `map.ogg` | 87.4 s, loops | "Roads in the Starry Fog". G major, 6/8, strings, woodwinds and horns. A walking tune on clarinet, the tune on violins over a cello counter-line, an E minor fog section for oboe, then the tune on violins and clarinet with a flute descant and horns. The arc stays gentle, because this track plays longest. |
+| `map_2.ogg` | 94.5 s, loops | "Millwheel and Marsh". C major, 6/8, 84 bpm, led by strings. A wide walking tune on violins over cellos that roll in eighth notes, an answer phrase on both violin sections with a viola counter-line, an A minor marsh section with the tune on cellos and violas, then the walking tune on the violins and violas in octaves with horns. |
+| `map_3.ogg` | 96.3 s, loops | "The Tide Road Home". D major, 6/8, 90 bpm, led by strings. Waves of eighth notes that rise and fall over two bars, the tide theme on second violins and violas, then on first violins, a B minor open-water tune on cellos and violas, and the theme on violins in octaves with horns. |
 | `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4, strings, woodwinds and horns. Horn over a pizzicato waltz, the tune on cellos and violas, a D minor duet for oboe and clarinet that the strings take over, then the tune on violins with a flute descant and a horn counter-line. Mid-register, to leave room for interface sounds. |
 | `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm, full orchestra. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, the violins and woodwinds in octaves, a heroic F major turn, a rising build and a tutti with piccolo, brass, cymbals and snare. |
 | `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a swell of choir, tremolo strings, horns and soft trombones onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horns and bassoon. Then the homecoming reprise loops. |
@@ -34,6 +36,18 @@ The player chooses one of two endings after the third lantern. Its track plays u
 
 The opening and the loop are mixed separately, and `engine.join_opening` joins them. The loop's reverb tail folds onto bar 7. The opening's last 0.6 s crossfades into a copy of the loop's last 0.6 s. The first pass therefore reaches bar 7 through the same audio as every repeat, so the loop start sounds the same both times. This only works because each opening ends on D major, the chord that also ends the loop.
 
+## The map tracks
+
+Each map track belongs to one part of the map, and the game's music code chooses the track for the area that the hero is in. All three tracks are in 6/8 and use the lantern motif, so they sound like one family. Each is normalised to -18.5 LUFS, so one level trim in `game/autoload/sound.gd` fits all three. Like the other scene tracks, both new tracks loop from `loop_offset=0.0`.
+
+| Track | Where it plays | Character |
+| --- | --- | --- |
+| `map.ogg` | The first area, around Saltmere and the market road. | G major, 99 bpm. The tune passes between clarinet, violins and oboe. |
+| `map_2.ogg` | The mill country and the marsh, in the middle of the adventure. | C major, 84 bpm. Slower and wider, over rolling cellos. The strings carry every tune. |
+| `map_3.ogg` | The tide road and the harbour, when the last lantern is near. | D major, the key of the title and the endings, 90 bpm. A slow sea swell. The strings carry every tune. |
+
+In the two new tracks, woodwinds and horns only double the strings or answer for one or two bars. Neither track uses celesta, glockenspiel or pizzicato, and the harp plays only the sweep before the fullest section. The violins, the violas and the cello part that carries tunes have a low-pass filter at 5 to 5.5 kHz, and the solo violin layer under the first violins is 3 dB quieter than in the other tracks. Both changes keep the top of the spectrum soft on a phone speaker.
+
 ## The lantern motif
 
 One motif ties the score together. In D major it is D A B, a rising fifth and then a sixth ("a light is lit"), followed by A G# A F# E. That second figure flutters through G sharp, the raised fourth of the key. The raised fourth gives the lydian colour that stands for the lantern moths. The full eight-bar theme is `LANTERN_THEME` in `pieces/common.py`.
@@ -42,6 +56,8 @@ One motif ties the score together. In D major it is D A B, a rising fifth and th
 | --- | --- |
 | Title | The first half of the theme on flute, the second half on cellos and horns, then the full theme on violins, flute and oboe, with horns and trumpets on the motif. The flutter returns on celesta between phrases. |
 | Map | Recast in 6/8 in G: G D E, then D C# D B. |
+| Map, mill and marsh | In C as a walking tune: C G A, then G F# G E. The marsh section is in A minor: A E F, then E D# E C. |
+| Map, tide road | In D in long notes: D A B, then A G# A F#. The horns call the rise D A B at the start and the end. |
 | Town | Recast as a waltz in F: F C D, then C B C A. |
 | Battle | In D minor: D A B flat, then A G# A F E. Its heroic section plays the original theme in F major. The build section climbs through the motif's first three notes on each chord. |
 | Endings | The beacon's bells ring D and then A, the motif's rising fifth, and its horns and bassoon play D A B. The flotilla's moths are the flutter, A G# A F# and D C# D B. The shared reprise plays the full theme in D, the first half on flute and the second half on cellos and horns, and its dawn tutti plays the motif in long notes. |
@@ -101,6 +117,7 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes and an optional detune in cents. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
+| `pieces/map_2.py`, `map_3.py` | The map tracks for the mill and marsh and for the tide road. Each docstring gives the form bar by bar. |
 | `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
 | `effects.py`, `synth.py` | The effects: orchestral stings and synthesised foley. |
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
@@ -117,6 +134,8 @@ Three techniques do most of the work against a mechanical sound. First, the sust
 ## Levels
 
 The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -20.5 and -17.9 LUFS for the beacon, and -22.4 and -17.6 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
+
+The map tracks for the mill and marsh and for the tide road are also normalised to -18.5 LUFS. Their integrated loudness is within 0.1 LUFS of `map.ogg`, and a test keeps it within 0.5 LUFS.
 
 Effects are set by role. The foley that repeats is soft filtered noise with no pitched body and a rounded attack of a few milliseconds: tap -36.3 LUFS, step -36.5, build -32.5 and defend -29.5. Turn is -27.5 LUFS and pickup -20.5. The occasional effects are louder: melee -25.3 LUFS with a -3.7 dBFS peak, and victory -15 LUFS. `finish()` in `effects.py` measures a file shorter than 0.45 s with a gating block of 90% of its length, as `analyse.py` does. In the game, `game/autoload/sound.gd` plays each effect 4.9 dB under its file and each sting 3.9 to 6.4 dB under. It plays step and turn at most four times a second and tap at most eight, and it varies the pitch and level of each repeat. Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
 
@@ -137,3 +156,5 @@ Nobody has listened to these files yet. The composer agents cannot hear audio an
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;
 - the loudness of effects against music at the game's default volumes (music 0.7, effects 0.8);
 - the ending openings on a phone speaker, in particular the beam swell in the beacon's bar 3 and the quiet first bar of the flotilla.
+- in `map_2.ogg`, whether the rolling cellos stay clear under the tune or blur, and whether the C major chord that holds over the loop point sounds natural;
+- in `map_3.ogg`, whether the waves sound like a sea swell or like busy arpeggios, and whether the cellos in their high register (bars 21-28) sound strained.

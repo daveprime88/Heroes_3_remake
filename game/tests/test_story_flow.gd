@@ -1018,18 +1018,34 @@ func _texts_in(node: Node, text: String) -> int:
 			n += 1
 	return n
 ## A save from before hints existed, already past the first day, still hears
-## about a candle whose memory is unseen. Recording that name keeps the
-## beginner hints shown.
+## about a candle whose memory is unseen. A walk past the candle names it on
+## the hint line. Recording that name keeps the beginner hints shown.
 func test_an_old_save_past_day_one_still_names_a_candle() -> void:
-	_new_save("guardian", 44)
+	_new_save("spellcaster", 44)
+	game.set_flag("moth")
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.state["guess"] = "callum"
+	game.set_flag("memory_candle_pell")
+	game.state["hero"]["pos"] = [31, 5]
+	game.state["hero"]["mp"] = 60
+	for cell in [Vector2i(31, 5), Vector2i(31, 8)]:
+		game._reveal_around(cell)
 	game.state.erase("hints")
 	game.state["day"] = 5
 	game.save()
-	check(not game.hint_shown("near_arden"), "the candle name is still to come")
+	check(not game.hint_shown("near_candle_morrow"), "the candle name is still to come")
 	check(game.hint_shown("town"), "the town hint counts as shown")
-	game.mark_hint("near_arden")
-	check(game.hint_shown("near_arden"), "the candle name is recorded")
-	var hints: Dictionary = _saved()["hints"]
+	await _continue_game()
+	var adv: Control = main.adventure
+	check(adv != null and _dialogue() == null, "the old save opens the map with no scene")
+	if adv == null:
+		return
+	await _walk_to(Vector2i(31, 8))
+	eq(game.hero_pos(), Vector2i(31, 8), "the walk reaches its end")
+	check(adv._info.text.contains("Morrow steps"), "the hint line names the candle: " + adv._info.text)
+	check(game.hint_shown("near_candle_morrow"), "the candle name is recorded")
+	var hints: Dictionary = _saved().get("hints", {})
 	for k in game.BEGINNER_HINTS:
 		check(hints.get(k, false), "the save keeps the %s hint as shown" % k)
 	check(game.hint_shown("town") and game.hint_shown("guard"), "the beginner hints stay shown")

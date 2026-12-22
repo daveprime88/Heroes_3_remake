@@ -671,3 +671,65 @@ func test_build_leaves_other_build_buttons_in_view() -> void:
 			eq(game.state["town"]["built"].size(), built, "%d: buildings after a second tap at once" % w)
 			eq(int(game.state["gold"]), gold, "%d: gold after a second tap at once" % w)
 		_close()
+
+## The morning switches and the reserve keep their place when a switch
+## changes the forecast beside them, so a second tap on the same spot turns
+## the same switch back.
+func test_steward_switches_stay_in_place() -> void:
+	for w in [1280, 1600]:
+		_fresh(5120)
+		var ts := _screen(true, false, w, 720)
+		for title in ["Auto-hire", "Auto-build"]:
+			for i in range(4):
+				await game.get_tree().process_frame
+			var before := _exact(ts, title + ": Off").get_global_rect()
+			var reserve := _exact(ts, "1000").get_global_rect()
+			_exact(ts, title + ": Off").pressed.emit()
+			for i in range(4):
+				await game.get_tree().process_frame
+			var after := _exact(ts, title + ": On").get_global_rect()
+			check(after.position.distance_to(before.position) < 1.0, "%d: %s moved from %s to %s" % [w, title, before.position, after.position])
+			check(_exact(ts, "1000").get_global_rect().position.distance_to(reserve.position) < 1.0, "%d: the reserve moved after %s" % [w, title])
+			_exact(ts, title + ": On").pressed.emit()
+		_close()
+
+## A swipe that starts on a troop card or a building card scrolls the page:
+## a press anywhere on a card but its button reaches the page's scroll
+## container.
+func test_a_press_on_a_card_reaches_the_scroll() -> void:
+	_fresh(5120)
+	var ts := _screen(true, false, 1280, 720)
+	for page in ["troops", "buildings"]:
+		ts.show_page(page)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var got := []
+		ts._scroll.gui_input.connect(func(e: InputEvent):
+			if e is InputEventMouseButton and e.pressed:
+				got.append(e))
+		var view: Rect2 = ts._scroll.get_global_rect()
+		var cards := 0
+		for n in ts._scroll.find_children("*", "PanelContainer", true, false):
+			var card := n as PanelContainer
+			if card.get_parent() is not VBoxContainer or not view.encloses(card.get_global_rect()):
+				continue
+			var buttons := card.find_children("*", "BaseButton", true, false)
+			for spot in card.find_children("*", "Control", true, false) + [card]:
+				var c := spot as Control
+				var at := c.get_global_rect().get_center()
+				if not c.is_visible_in_tree() or buttons.any(func(b): return b.get_global_rect().has_point(at)):
+					continue
+				got.clear()
+				var pos: Vector2 = game.get_tree().root.get_final_transform() * at
+				for pressed in [true, false]:
+					var e := InputEventMouseButton.new()
+					e.button_index = MOUSE_BUTTON_LEFT
+					e.pressed = pressed
+					e.position = pos
+					e.global_position = pos
+					game.get_tree().root.push_input(e)
+				check(got.size() == 1, "%s: a press on the %s in a card stops before the scroll" % [page, c.get_class()])
+			cards += 1
+		check(cards > 0, "%s: cards in view" % page)
+	check(ts._dialog == null, "no press opened a dialog")
+	_close()

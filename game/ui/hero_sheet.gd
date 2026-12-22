@@ -159,6 +159,8 @@ static func _army_column(focus: int) -> Dictionary:
 		var bg := Color(0.26, 0.2, 0.1, 0.96) if i == focus else Color(0.1, 0.12, 0.2, 0.92)
 		var p := UI.panel(card, bg)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# A swipe that starts on a card scrolls the list.
+		p.mouse_filter = Control.MOUSE_FILTER_PASS
 		col.add_child(p)
 		if i == focus:
 			focus_ctrl = p

@@ -849,3 +849,46 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		l.text = l.text.split("\n")[0]
 		await _frames(1)
 		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction needs %d lines: %s" % [width, l.get_line_count(), l.text])
+
+## A swipe that starts on an army card in the hero sheet scrolls the army
+## list: a press on a card reaches the list's scroll container.
+func test_a_press_on_an_army_card_reaches_the_scroll() -> void:
+	await _make("guardian", World.START, func():
+		game.state["army"] = [{"type": "quay_guard", "count": 9}, {"type": "briar_scout", "count": 6}, {"type": "hillrunner", "count": 3}], 1280)
+	var sheet: Control = adv.open_sheet(-1)
+	await _frames(3)
+	var scrolls := sheet.find_children("*", "ScrollContainer", true, false)
+	var army: ScrollContainer = scrolls[1]
+	var got := []
+	army.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.pressed:
+			got.append(e))
+	var cards := army.get_child(0).get_children().filter(func(c): return c is PanelContainer)
+	eq(cards.size(), 3, "army cards")
+	for card in cards:
+		got.clear()
+		var pos: Vector2 = tree.root.get_final_transform() * (card as Control).get_global_rect().get_center()
+		for pressed in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = pressed
+			e.position = pos
+			e.global_position = pos
+			tree.root.push_input(e)
+		eq(got.size(), 1, "presses on an army card that reach the scroll")
+	sheet.free()
+## The hero column of the sheet holds more than the screen when the hero has
+## a skill and a companion. Its scroll bar shows, so the player sees that the
+## Skills below the fold can be scrolled into view.
+func test_hero_sheet_shows_that_skills_scroll() -> void:
+	await _make("guardian", World.START, func():
+		game.set_flag("moth")
+		game.state["companion"] = "bram"
+		game.state["hero"]["skills_taught"] = {"logistics": 1}, 1600)
+	var sheet: Control = adv.open_sheet(-1)
+	await _frames(3)
+	var hero_col: ScrollContainer = sheet.find_children("*", "ScrollContainer", true, false)[0]
+	var bar := hero_col.get_v_scroll_bar()
+	check(bar.max_value > bar.page + 1, "the hero column needs more than one screen: %d of %d" % [bar.page, bar.max_value])
+	check(bar.visible and bar.size.x >= 8, "the hero column's scroll bar is %.1f wide" % bar.size.x)
+	sheet.free()

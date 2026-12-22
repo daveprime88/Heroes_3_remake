@@ -267,6 +267,10 @@ func _refresh() -> void:
 			"buildings": _fill_buildings(v, town)
 			"troops": _fill_troops(v, town)
 			"hero": _fill_hero(v)
+		# A swipe that starts on a card scrolls the page. Only buttons keep
+		# a press for themselves.
+		for p in v.find_children("*", "PanelContainer", true, false):
+			p.mouse_filter = Control.MOUSE_FILTER_PASS
 	_queue_layout()
 
 func _fill_nav(town: Dictionary) -> void:
@@ -347,9 +351,12 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	var left := UI.vbox(8)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
-	# The settings keep a steady width. The forecast takes the rest.
+	# The settings keep a steady width. The forecast takes the rest. The
+	# panel grows up from the screen's bottom edge, and the settings sit at
+	# its bottom, so a longer forecast never moves a switch.
 	var right := UI.vbox(6)
 	right.custom_minimum_size.x = 300
+	right.size_flags_vertical = Control.SIZE_SHRINK_END
 	cols.add_child(right)
 
 	var head := UI.hbox(12)

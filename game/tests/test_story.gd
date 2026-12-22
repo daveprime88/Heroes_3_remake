@@ -329,3 +329,20 @@ func test_music_credits_keep_the_notices_without_developer_notes() -> void:
 	for line in notes.split("\n"):
 		if line.begins_with("> "):
 			check(text.contains(line.substr(2)), "the notice line is kept: " + line)
+
+## Both Settings switches look the same when they are on, also under the
+## finger that just turned one on.
+func test_settings_switches_share_one_on_style() -> void:
+	var holder := Control.new()
+	holder.theme = UI.theme()
+	holder.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(holder)
+	var settings: Control = load("res://ui/settings.gd").new()
+	holder.add_child(settings)
+	var switches := settings.find_children("*", "CheckButton", true, false)
+	eq(switches.size(), 2, "switches")
+	for s in switches:
+		var b := s as CheckButton
+		check(b.get_theme_stylebox("hover_pressed") == b.get_theme_stylebox("pressed"), "%s: on looks the same under the finger" % b.text)
+	game.get_tree().root.remove_child(holder)
+	holder.free()

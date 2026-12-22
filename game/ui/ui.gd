@@ -105,6 +105,9 @@ static func theme() -> Theme:
 	t.set_stylebox("normal", "Button", btn)
 	t.set_stylebox("hover", "Button", btn_hover)
 	t.set_stylebox("pressed", "Button", btn_press)
+	# A switch that is on keeps its look under the finger that turned it on.
+	t.set_stylebox("hover_pressed", "Button", btn_press)
+	t.set_color("font_hover_pressed_color", "Button", GOLD)
 	t.set_stylebox("disabled", "Button", btn_off)
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	t.set_color("font_color", "Button", INK)

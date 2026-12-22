@@ -50,23 +50,27 @@ const ITEMS := {
 	"spellcaster": Rect2(1082, 694, 348, 378),
 }
 ## One picture for each town building, all 3:2. `sheet` names a painting in
-## this folder. `front` puts that creature in front of the crop, where the
-## painting has no clear subject for the building. `at` is the creature's box
-## as fractions of the picture, measured from the top left.
+## this folder. Two crops of one painting share at most a tenth of either.
+## `front` puts that creature in front of the crop, where the painting has no
+## clear subject for the building. `at` is the creature's box as fractions of
+## the picture, measured from the top left. Its bottom edge stands on ground
+## in the painting. `tint` shades the creature to the painting's light.
+## `glow` is a warm fire at (x, y) with radius r, as fractions of the height.
 const BUILDINGS := {
 	"hall": {"sheet": "saltmere", "rect": Rect2(1185, 215, 375, 250)},
 	"belltower": {"sheet": "homecoming", "rect": Rect2(1580, 0, 270, 180)},
 	"inn": {"sheet": "saltmere", "rect": Rect2(840, 330, 375, 250)},
-	"barracks": {"sheet": "saltmere", "rect": Rect2(760, 285, 240, 160)},
-	"forge": {"sheet": "saltmere", "rect": Rect2(560, 345, 285, 190)},
-	"study": {"sheet": "saltmere", "rect": Rect2(900, 170, 210, 140)},
-	"library": {"sheet": "saltmere", "rect": Rect2(980, 40, 270, 180)},
+	"barracks": {"sheet": "saltmere", "rect": Rect2(420, 520, 330, 220),
+		"front": "quay_guard", "at": Rect2(0.2, 0.12, 0.26, 0.5), "tint": Color(0.94, 0.94, 1.0)},
+	"forge": {"sheet": "saltmere", "rect": Rect2(550, 340, 300, 200), "glow": Vector3(0.79, 0.7, 0.2)},
+	"study": {"sheet": "harbour", "rect": Rect2(1170, 250, 330, 220)},
+	"library": {"sheet": "saltmere", "rect": Rect2(950, 20, 330, 220)},
 	"granary": {"sheet": "saltmere", "rect": Rect2(1470, 0, 300, 200)},
-	"stables": {"sheet": "homecoming", "rect": Rect2(1380, 100, 300, 200),
-		"front": "hillrunner", "at": Rect2(0.0, 0.28, 0.52, 0.72)},
-	"briar": {"sheet": "harbour", "rect": Rect2(600, 120, 420, 280),
-		"front": "briar_scout", "at": Rect2(0.5, 0.22, 0.48, 0.78)},
-	"lookout": {"sheet": "saltmere", "rect": Rect2(1560, 300, 210, 140)},
+	"stables": {"sheet": "homecoming", "rect": Rect2(1060, 40, 300, 200),
+		"front": "hillrunner", "at": Rect2(0.46, 0.3, 0.5, 0.68), "tint": Color(1.0, 0.93, 0.86)},
+	"briar": {"sheet": "harbour", "rect": Rect2(900, 560, 420, 280),
+		"front": "briar_scout", "at": Rect2(0.02, 0.18, 0.44, 0.78), "tint": Color(0.8, 0.82, 0.92)},
+	"lookout": {"sheet": "harbour", "rect": Rect2(1080, 15, 330, 220)},
 	"market": {"sheet": "saltmere", "rect": Rect2(1130, 520, 390, 260)},
 }
 static var _regions: Dictionary = {}

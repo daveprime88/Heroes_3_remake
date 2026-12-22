@@ -389,7 +389,8 @@ func test_army_tap_opens_the_sheet_on_that_stack() -> void:
 	if sheet:
 		check(sheet.has_meta("closable"), "Back can close the sheet")
 		var text := _texts(sheet)
-		check(text.contains("7 Briar Scouts") and text.contains("Shoots 8 times"), "the sheet shows the stack's numbers")
+		# The army card shows the unit look: each strength as an icon, a number and a word.
+		check(text.contains("7 Briar Scouts") and text.contains("\n8\nShots\n"), "the sheet shows the stack's numbers")
 		check(text.contains("Lantern Ward") and text.contains("Attack 2"), "the sheet shows the hero's spells and strengths")
 
 ## Tapping the hero on the map opens the same sheet. It never orders a walk.
@@ -934,6 +935,9 @@ func test_a_press_on_an_army_card_reaches_the_scroll() -> void:
 	eq(cards.size(), 3, "army cards")
 	for card in cards:
 		got.clear()
+		# The cards show the unit look, so the last one starts below the fold.
+		army.ensure_control_visible(card)
+		await _frames(2)
 		var pos: Vector2 = tree.root.get_final_transform() * (card as Control).get_global_rect().get_center()
 		for pressed in [true, false]:
 			var e := InputEventMouseButton.new()

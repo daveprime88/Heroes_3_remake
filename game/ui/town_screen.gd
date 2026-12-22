@@ -25,6 +25,8 @@ const Info := preload("res://ui/town_buildings.gd")
 const TownIcon := preload("res://ui/town_icon.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
+const UnitLook := preload("res://ui/unit_look.gd")
+const Tap := preload("res://ui/tap.gd")
 
 const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "Troops", "hero": "Hero"}
 const KEEP_NAMES := {"none": "None", "quarter": "A quarter", "half": "Half"}
@@ -60,6 +62,8 @@ var _last_hire := {}
 # What Android Back does on the open question, besides closing it.
 var _dialog_back := Callable()
 var _built_at := -BUILD_REPEAT_MS
+# The tap detectors of the open page. A scroll that begins cancels their presses.
+var _taps: Array = []
 ## The troop kind and count in the open quantity picker.
 var picker_type := ""
 var picker_count := 0
@@ -113,10 +117,7 @@ func _ready() -> void:
 ## Returns false when the caller should leave the town.
 func handle_back() -> bool:
 	if _dialog != null:
-		var back := _dialog_back
-		_close_dialog()
-		if back.is_valid():
-			back.call()
+		_dismiss()
 		return true
 	if page != "steward":
 		show_page("steward")
@@ -259,11 +260,17 @@ func _refresh() -> void:
 		c.queue_free()
 	_cards = {}
 	_scroll = null
+	_taps = []
 	if page == "steward":
 		_fill_steward(_content, town)
 	else:
 		_scroll = ScrollContainer.new()
 		_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		# A finger that shakes a little during a tap does not scroll the list.
+		_scroll.scroll_deadzone = 12
+		_scroll.scroll_started.connect(func():
+			for t in _taps:
+				t.cancel())
 		_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var m := MarginContainer.new()
 		m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -358,7 +365,7 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	var out := Forecast.outlook(Game.state)
 	var cols := UI.hbox(18)
 	v.add_child(cols)
-	var left := UI.vbox(8)
+	var left := UI.vbox(6)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
 	# The settings keep a steady width. The forecast takes the rest. The
@@ -473,7 +480,8 @@ func _upcoming(out: Dictionary) -> Control:
 		box.add_child(_text("+%d income · %d gold in town" % [tomorrow["income"], tomorrow["gold"]], 17))
 		var nb := Town.next_building(Game.state["town"])
 		if not nb.is_empty():
-			box.add_child(_spend_row("Plan", Town.BUILDINGS[nb["key"]]["name"], int(nb["cost"]), _building_thumb(nb["key"])))
+			var k: String = nb["key"]
+			box.add_child(_spend_row("Plan", Town.BUILDINGS[k]["name"], int(nb["cost"]), _building_thumb(k), func(): open_building(k)))
 		return box
 	box.add_child(_caption("Upcoming spending"))
 	var today := int(Game.state["day"])
@@ -481,13 +489,15 @@ func _upcoming(out: Dictionary) -> Control:
 	for e in out["forecast"]:
 		var when := "Tomorrow" if int(e["day"]) == today + 1 else "Day %d" % int(e["day"])
 		for k in e["built"]:
+			var key: String = k
 			if rows < 3:
-				box.add_child(_spend_row(when, Town.BUILDINGS[k]["name"], int(Town.BUILDINGS[k]["cost"]), _building_thumb(k)))
+				box.add_child(_spend_row(when, Town.BUILDINGS[key]["name"], int(Town.BUILDINGS[key]["cost"]), _building_thumb(key), func(): open_building(key)))
 			rows += 1
 			when = ""
 		if not e["hired"].is_empty():
+			var first: String = e["hired"].keys()[0]
 			if rows < 3:
-				box.add_child(_spend_row(when, _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"])))
+				box.add_child(_spend_row(when, _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"]), func(): open_unit(first)))
 			rows += 1
 	if rows == 0:
 		var last: Dictionary = out["forecast"][-1]
@@ -496,8 +506,12 @@ func _upcoming(out: Dictionary) -> Control:
 
 ## One planned purchase: the day, a picture, what it is and its gold. A row
 ## with a creature's picture is a hire, so its text names only the troops.
-func _spend_row(when: String, what: String, gold: int, pic: Control = null) -> HBoxContainer:
+## The whole row is one tap target for `on_tap`.
+func _spend_row(when: String, what: String, gold: int, pic: Control = null, on_tap := Callable()) -> HBoxContainer:
 	var row := UI.hbox(6)
+	row.custom_minimum_size.y = 36
+	if on_tap.is_valid():
+		_tappable(row, on_tap)
 	var d := UI.label(when, 17, UI.DIM)
 	d.custom_minimum_size.x = 74
 	d.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -518,7 +532,7 @@ func _spend_row(when: String, what: String, gold: int, pic: Control = null) -> H
 
 ## A small picture of a building in a steward row. A tap opens its closer look.
 func _building_thumb(key: String) -> Control:
-	var pic := Info.picture(key, "plain", 39, 26)
+	var pic := Info.picture(key, "plain", 54, 36)
 	pic.tapped.connect(func(_k): open_building(key))
 	return pic
 
@@ -526,7 +540,7 @@ func _building_thumb(key: String) -> Control:
 func _hire_thumbs(counts: Dictionary) -> Control:
 	var row := UI.hbox(2)
 	for t in counts.keys().slice(0, 3):
-		var tile := UnitTile.new(t, 0, 28)
+		var tile := UnitTile.new(t, 0, 36)
 		tile.tapped.connect(func(k): open_unit(k))
 		row.add_child(tile)
 	return row
@@ -563,14 +577,19 @@ func _card_width() -> float:
 	var pw := clampf(size.x * 0.45, 480.0, 700.0) if size.x > 0.0 else 576.0
 	return floorf((pw - 36.0 - 14.0 - 14.0 - 10.0) * 0.5)
 
+## The building the plan suggests comes first, as a wide card that glows.
+## The other buildings follow in groups. Two cards share a row, and a group
+## with an odd number of cards ends with a wide card, so no row has a gap.
+## Built buildings are small cards, three to a row.
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 	_cards_width = _card_width()
 	var plan: Dictionary = Town.PLANS[town["plan"]]
-	v.add_child(_text("%s plan. %s Tap a picture to look closer." % [plan["name"], plan["why"]], 17, UI.DIM))
 	var nb := Town.next_building(town)
 	var groups := {"ready": [], "waiting": [], "story": [], "built": []}
 	for k in Town.BUILDINGS:
 		var b: Dictionary = Town.BUILDINGS[k]
+		if not nb.is_empty() and nb["key"] == k:
+			continue
 		if town["built"].has(k):
 			groups["built"].append(k)
 		elif b.get("story", false):
@@ -579,7 +598,12 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 			groups["ready"].append(k)
 		else:
 			groups["waiting"].append(k)
-	var titles := {"ready": "Ready to build", "waiting": "Needs another building first", "story": "Restored by the story", "built": "Built"}
+	if not nb.is_empty():
+		_add_card(v, nb["key"], _wide_card(nb["key"], town, true))
+	v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
+	var titles := {"ready": "Also ready to build", "waiting": "Needs another building first", "story": "Restored by the story", "built": "Built"}
+	if nb.is_empty():
+		titles["ready"] = "Ready to build"
 	var order: Array = plan["order"]
 	for g in groups:
 		var keys: Array = groups[g]
@@ -587,47 +611,138 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 			continue
 		keys.sort_custom(func(a, b): return order.find(a) < order.find(b))
 		v.add_child(_caption(titles[g]))
-		var grid := GridContainer.new()
-		grid.columns = 2
-		grid.add_theme_constant_override("h_separation", 10)
-		grid.add_theme_constant_override("v_separation", 10)
-		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		for k in keys:
-			var card := _building_card(k, town, not nb.is_empty() and nb["key"] == k)
-			_cards[k] = card
-			grid.add_child(card)
-		v.add_child(grid)
+		if g == "built":
+			_fill_built(v, keys)
+			continue
+		var pairs := keys.size() - keys.size() % 2
+		if pairs > 0:
+			var grid := _grid(2)
+			for k in keys.slice(0, pairs):
+				_add_card(grid, k, _building_card(k, town))
+			v.add_child(grid)
+		if pairs < keys.size():
+			_add_card(v, keys[-1], _wide_card(keys[-1], town, false))
+
+func _grid(columns: int) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return grid
+
+func _add_card(parent: Control, key: String, card: PanelContainer) -> void:
+	_cards[key] = card
+	parent.add_child(card)
 
 func _rebuild_cards() -> void:
 	_refresh()
 	_set_focus(_focus)
 
-## The tag on the picture of the building the plan wants next.
+## The words on the picture of the building the plan wants next. The pin over
+## the painting starts with the same words.
 func _next_tag(town: Dictionary) -> String:
-	return "Next" if town["auto_build"] else "Plan"
+	return "Next" if town["auto_build"] else "Plan suggests"
 
 ## A card: the building's own picture, its name, what it gives as a picture
 ## and a number, one short line, and its state. A tap on the picture or the
 ## name opens the closer look. A tap elsewhere rings the building in Saltmere.
-func _building_card(key: String, town: Dictionary, is_next: bool) -> PanelContainer:
+func _building_card(key: String, town: Dictionary) -> PanelContainer:
+	var w := _card_width()
+	var look := Info.state(town, key, int(Game.state["gold"]))
+	var col := UI.vbox(6)
+	col.add_child(_card_picture(key, look, w - 20.0, false))
+	_card_text(col, key, town, look, false)
+	return _card_panel(key, col, w, false)
+
+## A card as wide as the list: the picture on the left, the words and the
+## Build button on the right. `is_next` marks the plan's next building.
+func _wide_card(key: String, town: Dictionary, is_next: bool) -> PanelContainer:
+	var w := _card_width()
+	var look := Info.state(town, key, int(Game.state["gold"]))
+	var row := UI.hbox(12)
+	var pic := _card_picture(key, look, w - 10.0, is_next)
+	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(pic)
+	var col := UI.vbox(6)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_card_text(col, key, town, look, is_next)
+	row.add_child(col)
+	return _card_panel(key, row, 2.0 * w + 10.0, is_next)
+
+## Built buildings as small cards, three to a row. One left over is a row
+## card as wide as the list, and two left over share a row.
+func _fill_built(v: VBoxContainer, keys: Array) -> void:
+	var full := 2.0 * _card_width() + 10.0
+	var threes := keys.size() - keys.size() % 3
+	if threes > 0:
+		var grid := _grid(3)
+		for k in keys.slice(0, threes):
+			_add_card(grid, k, _built_card(k, floorf((full - 20.0) / 3.0)))
+		v.add_child(grid)
+	var rest := keys.slice(threes)
+	if rest.size() == 2:
+		var grid := _grid(2)
+		for k in rest:
+			_add_card(grid, k, _built_card(k, floorf((full - 10.0) / 2.0)))
+		v.add_child(grid)
+	elif rest.size() == 1:
+		_add_card(v, rest[0], _built_row(rest[0], full))
+
+## A built building: its picture with the Built ribbon and its name. A tap
+## opens the closer look with what it gives.
+func _built_card(key: String, w: float) -> PanelContainer:
+	var col := UI.vbox(4)
+	var pw := minf(w - 20.0, 220.0)
+	var pic := _card_picture(key, "built", pw, false)
+	pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(pic)
+	col.add_child(_built_name(key))
+	return _card_panel(key, col, w, false)
+
+## A built building as a low row: the picture, then the name, what it gives
+## and the short line.
+func _built_row(key: String, w: float) -> PanelContainer:
+	var row := UI.hbox(12)
+	var pic := _card_picture(key, "built", floorf((w - 20.0) / 3.0), false)
+	pic.size_flags_horizontal = Control.SIZE_FILL
+	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(pic)
+	var col := UI.vbox(4)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(_built_name(key))
+	col.add_child(_benefit(key))
+	col.add_child(_text(Info.line(key, Game.state["town"]), 16, UI.DIM, 100))
+	row.add_child(col)
+	return _card_panel(key, row, w, false)
+
+func _built_name(key: String) -> Label:
+	var n := UI.label(Town.BUILDINGS[key]["name"], 18, UI.GOLD)
+	UI.make_wrapping(n, 60)
+	n.name = "Name"
+	_tappable(n, func(): open_building(key))
+	return n
+
+func _card_picture(key: String, look: String, w: float, is_next: bool) -> Control:
+	var pic := Info.picture(key, look, w, roundf(w / 1.75))
+	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL if not is_next else Control.SIZE_FILL
+	if is_next:
+		pic.tag = _next_tag(Game.state["town"])
+	pic.tapped.connect(func(_k): open_building(key))
+	return pic
+
+## The name, the benefit row, the short line and the state: a Build button,
+## the buildings it needs, or the story.
+func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String, is_next: bool) -> void:
 	var b: Dictionary = Town.BUILDINGS[key]
 	var gold := int(Game.state["gold"])
-	var look := Info.state(town, key, gold)
-	var w := _card_width()
-	var col := UI.vbox(6)
-	var pic := Info.picture(key, look, w - 20.0, roundf((w - 20.0) / 1.75))
-	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if is_next:
-		pic.tag = _next_tag(town)
-	pic.tapped.connect(func(_k): open_building(key))
-	col.add_child(pic)
 	var n := UI.label(b["name"], 20, UI.GOLD if look == "built" or is_next else UI.INK)
 	UI.make_wrapping(n, 100)
 	n.name = "Name"
 	_tappable(n, func(): open_building(key))
 	col.add_child(n)
 	col.add_child(_benefit(key))
-	col.add_child(_text(Info.benefit(key)["line"], 16, UI.DIM, 100))
+	col.add_child(_text(Info.line(key, town), 16, UI.DIM, 100))
 	match look:
 		"locked":
 			for r in Info.missing(town, key):
@@ -636,7 +751,7 @@ func _building_card(key: String, town: Dictionary, is_next: bool) -> PanelContai
 			col.add_child(_text("No gold needed.", 16, UI.BLUE, 100))
 		"ready", "short":
 			var cost := int(b["cost"])
-			var btn := UI.button("Build · %d" % cost, func(): request_build(key))
+			var btn := _build_button(cost, func(): request_build(key))
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = look == "short"
 			col.add_child(btn)
@@ -644,19 +759,28 @@ func _building_card(key: String, town: Dictionary, is_next: bool) -> PanelContai
 				col.add_child(_missing_gold(cost - gold))
 			elif Forecast.reserve_used(Game.state, cost) > 0:
 				col.add_child(_text("Uses reserve", 16, UI.GOLD, 100))
+
+## "Build · 1500" with a coin after the price.
+func _build_button(cost: int, cb: Callable, min_w := 0) -> Button:
+	var btn := UI.button("Build · %d" % cost, cb, min_w)
+	btn.icon = TownIcon.coin_texture(24)
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return btn
+
+## The card's frame. A tap on the card outside its pictures, names and
+## buttons rings the building in Saltmere and leaves the list where it is.
+func _card_panel(key: String, child: Control, w: float, is_next: bool) -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _card_box(key, false))
+	card.set_meta("building", key)
+	card.set_meta("next", is_next)
+	card.add_theme_stylebox_override("panel", _card_box(key, false, is_next))
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.custom_minimum_size.x = w
-	card.add_child(col)
-	card.mouse_filter = Control.MOUSE_FILTER_PASS
-	card.set_meta("building", key)
-	card.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and not e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-			focus_building(key))
+	card.add_child(child)
+	_tappable(card, func(): _set_focus(key))
 	return card
 
-func _card_box(key: String, focused: bool) -> StyleBoxFlat:
+func _card_box(key: String, focused: bool, is_next := false) -> StyleBoxFlat:
 	var built: bool = Game.state["town"]["built"].has(key)
 	var box := UI.panel_box(Color(0.14, 0.13, 0.1, 0.92) if built else Color(0.1, 0.12, 0.2, 0.92))
 	box.content_margin_left = 10
@@ -664,27 +788,38 @@ func _card_box(key: String, focused: bool) -> StyleBoxFlat:
 	box.content_margin_top = 10
 	box.content_margin_bottom = 10
 	box.shadow_size = 4
+	if is_next:
+		box.border_color = UI.GOLD
+		box.set_border_width_all(2)
+		box.shadow_color = Color(1.0, 0.74, 0.3, 0.5)
+		box.shadow_size = 10
 	if focused:
 		box.border_color = UI.GOLD
 		box.set_border_width_all(3)
 	return box
 
-## The benefit row. A creature in it shows its strengths when tapped.
-func _benefit(key: String, big := false) -> Control:
+## The benefit row. A creature in it shows its strengths when tapped. `back`
+## runs when the player leaves the creature's look.
+func _benefit(key: String, big := false, back := Callable()) -> Control:
 	var row := Info.benefit_row(key, big)
 	var unit := row.get_node_or_null("Unit")
 	if unit != null:
-		unit.tapped.connect(func(t): open_unit(t))
+		unit.tapped.connect(func(t): open_unit(t, -1, back))
 	return row
 
-## "Needs" with the small picture and the name of the building it waits for.
-func _needs_chip(req: String) -> Control:
+## "Needs" with the picture and the name of the building it waits for. The
+## whole row is a tap target that opens the needed building's look.
+func _needs_chip(req: String, back := Callable()) -> Control:
 	var row := UI.hbox(8)
-	var pic := Info.picture(req, "plain", 54, 36)
+	var pic := Info.picture(req, "plain", 66, 44)
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pic.tapped.connect(func(_k): open_building(req))
+	pic.tapped.connect(func(_k): open_building(req, back))
 	row.add_child(pic)
-	row.add_child(_text("Needs the %s" % Town.BUILDINGS[req]["name"], 16, UI.INK, 90))
+	var l := _text("Needs the %s" % Town.BUILDINGS[req]["name"], 16, UI.INK, 90)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	_tappable(row, func(): open_building(req, back))
 	return row
 
 ## A coin and the gold still missing.
@@ -694,19 +829,20 @@ func _missing_gold(n: int) -> Control:
 	row.add_child(_text("%d more gold needed" % n, 16, UI.DIM, 90))
 	return row
 
-## Calls `cb` on a tap: a press and a release close together. A swipe that
-## starts here still scrolls the page.
+## Calls `cb` on a tap: a press and a release close together, both on the
+## control and on the screen. A swipe that starts here scrolls the page and
+## calls nothing. A tap that a picture inside already answered with a look
+## calls nothing either.
 func _tappable(c: Control, cb: Callable) -> void:
 	c.mouse_filter = Control.MOUSE_FILTER_PASS
+	var tap := Tap.new()
+	_taps.append(tap)
 	c.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-			if e.pressed:
-				c.set_meta("press", e.position)
-			elif c.has_meta("press") and e.position.distance_to(c.get_meta("press")) < 24.0:
-				c.remove_meta("press")
-				cb.call())
+		if tap.feed(e) and _dialog == null:
+			cb.call())
 
-## Highlights a building in the painting and on its card.
+## Highlights a building in the painting and on its card, and scrolls its
+## card into view.
 func focus_building(key: String) -> void:
 	_set_focus(key)
 	if _cards.has(key) and _scroll != null:
@@ -729,7 +865,7 @@ func _set_focus(key: String) -> void:
 	for c in vista.get_children():
 		c.queue_redraw()
 	for k in _cards:
-		_cards[k].add_theme_stylebox_override("panel", _card_box(k, k == key))
+		_cards[k].add_theme_stylebox_override("panel", _card_box(k, k == key, _cards[k].get_meta("next", false)))
 
 func _on_place_tapped(key: String) -> void:
 	if not Town.BUILDINGS.has(key):
@@ -740,10 +876,10 @@ func _on_place_tapped(key: String) -> void:
 	focus_building(key)
 
 ## The closer look: the big picture, the full explanation, what it needs and
-## the Build button. The building is ringed in Saltmere behind it. Build
-## ignores taps for a moment after the look opens, so the second tap of a
-## double tap cannot build.
-func open_building(key: String) -> void:
+## the Build button. The building is ringed in Saltmere behind it. Build is
+## greyed for a moment after the look opens, so the second tap of a double
+## tap cannot build. `back` runs when Back or Close leaves the look.
+func open_building(key: String, back := Callable()) -> void:
 	_close_dialog()
 	_set_focus(key)
 	var town: Dictionary = Game.state["town"]
@@ -751,6 +887,7 @@ func open_building(key: String) -> void:
 	var gold := int(Game.state["gold"])
 	var look := Info.state(town, key, gold)
 	var opened := Time.get_ticks_msec()
+	var again := func(): open_building(key, back)
 	var wide := minf(1000.0, size.x - 64.0)
 	var pw := clampf(wide * 0.46, 360.0, 460.0)
 	var row := UI.hbox(20)
@@ -764,16 +901,20 @@ func open_building(key: String) -> void:
 	var col := UI.vbox(10)
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(UI.label(b["name"], 28, UI.GOLD))
-	col.add_child(_benefit(key, true))
+	col.add_child(_benefit(key, true, again))
+	var first := Info.first_recruits(town, key)
+	if first > 0:
+		col.add_child(_first_recruits(b["unit"], first, again))
 	col.add_child(_text(Info.explain(key, town), 18, UI.INK, 300))
-	for r in Info.missing(town, key):
-		col.add_child(_needs_chip(r))
+	var missing := Info.missing(town, key)
+	for r in missing:
+		col.add_child(_needs_chip(r, again))
 	var order: Array = Town.PLANS[town["plan"]]["order"]
 	var status := ""
 	match look:
 		"built": status = "Built. It works for you every day."
 		"story": status = "The story restores it. No gold needed."
-		"locked": status = "Build the building it needs first. Then it costs %d gold." % int(b["cost"])
+		"locked": status = "Build the %s it needs first. Then it costs %d gold." % ["buildings" if missing.size() > 1 else "building", int(b["cost"])]
 		"short": status = "It costs %d gold. You have %d, so you need %d more." % [int(b["cost"]), gold, int(b["cost"]) - gold]
 		"ready": status = "It costs %d gold. You have %d." % [int(b["cost"]), gold]
 	if order.has(key) and look != "built":
@@ -787,21 +928,39 @@ func open_building(key: String) -> void:
 	col.add_child(_text(status, 17, UI.GREEN if look == "built" else UI.DIM, 300))
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
-	buttons.add_child(UI.button("Close", func(): _close_dialog(), 140))
+	buttons.add_child(UI.button("Close", _dismiss, 140))
 	if look in ["ready", "short"]:
-		var build := UI.button("Build · %d" % int(b["cost"]), func():
+		var build := _build_button(int(b["cost"]), func():
 			if Time.get_ticks_msec() - opened < BUILD_REPEAT_MS:
 				return
 			_close_dialog()
-			request_build(key, func(): open_building(key)), 200)
-		build.disabled = look == "short"
+			request_build(key, again), 200)
+		build.disabled = true
 		buttons.add_child(build)
+		if look == "ready":
+			# The connection ends by itself if the look closes first.
+			get_tree().create_timer(BUILD_REPEAT_MS / 1000.0).timeout.connect(build.set.bind("disabled", false))
 	col.add_child(buttons)
 	row.add_child(col)
 	_dialog = UI.overlay(UI.panel(row), 0.55)
 	_dialog.name = "CloserLook"
 	_dialog.set_meta("look", "CloserLook")
+	_dialog_back = back
 	add_child(_dialog)
+
+## The troops a troop building has ready to hire the moment it is built: the
+## creature's picture with the number, and the number in words.
+func _first_recruits(t: String, n: int, back: Callable) -> Control:
+	var row := UI.hbox(10)
+	row.name = "FirstRecruits"
+	var tile := UnitTile.new(t, n, 56)
+	tile.tapped.connect(func(k): open_unit(k, -1, back))
+	row.add_child(tile)
+	var l := _text("%d ready as soon as it is built" % n, 18, UI.GREEN, 200)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return row
 
 ## Builds now. If the cost would dip into the reserve, asks once and gives
 ## the exact amounts. `back` runs if the player keeps the reserve.
@@ -829,7 +988,8 @@ func _build(key: String) -> void:
 		Game.save()
 		Game.changed.emit()
 	_refresh()
-	_set_focus(key)
+	# Only the buildings page has a card that explains the ring.
+	_set_focus(key if page == "buildings" else "")
 
 # --- Troops --------------------------------------------------------------
 
@@ -892,12 +1052,8 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	var r := Town.reinforcements(town)
 	var preview := _send_preview()
 	var moved: Dictionary = preview["moved"]
-	send.add_child(_text("Joins the army: %s." % _troop_list(moved), 17))
-	if not moved.is_empty():
-		send.add_child(_unit_row(moved, 64))
-	send.add_child(_text("Waiting in Saltmere: %s." % _troop_list(preview["stays"]), 17, UI.DIM))
-	if not preview["stays"].is_empty():
-		send.add_child(_unit_row(preview["stays"], 64))
+	send.add_child(_troops_or_nobody("Joins the army", "Joins", moved))
+	send.add_child(_troops_or_nobody("Stays in Saltmere", "Stays", preview["stays"]))
 	if moved.size() < r.size():
 		send.add_child(_text("The army already has 7 groups, so new kinds of troops stay in town.", 16, UI.DIM))
 	send.add_child(_send_button(moved))
@@ -907,6 +1063,19 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 
 	v.add_child(_caption("The army"))
 	v.add_child(_army_tiles())
+
+## A caption and the troops as pictures with counts, or "Nobody" when there
+## are none. `node_name` names the row of pictures.
+func _troops_or_nobody(title: String, node_name: String, counts: Dictionary) -> Control:
+	var box := UI.vbox(4)
+	box.add_child(_caption(title))
+	if counts.is_empty():
+		box.add_child(_text("Nobody", 17, UI.DIM))
+	else:
+		var row := _unit_row(counts, 64)
+		row.name = node_name
+		box.add_child(row)
+	return box
 
 ## What Auto-send does, for the setting it has now.
 static func auto_send_text(on: bool) -> String:
@@ -989,8 +1158,8 @@ func _troop_card(t: String, town: Dictionary, growth: Dictionary) -> PanelContai
 	facts.add_child(_icon_fact("coin", "%d each" % int(info["cost"]), UI.GOLD))
 	var kept := int(town["garrison"].get(t, 0))
 	if kept > 0:
-		facts.add_child(_icon_fact("", "%d in town" % kept, UI.INK))
-	facts.add_child(_icon_fact("", "+%d a week" % int(growth.get(t, 0)), UI.GREEN if int(growth.get(t, 0)) > 0 else UI.DIM))
+		facts.add_child(_icon_fact("house", "%d in town" % kept, UI.INK))
+	facts.add_child(_icon_fact("growth", "+%d a week" % int(growth.get(t, 0)), UI.GREEN if int(growth.get(t, 0)) > 0 else UI.DIM))
 	col.add_child(facts)
 	col.add_child(_text(info["blurb"], 16, UI.DIM, 100))
 	if pool > 0:
@@ -1056,34 +1225,12 @@ func _army_tiles() -> Control:
 
 ## A creature's strengths as icons with numbers, in a grid of three columns.
 static func stat_grid(t: String) -> GridContainer:
-	var info := Creatures.t(t)
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.name = "Stats"
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 10)
-	var shots := int(info["shots"])
-	for s in [["health", str(int(info["hp"])), "Health"], ["attack", str(int(info["atk"])), "Attack"],
-			["defence", str(int(info["def"])), "Defence"], ["damage", "%d–%d" % [int(info["dmin"]), int(info["dmax"])], "Damage"],
-			["speed", str(int(info["speed"])), "Speed"],
-			["shots" if shots > 0 else "melee", str(shots) if shots > 0 else "Melee", "Shots" if shots > 0 else "Fights close"]]:
-		var cell := UI.hbox(8)
-		cell.set_meta("stat", s[0])
-		cell.add_child(TownIcon.new(s[0], 34))
-		var txt := UI.vbox(0)
-		var value := UI.label(s[1], 22, UI.INK)
-		value.autowrap_mode = TextServer.AUTOWRAP_OFF
-		txt.add_child(value)
-		var what := UI.label(s[2], 16, UI.DIM)
-		what.autowrap_mode = TextServer.AUTOWRAP_OFF
-		txt.add_child(what)
-		cell.add_child(txt)
-		grid.add_child(cell)
-	return grid
+	return UnitLook.stat_grid(t)
 
 ## A creature's picture and strengths. `count` is the size of the group the
-## player tapped, or -1 for the kind alone. Close and Android Back close it.
-func open_unit(t: String, count := -1) -> void:
+## player tapped, or -1 for the kind alone. Close and Android Back close it
+## and then run `back`, if given.
+func open_unit(t: String, count := -1, back := Callable()) -> void:
 	_close_dialog()
 	var info := Creatures.t(t)
 	var col := UI.vbox(14)
@@ -1106,11 +1253,12 @@ func open_unit(t: String, count := -1) -> void:
 			col.add_child(_text(HeroSheet.TRAITS[tr], 17, UI.BLUE, 300))
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
-	buttons.add_child(UI.button("Close", func(): _close_dialog(), 160))
+	buttons.add_child(UI.button("Close", _dismiss, 160))
 	col.add_child(buttons)
 	_dialog = UI.overlay(UI.panel(col), 0.55)
 	_dialog.name = "UnitLook"
 	_dialog.set_meta("look", "UnitLook")
+	_dialog_back = back
 	add_child(_dialog)
 
 func _action_row(text: String, label: String, cb: Callable) -> HBoxContainer:
@@ -1400,6 +1548,17 @@ func _close_dialog() -> void:
 	if _dialog != null:
 		_dialog.queue_free()
 		_dialog = null
+	# A look opened from another page rings its building only while it is open.
+	if page != "buildings" and _focus != "":
+		_set_focus("")
+
+## Closes the open question or look the way Android Back does: it then runs
+## what the question asked to run on the way back, such as the look it came from.
+func _dismiss() -> void:
+	var back := _dialog_back
+	_close_dialog()
+	if back.is_valid():
+		back.call()
 
 ## Three lantern marks in the top bar: lit marks glow gold.
 class Pips extends Control:

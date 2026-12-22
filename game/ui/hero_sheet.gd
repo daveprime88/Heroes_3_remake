@@ -4,6 +4,8 @@ extends RefCounted
 ## cannot change the game. Close and Android Back both close it.
 
 const Spellbook := preload("res://ui/spellbook.gd")
+const UnitTile := preload("res://ui/unit_tile.gd")
+const UnitLook := preload("res://ui/unit_look.gd")
 
 const TRAITS := {
 	"steadfast": "Strikes back after every melee attack, not only the first.",
@@ -166,16 +168,18 @@ static func _army_column(focus: int) -> Dictionary:
 			focus_ctrl = p
 	return {"box": col, "focus": focus_ctrl}
 
+## One army group as in the town's unit look: the picture with the count,
+## then the strengths as icons with numbers, then what is special about it.
 static func _stack_card(type_key: String, count: int) -> HBoxContainer:
 	var t: Dictionary = Creatures.t(type_key)
-	var row := UI.hbox(12)
-	row.add_child(UI.troop_icon(type_key, 76))
-	var txt := UI.vbox(3)
+	var row := UI.hbox(14)
+	var tile := UnitTile.new(type_key, count, 84)
+	tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(tile)
+	var txt := UI.vbox(8)
 	txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	txt.add_child(UI.label("%d %s" % [count, t["name"] if count == 1 else t["name"] + "s"], 21, UI.GOLD))
-	txt.add_child(UI.label("Health %d each, %d in all  ·  Attack %d  ·  Defence %d" % [int(t["hp"]), int(t["hp"]) * count, int(t["atk"]), int(t["def"])], 16, UI.INK, true))
-	var reach := "Shoots %d times a battle" % int(t["shots"]) if int(t["shots"]) > 0 else "Fights in melee"
-	txt.add_child(UI.label("Damage %d–%d each  ·  Speed %d  ·  %s" % [int(t["dmin"]), int(t["dmax"]), int(t["speed"]), reach], 16, UI.INK, true))
+	txt.add_child(UI.label(Creatures.group_text(type_key, count), 21, UI.GOLD))
+	txt.add_child(UnitLook.stat_grid(type_key, 28.0, 20))
 	for tr in t["traits"]:
 		if TRAITS.has(tr):
 			txt.add_child(UI.label("· " + TRAITS[tr], 16, UI.BLUE, true))

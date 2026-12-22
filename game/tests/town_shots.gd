@@ -10,8 +10,10 @@ extends Node
 ## Add --still to render with reduced motion. Add --inset=left,top,right,bottom
 ## to shrink the screen the way Android safe margins do. It never writes a save.
 ##
-## A run that waits more than WATCHDOG seconds for one picture stops with exit
-## code 1 and names the picture, so a hidden or sleeping window cannot hang it.
+## A run that waits more than WATCHDOG seconds for one picture asks the
+## renderer to draw once more. If that frame does not come within WATCHDOG
+## seconds either, the run stops with exit code 1 and names the picture, so a
+## hidden or sleeping window cannot hang it.
 
 const TownScreen := preload("res://ui/town_screen.gd")
 const WATCHDOG := 30.0
@@ -61,19 +63,27 @@ func _open(at_town: bool, at_post: bool, setup: Callable) -> void:
 
 var _waiting := ""
 var _since := 0.0
+var _retried := false
 
 func _process(delta: float) -> void:
 	if _waiting == "":
 		return
 	_since += delta
-	if _since > WATCHDOG:
-		printerr("town shots: no frame for %s after %d s" % [_waiting, int(WATCHDOG)])
+	if _since > WATCHDOG and not _retried:
+		printerr("town shots: no frame for %s after %d s, drawing again" % [_waiting, int(WATCHDOG)])
+		_retried = true
+		_since = 0.0
+		DisplayServer.window_move_to_foreground()
+		RenderingServer.force_draw()
+	elif _since > WATCHDOG:
+		printerr("town shots: no frame for %s after %d s" % [_waiting, int(2 * WATCHDOG)])
 		_waiting = ""
 		get_tree().quit(1)
 
 func shot(name: String, wait: float = 1.2) -> void:
 	_waiting = name
 	_since = 0.0
+	_retried = false
 	await get_tree().create_timer(wait).timeout
 	await RenderingServer.frame_post_draw
 	_waiting = ""
@@ -134,6 +144,7 @@ func _run() -> void:
 	await _open(false, false, _start)
 	await shot("01_start_steward", 2.0)
 	ts.show_page("buildings")
+	await shot("02a_start_buildings_top")
 	ts.focus_building("inn")
 	await shot("02_start_buildings")
 	ts._scroll.scroll_vertical = 100000
@@ -166,7 +177,13 @@ func _run() -> void:
 	await shot("04d_closer_look_built", 0.5)
 	ts.open_building("briar")
 	await shot("04e_closer_look_dwelling", 0.5)
+	ts._dialog.find_child("Benefit", true, false).get_node("Unit").tapped.emit("briar_scout")
+	await shot("04f_unit_look_from_building", 0.5)
 	ts.handle_back()
+	await shot("04g_back_to_the_building", 0.5)
+	ts.handle_back()
+	ts._scroll.scroll_vertical = 100000
+	await shot("04h_midway_buildings_end", 0.5)
 
 	await _open(true, false, _restored)
 	await shot("05_restored_steward", 2.0)
@@ -189,8 +206,23 @@ func _run() -> void:
 	ts.handle_back()
 	ts.show_page("buildings")
 	await shot("08_restored_buildings")
+	ts._scroll.scroll_vertical = 100000
+	await shot("08a_restored_buildings_end", 0.5)
 	ts.open_building("library")
 	await shot("08b_closer_look_spells", 0.5)
 	ts.handle_back()
+	# Large counts: exact numbers in the tiles and a long count in the picker.
+	await _open(true, false, func():
+		_restored()
+		game.state["gold"] = 90000
+		game.state["town"]["pool"] = {"quay_guard": 1234, "briar_scout": 4}
+		game.state["army"] = [{"type": "quay_guard", "count": 1049}, {"type": "briar_scout", "count": 15100}, {"type": "hillrunner", "count": 7}])
+	ts.show_page("troops")
+	await shot("09_big_counts_troops", 1.0)
+	ts.open_hire_picker("quay_guard")
+	await shot("09a_big_counts_picker", 0.5)
+	ts.handle_back()
+	ts._scroll.scroll_vertical = 100000
+	await shot("09b_big_counts_army", 0.5)
 	print("town shots done")
 	Sound.release_and_quit()

@@ -4,7 +4,7 @@ extends Control
 ## Each icon fills the control's square, so one script serves every size.
 
 const KINDS := ["coin", "health", "attack", "defence", "damage", "speed", "shots", "melee",
-	"morale", "sight", "growth", "lock"]
+	"morale", "sight", "growth", "lock", "hammer", "house"]
 
 const GOLD := Color(1.0, 0.8, 0.36)
 const GOLD_DARK := Color(0.62, 0.42, 0.12)
@@ -12,6 +12,16 @@ const OUTLINE := Color(0.08, 0.06, 0.05, 0.9)
 const STEEL := Color(0.86, 0.9, 0.95)
 const STEEL_DARK := Color(0.45, 0.5, 0.58)
 const WOOD := Color(0.5, 0.31, 0.16)
+const HILT := Color(1.0, 0.86, 0.42)
+
+## The sword's blade, from the guard to the tip, in a 0..1 square. It is wide
+## enough to read as a blade at 22 px.
+const SWORD_BLADE := [Vector2(0.327, 0.567), Vector2(0.752, 0.142), Vector2(0.905, 0.095),
+	Vector2(0.858, 0.248), Vector2(0.433, 0.673)]
+## The arrow's shaft width as a share of the square.
+const SHAFT_WIDTH := 0.12
+
+static var _coins := {}
 
 var kind := "coin"
 
@@ -21,28 +31,25 @@ func _init(k: String = "coin", px: float = 28.0) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
+## The function that draws each kind.
+const DRAW := {"coin": "_coin", "health": "_heart", "attack": "_sword", "melee": "_crossed",
+	"defence": "_shield", "damage": "_burst", "speed": "_chevrons", "shots": "_arrow",
+	"morale": "_banner", "sight": "_eye", "growth": "_sheaf", "lock": "_lock",
+	"hammer": "_hammer", "house": "_house"}
+
 func _draw() -> void:
 	var s := minf(size.x, size.y)
 	var o := (size - Vector2(s, s)) * 0.5
-	match kind:
-		"coin": _coin(o, s)
-		"health": _heart(o, s)
-		"attack": _sword(o, s)
-		"melee": _crossed(o, s)
-		"defence": _shield(o, s)
-		"damage": _burst(o, s)
-		"speed": _chevrons(o, s)
-		"shots": _arrow(o, s)
-		"morale": _banner(o, s)
-		"sight": _eye(o, s)
-		"growth": _sheaf(o, s)
-		"lock": _lock(o, s)
+	if DRAW.has(kind):
+		call(DRAW[kind], o, s)
 
 ## Maps a point in a 0..1 square to the control.
 func _p(o: Vector2, s: float, x: float, y: float) -> Vector2:
 	return o + Vector2(x, y) * s
 
-func _poly(o: Vector2, s: float, pts: Array, fill: Color, line := OUTLINE, width := 1.5) -> void:
+func _poly(o: Vector2, s: float, pts: Array, fill: Color, line := OUTLINE, width := -1.0) -> void:
+	if width < 0.0:
+		width = maxf(1.5, s * 0.05)
 	var out := PackedVector2Array()
 	for p: Vector2 in pts:
 		out.append(_p(o, s, p.x, p.y))
@@ -69,13 +76,14 @@ func _heart(o: Vector2, s: float) -> void:
 	draw_circle(_p(o, s, 0.36, 0.34), s * 0.07, Color(1, 0.8, 0.78, 0.8), true, -1.0, true)
 
 func _sword(o: Vector2, s: float) -> void:
-	# A blade from the lower left to the upper right.
-	_poly(o, s, [Vector2(0.86, 0.1), Vector2(0.92, 0.08), Vector2(0.9, 0.14), Vector2(0.42, 0.62), Vector2(0.36, 0.56)], STEEL)
-	draw_line(_p(o, s, 0.39, 0.59), _p(o, s, 0.88, 0.11), STEEL_DARK, maxf(1.0, s * 0.03), true)
-	_poly(o, s, [Vector2(0.22, 0.5), Vector2(0.28, 0.44), Vector2(0.56, 0.72), Vector2(0.5, 0.78)], GOLD)
-	_poly(o, s, [Vector2(0.36, 0.62), Vector2(0.42, 0.68), Vector2(0.24, 0.86), Vector2(0.18, 0.8)], WOOD)
-	draw_circle(_p(o, s, 0.17, 0.87), s * 0.07, GOLD, true, -1.0, true)
-	draw_circle(_p(o, s, 0.17, 0.87), s * 0.07, OUTLINE, false, 1.2, true)
+	# A wide steel blade from the lower left to the upper right, with a dark
+	# outline, a bright crossguard, a grip and a pommel.
+	_poly(o, s, SWORD_BLADE, STEEL)
+	draw_line(_p(o, s, 0.4, 0.6), _p(o, s, 0.84, 0.16), STEEL_DARK, maxf(1.0, s * 0.035), true)
+	_poly(o, s, [Vector2(0.235, 0.525), Vector2(0.285, 0.475), Vector2(0.525, 0.715), Vector2(0.475, 0.765)], HILT)
+	_poly(o, s, [Vector2(0.33, 0.62), Vector2(0.38, 0.67), Vector2(0.264, 0.786), Vector2(0.214, 0.736)], WOOD)
+	draw_circle(_p(o, s, 0.2, 0.8), s * 0.075, HILT, true, -1.0, true)
+	draw_circle(_p(o, s, 0.2, 0.8), s * 0.075, OUTLINE, false, maxf(1.2, s * 0.04), true)
 
 ## Two swords crossed: a creature that fights close and does not shoot.
 func _crossed(o: Vector2, s: float) -> void:
@@ -109,10 +117,12 @@ func _chevrons(o: Vector2, s: float) -> void:
 			Vector2(0.3 + dx, 0.82), Vector2(0.12 + dx, 0.82), Vector2(0.4 + dx, 0.5)], Color(0.45, 0.82, 0.95))
 
 func _arrow(o: Vector2, s: float) -> void:
-	draw_line(_p(o, s, 0.16, 0.84), _p(o, s, 0.74, 0.26), WOOD, maxf(2.0, s * 0.08), true)
-	_poly(o, s, [Vector2(0.9, 0.1), Vector2(0.82, 0.4), Vector2(0.6, 0.18)], STEEL)
-	_poly(o, s, [Vector2(0.1, 0.72), Vector2(0.2, 0.62), Vector2(0.3, 0.7), Vector2(0.2, 0.8)], Color(0.82, 0.3, 0.26))
-	_poly(o, s, [Vector2(0.28, 0.9), Vector2(0.38, 0.8), Vector2(0.3, 0.7), Vector2(0.2, 0.8)], Color(0.82, 0.3, 0.26))
+	# A thick shaft with a dark edge, a large steel head and red feathers.
+	draw_line(_p(o, s, 0.16, 0.84), _p(o, s, 0.72, 0.28), OUTLINE, s * SHAFT_WIDTH + 2.0, true)
+	draw_line(_p(o, s, 0.16, 0.84), _p(o, s, 0.72, 0.28), Color(0.74, 0.5, 0.28), s * SHAFT_WIDTH, true)
+	_poly(o, s, [Vector2(0.94, 0.06), Vector2(0.84, 0.46), Vector2(0.54, 0.16)], STEEL)
+	_poly(o, s, [Vector2(0.06, 0.7), Vector2(0.18, 0.58), Vector2(0.32, 0.7), Vector2(0.2, 0.82)], Color(0.9, 0.32, 0.26))
+	_poly(o, s, [Vector2(0.3, 0.94), Vector2(0.42, 0.82), Vector2(0.3, 0.68), Vector2(0.18, 0.8)], Color(0.9, 0.32, 0.26))
 
 func _banner(o: Vector2, s: float) -> void:
 	draw_line(_p(o, s, 0.24, 0.08), _p(o, s, 0.24, 0.94), WOOD, maxf(2.0, s * 0.08), true)
@@ -151,3 +161,35 @@ func _lock(o: Vector2, s: float) -> void:
 	_poly(o, s, [Vector2(0.2, 0.48), Vector2(0.8, 0.48), Vector2(0.8, 0.9), Vector2(0.2, 0.9)], STEEL)
 	draw_circle(_p(o, s, 0.5, 0.66), s * 0.06, OUTLINE, true, -1.0, true)
 	draw_line(_p(o, s, 0.5, 0.66), _p(o, s, 0.5, 0.8), OUTLINE, maxf(1.5, s * 0.05), true)
+
+## A hammer: a building the player can build now.
+func _hammer(o: Vector2, s: float) -> void:
+	_poly(o, s, [Vector2(0.56, 0.36), Vector2(0.66, 0.46), Vector2(0.26, 0.9), Vector2(0.14, 0.8)], Color(0.74, 0.5, 0.28))
+	_poly(o, s, [Vector2(0.36, 0.3), Vector2(0.58, 0.08), Vector2(0.9, 0.4), Vector2(0.68, 0.62)], STEEL)
+	draw_line(_p(o, s, 0.47, 0.19), _p(o, s, 0.79, 0.51), STEEL_DARK, maxf(1.0, s * 0.04), true)
+
+## A house: troops that stay in the town.
+func _house(o: Vector2, s: float) -> void:
+	_poly(o, s, [Vector2(0.2, 0.48), Vector2(0.8, 0.48), Vector2(0.8, 0.9), Vector2(0.2, 0.9)], Color(0.86, 0.78, 0.62))
+	_poly(o, s, [Vector2(0.08, 0.52), Vector2(0.5, 0.1), Vector2(0.92, 0.52)], Color(0.78, 0.32, 0.22))
+	_poly(o, s, [Vector2(0.42, 0.64), Vector2(0.58, 0.64), Vector2(0.58, 0.9), Vector2(0.42, 0.9)], WOOD)
+
+## A coin as a texture, for a button's icon. One texture for each size.
+static func coin_texture(px: int = 26) -> Texture2D:
+	if _coins.has(px):
+		return _coins[px]
+	var img := Image.create(px, px, false, Image.FORMAT_RGBA8)
+	var c := Vector2(px, px) * 0.5
+	var r := px * 0.46
+	for y in range(px):
+		for x in range(px):
+			var d := (Vector2(x, y) + Vector2(0.5, 0.5)).distance_to(c) / r
+			var col := Color(0, 0, 0, 0)
+			if d <= 1.0:
+				col = OUTLINE if d > 0.88 else (GOLD_DARK if d > 0.62 and d < 0.74 else GOLD)
+			elif d <= 1.08:
+				col = Color(OUTLINE, (1.08 - d) / 0.08)
+			img.set_pixel(x, y, col)
+	var tex := ImageTexture.create_from_image(img)
+	_coins[px] = tex
+	return tex

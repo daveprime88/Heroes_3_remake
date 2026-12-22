@@ -755,6 +755,43 @@ func test_reduced_motion_shows_the_lit_lantern_at_once() -> void:
 	Sound.reduced_motion = was
 	_kill()
 
+# --- Level-up cards and the ending recap -------------------------------------
+
+var UpgradeCard: Script = load("res://ui/upgrade_card.gd")
+
+## Every upgrade has a picture and a large figure, and its text is one short
+## line. A stat shows its real numbers before and after.
+func test_each_upgrade_has_a_picture() -> void:
+	_new_save("spellcaster", 70)
+	for key in Progression.UPGRADES:
+		var pic: Control = UpgradeCard.picture(key, 84)
+		check(pic != null, key + " has a picture")
+		if pic != null:
+			pic.free()
+		var f: Dictionary = UpgradeCard.figure(game.state, key)
+		check(String(f["to"]) != "" and String(f["unit"]) != "", key + " has a figure")
+		var line: String = UpgradeCard.short_line(game.state, key)
+		check(line != "" and line.length() <= 72 and not line.contains("\n"), key + " has one short line: " + line)
+	var before := Progression.stats(game.state)
+	eq(UpgradeCard.figure(game.state, "attack"), {"from": str(before["attack"]), "to": str(before["attack"] + 1), "unit": "Attack"}, "attack figure")
+	eq(UpgradeCard.figure(game.state, "knowledge")["to"], str(before["max_mana"] + 10), "mana figure")
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames()
+	var ov: Node = main.get_child(-1)
+	check(ov.has_meta("levelup"), "the level-up is open")
+	var offers := Progression.offers(game.state, 2)
+	var pics := ov.find_children("Picture", "", true, false)
+	eq(pics.size(), offers.size(), "a picture on each card")
+	var figures := ov.find_children("Figure", "", true, false)
+	eq(figures.size(), offers.size(), "a large figure on each card")
+	for i in figures.size():
+		var f: Dictionary = UpgradeCard.figure(game.state, offers[i])
+		eq(figures[i].text, f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], "figure on card %d" % i)
+		check(figures[i].get_theme_font_size("font_size") >= 40, "the figure is large")
+	_kill()
+
 # --- Opening and hints -----------------------------------------------------
 
 ## Walks the hero to `cell` as a second tap on the map would, without waiting

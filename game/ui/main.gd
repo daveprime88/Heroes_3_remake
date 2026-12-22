@@ -10,6 +10,7 @@ const BattleScreen := preload("res://ui/battle_screen.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
+const UpgradeCard := preload("res://ui/upgrade_card.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
 
 var screen: Control
@@ -465,15 +466,7 @@ func show_levelup() -> void:
 	var h := {}
 	for k in offers:
 		var key: String = k
-		var up: Dictionary = Progression.UPGRADES[key]
-		var card := UI.vbox(10)
-		card.custom_minimum_size = Vector2(380, 200)
-		card.add_child(UI.label(Progression.lane_label(key), 17, UI.BLUE))
-		card.add_child(UI.heading(up["name"], 24))
-		var t := UI.label(Progression.upgrade_preview(Game.state, key), 19, UI.INK, true)
-		t.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		card.add_child(t)
-		card.add_child(UI.large_button("Choose", func():
+		row.add_child(UpgradeCard.build(Game.state, key, func():
 			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
 				return
 			Sound.sfx("level")
@@ -484,7 +477,6 @@ func show_levelup() -> void:
 				show_ending()
 			else:
 				_check_level.call_deferred()))
-		row.add_child(UI.panel(card))
 	col.add_child(row)
 	h["ov"] = UI.overlay(col, 0.7)
 	h["ov"].set_meta("levelup", true)

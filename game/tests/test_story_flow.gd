@@ -301,3 +301,160 @@ func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 		main._on_back()
 		await _frames()
 	check(main.get_child(-1).has_meta("ending"), "Back returns to the finished campaign")
+
+func _button_in(node: Node, prefix: String) -> Button:
+	if node == null:
+		return null
+	for b in node.find_children("*", "Button", true, false):
+		if String(b.text).begins_with(prefix) and not b.is_queued_for_deletion():
+			return b
+	return null
+
+## Taps at a point on the canvas through the engine's own input. With
+## `twice`, two whole taps arrive in one frame, as after a stalled frame on the
+## phone.
+func _tap(canvas_pos: Vector2, twice := false) -> void:
+	var root: Window = game.get_tree().root
+	var pos: Vector2 = root.get_final_transform() * canvas_pos
+	for i in (2 if twice else 1):
+		for pressed in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = pressed
+			e.position = pos
+			e.global_position = pos
+			root.push_input(e)
+
+func _wait(seconds: float) -> void:
+	await game.get_tree().create_timer(seconds).timeout
+
+## Two taps on a story choice in one frame apply its reward once: the chest
+## gold, the chest journal, the scholar's lesson and the candle's memory.
+func test_a_double_tap_on_a_choice_applies_it_once() -> void:
+	_new_save("guardian", 27)
+	game.set_flag("moth")
+	game.state["pending_story"] = "chest"
+	game.save()
+	var gold := int(game.state["gold"])
+	await _continue_game()
+	await _wait(0.7)
+	var b := _button_in(_dialogue(), "Take the gold")
+	check(b != null, "the chest offers the gold")
+	if b != null:
+		_tap(b.get_global_rect().get_center(), true)
+		await _frames()
+		eq(int(game.state["gold"]), gold + 300, "chest gold after two taps in one frame")
+		eq(int(_saved()["gold"]), gold + 300, "chest gold on disk after two taps in one frame")
+	_new_save("spellcaster", 28)
+	game.set_flag("moth")
+	game.state["pending_story"] = "chest"
+	game.save()
+	await _continue_game()
+	b = _button_in(_dialogue(), "Read the journal")
+	check(b != null, "the chest offers the journal")
+	if b != null:
+		b.pressed.emit()
+		b.pressed.emit()
+		await _frames()
+		eq(int(game.state["hero"]["xp"]), World.CHEST_XP, "chest experience after two presses")
+	_new_save("guardian", 29)
+	game.save()
+	await _continue_game()
+	main.show_adventure()
+	await _frames()
+	main._scholar(World.object_by_id("scholar_road"))
+	await _frames()
+	b = _button_in(_dialogue(), "Logistics")
+	check(b != null, "the scholar offers Logistics")
+	if b != null:
+		b.pressed.emit()
+		b.pressed.emit()
+		await _frames()
+		eq(int(game.state["hero"]["skills_taught"].get("logistics", 0)), 1, "lessons after two presses")
+	main._candle("candle_pell")
+	await _frames()
+	b = _button_in(_dialogue(), "Cast Glimmer")
+	check(b != null, "the candle offers Glimmer")
+	if b != null:
+		b.pressed.emit()
+		b.pressed.emit()
+		await _frames()
+		var open := 0
+		for c in main.get_children():
+			if c.get_script() == Dialogue and not c.is_queued_for_deletion():
+				open += 1
+		eq(open, 1, "memory scenes open after two presses")
+	_kill()
+
+## Two taps in one frame on the last page of a story end it once.
+func test_a_double_tap_on_the_last_page_ends_the_story_once() -> void:
+	_new_save("guardian", 36)
+	game.save()
+	await _continue_game()
+	main.show_adventure()
+	await _frames()
+	var count := {"n": 0}
+	main.story("mine", func(_e): count["n"] += 1)
+	await _frames()
+	var d := _dialogue()
+	check(d != null, "the mine story is shown")
+	if d == null:
+		return
+	await _wait(0.3)
+	_tap(d.get_global_rect().get_center(), true)
+	await _frames()
+	eq(count["n"], 1, "story endings after two taps on its last page")
+	_kill()
+
+## A quick second tap on "Tap to continue" lands where the next page shows its
+## last choice. That tap picks nothing, so the permanent ending needs a tap
+## that the player makes after she sees the choice.
+func test_a_quick_second_tap_picks_no_choice() -> void:
+	_new_save("guardian", 5)
+	game.state["companion"] = "bram"
+	game.state["lanterns"] = 3
+	game.save()
+	await _continue_game()
+	main.show_adventure()
+	await _frames()
+	main.story("lantern3_after")
+	await _frames()
+	var d := _dialogue()
+	var picked := ["<none>"]
+	d.finished.connect(func(e): picked[0] = e)
+	var ci := -1
+	for i in d.pages.size():
+		if not d.pages[i].get("choices", []).is_empty():
+			ci = i
+			break
+	check(ci > 0, "the scene has a page before its choice")
+	d.index = ci - 1
+	d._show()
+	await _frames()
+	await _wait(0.3)
+	var r: Rect2 = d._hint.get_global_rect()
+	var spot := Vector2(r.end.x - 60, r.get_center().y)
+	for gap in [0.12, 0.25, 0.5]:
+		_tap(spot)
+		await _frames()
+		eq(d.index, ci, "the first tap shows the choice page")
+		await _wait(gap)
+		var under := _button_in(d, "A travelling")
+		check(under != null and under.get_global_rect().has_point(spot), "the last choice covers the hint's place")
+		_tap(spot)
+		await _frames()
+		eq(picked[0], "<none>", "choice after a second tap %.2f s later" % gap)
+		eq(game.state.get("ending", ""), "", "ending after a second tap %.2f s later" % gap)
+		d.index = ci - 1
+		d._show()
+		await _wait(0.3)
+	_tap(spot)
+	await _wait(0.7)
+	var b := _button_in(d, "A travelling")
+	check(b != null, "the choice page is shown")
+	if b == null:
+		return
+	_tap(b.get_global_rect().get_center())
+	await _frames()
+	eq(picked[0], "ending_flotilla", "a tap after the choice is in view picks it")
+	_kill()

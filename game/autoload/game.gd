@@ -909,6 +909,9 @@ func glimmer_candle(id: String) -> String:
 func apply_effect(effect: String) -> void:
 	match effect:
 		"chest_gold":
+			# The chest pays once, even if its choice arrives twice.
+			if state["done"].has("chest_crossroads"):
+				return
 			state["done"]["chest_crossroads"] = true
 			# World.chest_choices() promises the same split for the same save.
 			if state["town"]["built"].has("inn"):
@@ -919,6 +922,8 @@ func apply_effect(effect: String) -> void:
 				state["gold"] = int(state["gold"]) + World.CHEST_GOLD
 				add_journal("You spent the chest's gold on the Seaside Inn. The army's morale rose.")
 		"chest_xp":
+			if state["done"].has("chest_crossroads"):
+				return
 			state["done"]["chest_crossroads"] = true
 			add_xp(World.CHEST_XP)
 			add_journal("You studied the lamplighter's star charts.")
@@ -992,7 +997,10 @@ func _light_hearths(candle_ids: PackedStringArray) -> void:
 	elif lit.size() > 1:
 		add_journal("Hester's people lit the %s and %s hearths for the families coming home." % [", ".join(lit.slice(0, -1)), lit[-1]])
 
+## Each scholar teaches once.
 func learn_skill(scholar_id: String, skill: String) -> void:
+	if state["done"].has(scholar_id):
+		return
 	state["done"][scholar_id] = true
 	state["hero"]["skills_taught"][skill] = int(state["hero"]["skills_taught"].get(skill, 0)) + 1
 	save()

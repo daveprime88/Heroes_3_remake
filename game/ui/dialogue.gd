@@ -1,9 +1,14 @@
 extends Control
 ## Story pages at the bottom of the screen: portrait, speaker, text, and choices.
 ## A tap on the page advances it. A page with choices waits for a choice button,
-## so a tap that was meant to skip text cannot pick a choice by accident.
+## so a tap that was meant to skip text cannot pick a choice by accident. The
+## choice buttons take a tap only CHOICE_DELAY_MS after their page appears, so
+## a quick second tap on the earlier page lands on no choice. The dialogue
+## emits `finished` once, however many taps arrive in its last frame.
 
 signal finished(effect: String)
+
+const CHOICE_DELAY_MS := 600
 
 var pages: Array = []
 var index := 0
@@ -14,6 +19,8 @@ var _text: Label
 var _choices: VBoxContainer
 var _hint: Label
 var _shown_at := 0
+var _choices_live := false
+var _closed := false
 
 func setup(story_pages: Array) -> void:
 	pages = story_pages
@@ -75,9 +82,10 @@ func _who_key(who: String) -> String:
 	return ""
 
 func _show() -> void:
+	if _closed:
+		return
 	if index >= pages.size():
-		finished.emit("")
-		queue_free()
+		_close("")
 		return
 	var p: Dictionary = pages[index]
 	var who: String = p["who"]
@@ -110,18 +118,36 @@ func _show() -> void:
 		var b := UI.button(_fill(ch["text"]), func(): _choose(eff))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_choices.add_child(b)
+	_choices_live = choices.is_empty()
 	_shown_at = Time.get_ticks_msec()
+
+func _process(_delta: float) -> void:
+	if _choices_live or Time.get_ticks_msec() - _shown_at < CHOICE_DELAY_MS:
+		return
+	_choices_live = true
+	for b in _choices.get_children():
+		b.mouse_filter = Control.MOUSE_FILTER_STOP
 
 func _fill(s: String) -> String:
 	return s.replace("{hero}", Game.state.get("hero", {}).get("name", "Captain"))
 
 func _choose(effect: String) -> void:
+	_close(effect)
+
+func _close(effect: String) -> void:
+	if _closed:
+		return
+	_closed = true
 	finished.emit(effect)
 	queue_free()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if _closed:
+			accept_event()
+			return
 		var p: Dictionary = pages[index] if index < pages.size() else {}
 		if p.get("choices", []).is_empty() and Time.get_ticks_msec() - _shown_at > 180:
 			index += 1

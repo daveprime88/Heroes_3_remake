@@ -1182,3 +1182,25 @@ func test_the_ledger_scene_ends_with_the_compass_toast() -> void:
 	await _finish(d, "guess_callum")
 	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast")
 	_kill()
+
+## Begin on the hero choice replaces the title with the map and the intro.
+## The title and the hero choice close in the same frame. Closing them in that
+## order logs no engine error, which the test runner would report.
+func test_begin_from_the_hero_choice_opens_the_intro() -> void:
+	await _fresh_main()
+	main.show_title()
+	await _frames()
+	main._choose_hero()
+	await _frames()
+	var begin := _button_in(main, "Begin as")
+	check(begin != null, "the hero choice offers Begin")
+	if begin == null:
+		return
+	begin.pressed.emit()
+	await _frames(4)
+	check(main.adventure != null and is_instance_valid(main.adventure), "Begin opens the map")
+	var d := _dialogue()
+	check(d != null and _read(d).contains("all three harbour lanterns went dark"), "Begin opens the intro")
+	eq(main.get_children().filter(func(c): return c.has_meta("title") or c.has_meta("closable")).size(), 0,
+		"the title and the hero choice are gone")
+	_kill()

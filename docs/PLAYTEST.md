@@ -122,3 +122,30 @@ One new defect appeared. A double tap near the top edge of the dialogue box pres
 Two reviewers then checked the fix commits for side effects. One built 4,040 saves from four earlier builds, 2,704 of them in the middle of a battle. Every save loaded in version 0.3.0. The changed Glimmer rule made 467 of the mid-battle saves replay differently, and 8 changed their outcome. A battle now records its mark rule, and a battle saved by an earlier build replays under the rule it was played with. The other two regressions were on the map: Goal could walk after the player had looked elsewhere, and a hint named a hidden button. All three are fixed with tests.
 
 Version 0.3.1 installed over 0.3.0 on the emulator, drew the title and opened the save with Continue.
+
+## Version 0.4.0: pictures, a change of day and nine tracks
+
+David played version 0.3.1 and asked for six changes on 22 December: pictures and clearer benefits for the town buildings, a transition between days, a thumbnail for each unit, a thin green dotted outline of the hero's reach, at most three pages of story before the player controls the hero, and two or three music tracks for each mode. He also asked for a more fun game in general, and he praised the lanterns and the combat.
+
+Twenty-four Opus agents built, reviewed and tested the changes in three rounds. Each agent worked in its own worktree. Reviewers read each round of work, and a second set of agents fixed each confirmed defect with a test. `game/tests/run.sh` passed 427 tests at `aae224f`.
+
+An Opus agent played the signed 0.4.0 build from `8f7e6b6` on the emulator. The build installed over 0.3.1, and Continue opened the 0.3.1 save on day 4. Thea with Bram reached the beacon ending on day 8 at level 6 after 6 battles, with no crash. Wren with Odile took the marsh path, guessed the ledger correctly and met Callum on day 5. The agent did not play the Wren run to its ending.
+
+| Check | What happened |
+| --- | --- |
+| Opening | Begin and three story pages gave control of the hero, for both heroes. |
+| Town | Each building card showed a picture, a benefit icon with a number, the cost and what is missing. A swipe that started on a picture scrolled the list. Building the Briar Range made 6 Briar Scouts ready at once. |
+| Change of day | A plain night took about 1.5 s. A morning with news took 3.7 to 4.0 s. A tap ended it. The report showed the day, the gold, new recruits as unit tiles and a picture for each new building. |
+| Reach outline | The green dotted outline drew around the tiles the hero can reach. With many moves most of the outline ran along or past the edge of the view. |
+| Lantern moment | The view glided to the lantern, the flame grew and the district lit. It took about 2 s. A tap during it gave no order on the map. |
+| Battle result | The result showed unit pictures with losses in red, an XP bar and "Level up!". |
+| Interruptions | Home and force-stop during the change of day, the lantern moment and a battle result lost no progress. |
+| Music | The agent matched a capture of the device audio against the 12 music files. The right track played each time. The map music crossfaded at the river and at the cliffs with no gap. The shore battle track fell inside an audio failure of the emulator and was not captured. |
+
+The playtest found no new defect and seven weaknesses. Three reviewers then read the same commit and confirmed nine defects. All nine are fixed in `aae224f`, each with a test: a toast hidden under the level-up panel, a journal line, a line in Hester's ending, a sidebar lantern that lit before its moment, a level-up card that took a double tap, a tap loop with reduced motion, a morning report with no dwelling picture, a tap on the needs row, and a reach outline that enclosed tiles the hero cannot reach. The same commit removes an engine error that the log showed about 3 seconds after Begin.
+
+The final APK from `aae224f` then ran on the emulator for a short check only. It installed, drew the title, gave control after three pages, showed the outline and the sidebar icons, and opened the town with its building cards. The device log showed no error from the game. Nobody has played the final APK past the first town visit.
+
+Nobody has listened to the six new tracks. The composers judged them from notation and loudness measurements. The six earlier tracks, the effects and the stings are byte for byte the files of 0.3.1. David auditions the new tracks in `build/feedback/Music-0.4.html`.
+
+No real phone has run any version. Nobody has run the Windows build.

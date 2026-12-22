@@ -4,7 +4,7 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ## Resume here
 
-**22 December 2026, Brisbane.** Version 0.3.1 (Android version code 4) is on `agent/three-lanterns-build` at `f4517e6`. The backup branch `backup/08-orchestral-score-and-fixes` preserves it. `backup/07-help-after-defeat` preserves `f374ef1`, the last commit of version 0.2.0. Claude took over coordination from Codex on this date. The next milestone is a test on a real phone and David's verdict on the new sound.
+**23 December 2026, Brisbane.** Version 0.4.0 (Android version code 5) is on `agent/three-lanterns-build`. The release files were built from `aae224f`. The backup branch `backup/11-version-0.4.0` preserves that game with this handoff. `backup/08-orchestral-score-and-fixes` preserves version 0.3.1. Claude took over coordination from Codex on 22 December. Version 0.4.0 answers David's feedback of 22 December: pictures in the town, a change of day, unit thumbnails, a reach outline on the map, a three-page opening and nine music tracks where there were three. The next milestone is David's playtest of 0.4.0 on a real phone and his verdict on the six new tracks.
 
 1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
 2. Check which work below still has an active owner before editing.
@@ -17,17 +17,17 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 | --- | --- | --- |
 | 1. Reference review | Complete | The [offline comparison viewer](tools/reference.html) passed checks for 16 images and 19 video bookmarks. See the capture index below. |
 | 2. Campaign design | Agreed direction | David confirmed the device, story, controls and rules below. The title, character names and encounters are working designs. |
-| 3. Game rules | Playable | All 295 tests passed at `f4517e6`. Run `game/tests/run.sh` from the repository root. A code review found 32 confirmed defects. 28 are fixed, each with a test. A second review of those fixes found 3 regressions, all fixed. |
-| 4. Android packaging | Verified on emulator | `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-4.apk` and all 14 checks passed. It installed over version code 3, drew the title and opened the save with Continue. The emulator needs `-no-window -gpu swangle`. No real phone has run the game. See [Android builds](tools/android-README.md). |
-| 5. Art and controls | Playable | Both landscape directions keep every control clear of a simulated hole or tall cutout. |
-| 6. First adventure | Played to both endings on the emulator | Wren with Bram reached the beacon ending on version 0.2.0 in 8 days and 7 battles. Thea with Odile reached the flotilla ending on version 0.3.0 in 6 days and 4 battles with no defeat. See [the playtest record](docs/PLAYTEST.md). |
-| 7. Desktop | Packages verified | `tools/desktop-build.sh --ref HEAD` built the 0.3.1 archives in `build/desktop/` and all 17 checks passed. The Mac app passed its start-up check on Apple Silicon and under Rosetta. Nobody has run the Windows build. See [Desktop builds](tools/desktop-README.md). |
-| 8. Sound | Frozen by David | David heard version 0.3.1 on 22 December and asked for no further sound changes for now. His notes for later are under "Decisions from David". |
-| 9. Phone install | Ready for David | `build/release/` holds the 0.3.1 APK, `How to install on Android.txt` and a ZIP of both. David wants to install without a USB connection. No real phone has run the game. |
+| 3. Game rules | Playable | All 427 tests passed at `aae224f`. Run `game/tests/run.sh` from the repository root. Four reviewers read the first round of 0.4.0 work and three more read the second round. Each confirmed defect is fixed with a test. |
+| 4. Android packaging | Verified on emulator | `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-5.apk` from `aae224f` and all 14 checks passed. Its SHA-256 starts `1cd2b5b9`. It installed on the emulator, drew the title and gave control of the hero after three story pages. An earlier 0.4.0 build installed over 0.3.1 and opened the 0.3.1 save with Continue. The emulator needs `-no-window -gpu swangle`. No real phone has run the game. See [Android builds](tools/android-README.md). |
+| 5. Art and controls | Playable | Both landscape directions keep every control clear of a simulated hole or tall cutout. No image generator was available for 0.4.0, so the 12 building pictures are crops and compositions of the existing paintings. See [the art notes](docs/ART.md). |
+| 6. First adventure | Played to both endings on the emulator | Wren with Bram reached the beacon ending on version 0.2.0 in 8 days and 7 battles. Thea with Odile reached the flotilla ending on version 0.3.0 in 6 days and 4 battles with no defeat. Thea with Bram reached the beacon ending on version 0.4.0 in 8 days and 6 battles. See [the playtest record](docs/PLAYTEST.md). |
+| 7. Desktop | Packages verified | `tools/desktop-build.sh --ref HEAD` built the 0.4.0 archives in `build/desktop/` and all 17 checks passed. The Mac app passed its start-up check on Apple Silicon and under Rosetta. Nobody has run the Windows build. See [Desktop builds](tools/desktop-README.md). |
+| 8. Sound | Six new tracks wait for David | David reopened music variety on 22 December. The map, the town and the battles now have three tracks each. The effects, the stings and the six earlier tracks are unchanged. Nobody has listened to the six new tracks. David auditions them in `build/feedback/Music-0.4.html`. |
+| 9. Phone install | Ready for David | `build/release/` holds `The-Three-Lanterns-0.4.0.apk`, `How to install on Android.txt` and a ZIP of both. The 0.3.1 files are in `build/release/old-0.3.1/`. David wants to install without a USB connection. No real phone has run the game. |
 
 ### Work in progress
 
-Nobody owns uncommitted work. Two finished worktree branches, `agent/audio-music` and `agent/audio-effects`, are already cherry-picked onto the build branch.
+Nobody owns uncommitted work. Every `agent/*` branch is merged or cherry-picked onto the build branch, and no worktree remains.
 
 Open defects and limits:
 
@@ -37,9 +37,20 @@ Open defects and limits:
 - On the emulator, the map appears 4 to 6 seconds after Continue on a battle result. The button reads "Returning to the map…" at once. The emulator renders in software, so time this on a phone before changing code.
 - Tap and footstep now sit about 21 dB under the music in a capture from the emulator. They may be inaudible on a phone speaker while the music is loud. The Effects slider raises them.
 - A battle saved mid-fight by version 0.3.0 replays under the older Glimmer rule in 0.3.1. Version 0.3.0 ran only on the emulator.
+- The reach outline tells little when the hero has many moves, because most of the edge lies outside the view. Two fixes are possible: tint the tiles beyond reach, or draw the reach on the minimap. Ask David which he prefers.
+- The Steward tab of the town is still mostly text. The Buildings tab is the one that changed.
+- Several building pictures are crops that no longer match the place in the town panorama. The forge picture is the shipyard with a glow, because no painting shows an anvil.
+- The goal line names the market while the first lantern moment still plays. Lantern Moths have no ally frame in battle. The third lantern has no lantern sound.
+- The gold dot on the Town button shows when a building is affordable, even when the purchase would go below the gold reserve.
+- `battle_3` and `town_2` start quietly. The mill lantern battle plays the light `battle_2`. The earlier `map` and `town` tracks do not lead with strings as the new tracks do.
 - A player who never visits the town and declines help after each defeat can stall at the mill or the breakwater. Of 96 such simulated runs, 18 gave up. Every simulated style that hires, uses the steward or accepts help reached the ending.
 
 Decisions that David has not seen yet:
+
+- A new dwelling now gives its first week of recruits at once (`agent/town-rules`). Before, a new dwelling was empty until the next week began. In 1,440 simulated runs before and 1,440 after, no play style reached the ending less often or lost more battles. Styles that use the town bring a larger army to the last battle. Wins of the last battle without a loss fell from 38 to 7 of 672. The beginner styles did not change, because the Growth plan still builds income first. `build/review/town-rules/tables.md` holds the tables. David can reverse this rule.
+- The town music changes each day, in the order `town`, `town_2`, `town_3`. The map music changes by area: `map` west of the river, `map_2` between the river and the cliffs, `map_3` east of the cliffs. The battle music follows the terrain. See `Sound.TRACKS` and `Sound.BATTLE_TRACKS` in `game/autoload/sound.gd`.
+- The opening is three pages. The removed lines moved into later scenes, and one-time hints on the map replace the rest.
+- After a walk, the map shows a hint that names the nearest unseen candle. The hint is skipped after a walk that used the town or a signal post.
 
 - A counter-strike no longer uses up the Glimmer mark (`f018bf4`). This matches the spell text.
 - A lantern scene now ends on Fight or Not yet (`4b146cf`). Both buttons wait 0.6 s before they take a tap (`b2c1ac5`).
@@ -48,9 +59,9 @@ Decisions that David has not seen yet:
 
 ### Local recovery
 
-Nothing is pushed yet. The remote `origin` is `git@github-personal:daveprime88/Heroes_3_remake.git`. The alias `github-personal` in `~/.ssh/config` selects David's personal key, `~/.ssh/id_ed25519_personal`. On 22 December GitHub accepted that key but the push failed, because the key has a passphrase that the macOS keychain does not hold. David loads it with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_personal`. Do not ask for the passphrase. The plain host `github.com` signs in as the work account, which has no write access.
+Nothing is pushed yet. David approved the push to his public repository on 23 December. The remote `origin` is `git@github-personal:daveprime88/Heroes_3_remake.git`. The alias `github-personal` in `~/.ssh/config` selects David's personal key, `~/.ssh/id_ed25519_personal`. On 23 December `ssh -o BatchMode=yes -T git@github-personal` still answered "Permission denied (publickey)". The only SSH agent on the Mac held the work key and not the personal key, whose fingerprint starts `SHA256:vNqQ1nwl`. The personal key has a passphrase. David loads it with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_personal`. Do not ask for the passphrase. The plain host `github.com` signs in as the work account, which has no write access.
 
-The GitHub repository was public and empty on 22 December. The commits carry the agent address `david.prime+llm@o8t.com`, and this file describes the present. Ask David before the first push whether the repository stays public. Until then, keep signed local commits and backup branches. Run `git branch --list 'backup/*' -vv` to see the checkpoints. Keep working on the development branch.
+When `ssh-add -l` lists the personal key, push with `git push -u origin agent/three-lanterns-build 'refs/heads/backup/*:refs/heads/backup/*'`. The commits carry the agent address `david.prime+llm@o8t.com`. Until the push works, keep signed local commits and backup branches. Run `git branch --list 'backup/*' -vv` to see the checkpoints. Keep working on the development branch.
 
 The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. The dedicated Android 36 test device is `LanternPixel6a` on `emulator-5580`. Preserve the existing release key and password folder at `~/.local/share/three-lanterns-signing/`. Never commit that folder.
 
@@ -63,8 +74,13 @@ The toolchain lives outside the repository under `~/.local/share/three-lanterns-
 - Design for landscape on her Google Pixel 6a first and his Samsung Galaxy A55 5G second. Use the Mac for development. Preserve a route to Windows.
 - Start every adventure with manual construction, hiring and troop transfers. David changed this preference after the first build. Let the player enable each task separately. Automatic purchases respect the gold reserve.
 - In the first adventure, only melee attacks can trigger retaliation. Moving past or away from an enemy is safe. This decision supersedes the movement reactions suggested in the recordings.
-- Sound is frozen since 22 December 2026. Change no music, effect or level until David asks. His notes for that time: the quieter effects are much better, most of all the map footsteps. The music is a little better but still feels "too 8-bit game", and he would fix that with "even more strings" and more variety. The little "dun" on entering a town is annoying, and a few jingly sounds should be muted down. The "dunking noises" were mostly the map effects and the town sounds.
+- Sound effects, stings and levels are frozen since 22 December 2026. Change none of them until David asks. Later that day David reopened the music: he asked for two or three tracks for each mode and for music with a similar theme when the hero enters a new area. He called the sounds "pretty good". The six earlier tracks are unchanged, and nobody has asked David whether to rework them. His earlier notes: the quieter effects are much better, most of all the map footsteps. The music is a little better but still feels "too 8-bit game", and he would fix that with "even more strings" and more variety. The little "dun" on entering a town is annoying, and a few jingly sounds should be muted down. The "dunking noises" were mostly the map effects and the town sounds.
 - The repository belongs to David's personal GitHub account, `daveprime88`. Never use the work account `davidprime-dev` or the `gh` CLI for it.
+- David pushes to a public repository and accepts that (23 December).
+- Prefer pictures to text. David wants a thumbnail for each unit in the town and in the hero's army, a picture for each building, and more weight on what each building does.
+- The opening gives at most three pages of story before the player controls the hero. Teach the rest with small hints during play.
+- Mark the end of each day with a transition. Show the hero's reach for the day as a thin green dotted outline.
+- David likes the lanterns and calls the combat excellent. Do not rework either without a reason.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
 ## Adventure outline

@@ -1021,3 +1021,20 @@ func test_picture_pages_fit_at_every_size() -> void:
 			if root == ts._dialog:
 				ts.handle_back()
 		_close()
+
+## The building cards take their width from the screen. When the screen
+## narrows, the list is built again, so it never grows wider than its panel,
+## and the ringed building keeps its gold frame.
+func test_building_cards_follow_a_new_screen_width() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1600, 720)
+	ts.show_page("buildings")
+	ts.focus_building("hall")
+	_holder.size = Vector2(1280, 720)
+	for i in range(4):
+		await game.get_tree().process_frame
+	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the list fits its panel: %d > %d" % [int(ts._panel.get_combined_minimum_size().x), int(ts._panel.size.x)])
+	eq(ts._cards_width, ts._card_width(), "cards built for the new width")
+	var box: StyleBoxFlat = ts._cards["hall"].get_theme_stylebox("panel")
+	eq(box.border_color, UI.GOLD, "the ringed building keeps its frame")
+	_close()

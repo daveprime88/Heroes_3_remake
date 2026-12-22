@@ -52,6 +52,8 @@ var _pin: Button
 var _dialog: Control
 var _focus := ""
 var _cards := {}
+# The card width the building list was built for.
+var _cards_width := 0.0
 ## Troops from the last manual hire, shown on the troops page until they
 ## are sent or the page changes.
 var _last_hire := {}
@@ -182,7 +184,7 @@ func _layout() -> void:
 	var h := size.y
 	var max_h := h - TOP_BAR - MARGIN
 	if page == "steward":
-		var pw := clampf(w * 0.5, 700.0, 780.0)
+		var pw := clampf(w * 0.5, 720.0, 780.0)
 		pw = minf(pw, w - 2 * MARGIN)
 		_panel.size = Vector2(pw, 0)
 		for i in range(3):
@@ -195,6 +197,10 @@ func _layout() -> void:
 		var pw := clampf(w * 0.45, 480.0, 700.0)
 		_panel.position = Vector2(MARGIN, TOP_BAR)
 		_panel.size = Vector2(pw, max_h)
+		# The building cards take their width from the screen, so a new
+		# screen width builds them again.
+		if page == "buildings" and absf(_card_width() - _cards_width) > 0.5:
+			_rebuild_cards.call_deferred()
 	_place_pin()
 	_in_layout = false
 
@@ -481,17 +487,19 @@ func _upcoming(out: Dictionary) -> Control:
 			when = ""
 		if not e["hired"].is_empty():
 			if rows < 3:
-				box.add_child(_spend_row(when, "Hire " + _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"])))
+				box.add_child(_spend_row(when, _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"])))
 			rows += 1
 	if rows == 0:
 		var last: Dictionary = out["forecast"][-1]
 		box.add_child(_text("No purchases in the next %d days. Gold grows to %d." % [out["forecast"].size(), int(last["gold"])], 17, UI.INK))
 	return box
 
+## One planned purchase: the day, a picture, what it is and its gold. A row
+## with a creature's picture is a hire, so its text names only the troops.
 func _spend_row(when: String, what: String, gold: int, pic: Control = null) -> HBoxContainer:
-	var row := UI.hbox(8)
+	var row := UI.hbox(6)
 	var d := UI.label(when, 17, UI.DIM)
-	d.custom_minimum_size.x = 78
+	d.custom_minimum_size.x = 74
 	d.autowrap_mode = TextServer.AUTOWRAP_OFF
 	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(d)
@@ -504,7 +512,7 @@ func _spend_row(when: String, what: String, gold: int, pic: Control = null) -> H
 	var g := UI.label("%d" % gold, 17, UI.GOLD)
 	g.autowrap_mode = TextServer.AUTOWRAP_OFF
 	g.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	g.custom_minimum_size.x = 52
+	g.custom_minimum_size.x = 44
 	row.add_child(g)
 	return row
 
@@ -556,6 +564,7 @@ func _card_width() -> float:
 	return floorf((pw - 36.0 - 14.0 - 14.0 - 10.0) * 0.5)
 
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
+	_cards_width = _card_width()
 	var plan: Dictionary = Town.PLANS[town["plan"]]
 	v.add_child(_text("%s plan. %s Tap a picture to look closer." % [plan["name"], plan["why"]], 17, UI.DIM))
 	var nb := Town.next_building(town)
@@ -588,6 +597,10 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 			_cards[k] = card
 			grid.add_child(card)
 		v.add_child(grid)
+
+func _rebuild_cards() -> void:
+	_refresh()
+	_set_focus(_focus)
 
 ## The tag on the picture of the building the plan wants next.
 func _next_tag(town: Dictionary) -> String:
@@ -848,6 +861,7 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	if safe["bought"].is_empty():
 		box.add_child(_text("Nothing more to hire above the reserve.", 17, UI.DIM))
 	else:
+		box.add_child(_unit_row(safe["bought"], 56))
 		box.add_child(_action_row("%s for %d gold. Keeps your reserve." % [_troop_list(safe["bought"]), int(safe["cost"])],
 			"Hire", func(): request_hire(true)))
 	if int(all["cost"]) > int(safe["cost"]):
@@ -941,6 +955,7 @@ func _hire_notice(town: Dictionary, can_send: bool) -> PanelContainer:
 			lines += " Send them when the hero stands at Saltmere or a signal post."
 		if town.get("auto_send", false):
 			lines += " Auto-send also sends them the next time the hero reaches Saltmere or a signal post."
+	col.add_child(_unit_row(_last_hire, 56))
 	col.add_child(_text(lines, 17, UI.INK))
 	if can_send:
 		col.add_child(_send_button(moved))

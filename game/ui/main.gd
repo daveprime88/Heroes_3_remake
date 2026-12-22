@@ -506,7 +506,7 @@ func show_town(at_town: bool, at_post: bool = false) -> void:
 	t.at_post = at_post
 	t.closed.connect(func():
 		t.queue_free()
-		Sound.music("map")
+		Sound.music_for("map", Game.state)
 		Game.changed.emit())
 	add_child(t)
 
@@ -528,7 +528,7 @@ func _after_battle(res: Dictionary) -> void:
 		return
 	show_adventure()
 	if res.get("outcome", "") == "win":
-		Sound.music("map")
+		Sound.music_for("map", Game.state)
 		var key: String = res.get("story", "")
 		if key != "":
 			if key == "lantern1_after" or key == "lantern2_after":

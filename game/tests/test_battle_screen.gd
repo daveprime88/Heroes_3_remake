@@ -881,3 +881,25 @@ func test_mend_reason_after_a_whole_stack_falls() -> void:
 	check(not b.spell_has_target("mend"), "the rules refuse Mend on the fallen scouts")
 	eq(book._reason("mend", true), "Mend cannot raise a fallen stack", "Mend reason after the scouts fell")
 	book.free()
+
+## At the last player turn of a round, the bar still shows who acts next: the
+## two fast wisp stacks that open the next round, each stack once.
+func test_order_bar_shows_the_next_round_at_the_end_of_a_round() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "bell_warden", "count": 2}],
+		[{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 6}]))
+	var seen := 0
+	for i in 8:
+		if bs.battle.outcome != "":
+			break
+		if bs.battle.queue.is_empty() and bs.battle.waited.is_empty():
+			seen += 1
+			bs._refresh_hud()
+			var ids: Array = bs.battle.turn_order(9)
+			eq(ids[0], bs.battle.active_id, "round %d: the acting stack comes first" % bs.battle.round_no)
+			check(ids.has(3) and ids.has(4), "round %d, last turn: bar order %s lists both wisp stacks" % [bs.battle.round_no, ids])
+			eq(ids.size(), bs.battle.side_alive("player").size() + bs.battle.side_alive("enemy").size(), "round %d: each living stack once" % bs.battle.round_no)
+			eq(bs._order_row.get_child_count(), ids.size(), "round %d: bar slots" % bs.battle.round_no)
+		bs._command({"t": "defend"})
+		_finish(bs)
+	check(seen > 0, "the test reached the last turn of a round")
+	_close(bs)

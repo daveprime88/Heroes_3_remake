@@ -1329,14 +1329,21 @@ func _shown_order(slots: int) -> Array:
 		if battle.events[j]["t"] == "turn" and not ids.has(battle.events[j]["id"]):
 			ids.append(battle.events[j]["id"])
 		j += 1
-	# The record stops at the player's next decision, so the rules' queue is the rest of this round.
+	# The record stops at the player's next decision, so the rules' order is
+	# the rest of this round, then the next round.
 	if j >= battle.events.size():
-		for id in battle.upcoming(slots):
+		for id in battle.turn_order(slots):
 			if not ids.has(id):
 				ids.append(id)
 	for id in _waiting:
 		if not ids.has(id) and disp[id]["count"] > 0:
 			ids.append(id)
+	# A stack that the record lets fall later this round keeps its slot for
+	# the next round while the field still shows it.
+	if j >= battle.events.size():
+		for st in battle.stacks:
+			if not ids.has(st["id"]) and disp[st["id"]]["count"] > 0:
+				ids.append(st["id"])
 	return ids.slice(0, slots)
 
 func _refresh_counters() -> void:
@@ -1349,7 +1356,7 @@ func _refresh_hud() -> void:
 		c.queue_free()
 	# The objective chip takes the room of two turn-order slots.
 	var slots := 7 if _objective else 9
-	var ids := _shown_order(slots) if _playing else battle.upcoming(slots)
+	var ids := _shown_order(slots) if _playing else battle.turn_order(slots)
 	for i in range(mini(ids.size(), slots)):
 		var s := battle.stack_by_id(ids[i])
 		var box := PanelContainer.new()

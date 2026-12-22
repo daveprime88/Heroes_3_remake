@@ -546,7 +546,7 @@ func _new_round() -> void:
 	_log("Round %d." % round_no)
 	_record({"t": "round", "n": round_no})
 
-## Turn order for the rest of this round, then the next round, for the order bar.
+## Turn order for the rest of this round.
 func upcoming(limit: int = 10) -> Array:
 	var out := []
 	if active_id >= 0:
@@ -554,6 +554,35 @@ func upcoming(limit: int = 10) -> Array:
 	for id in queue + waited:
 		if alive(stack_by_id(id)):
 			out.append(id)
+	return out.slice(0, limit)
+
+## The next turn of each living stack, for the order bar: the rest of this
+## round, then the stacks that have already acted, in the order that the next
+## round gives them.
+func turn_order(limit: int = 10) -> Array:
+	var out := upcoming(stacks.size())
+	var later := []
+	for s in stacks:
+		if alive(s) and not out.has(s["id"]):
+			later.append(s)
+	# The same order as _new_round(), with haste and slow one round shorter.
+	var next_speed := func(s: Dictionary) -> int:
+		var v: int = Creatures.t(s["type"])["speed"]
+		if s["haste"] > 1:
+			v += 3
+		if s["slowed"] > 1:
+			v -= 2
+		return maxi(1, v)
+	later.sort_custom(func(a, b):
+		var sa: int = next_speed.call(a)
+		var sb: int = next_speed.call(b)
+		if sa != sb:
+			return sa > sb
+		if a["side"] != b["side"]:
+			return a["side"] == "player"
+		return a["id"] < b["id"])
+	for s in later:
+		out.append(s["id"])
 	return out.slice(0, limit)
 
 func _next_turn() -> void:

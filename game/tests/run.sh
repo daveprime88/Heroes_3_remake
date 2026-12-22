@@ -1,14 +1,41 @@
 #!/bin/zsh
-# Runs the headless test suite. Fails on a test failure or on any script error,
-# because a parse error can leave Godot running without a failing exit code.
-cd "${0:A:h}/.." || exit 1
+# Start from an empty import cache to catch missing files before export.
+# Each runner uses its own scene tree. A private HOME also protects the
+# player's save and volume settings during tests that stop and resume a game.
+set -eu
+project="${0:A:h}/.."
 GODOT="${GODOT:-$HOME/.local/share/three-lanterns-toolchain/Godot.app/Contents/MacOS/Godot}"
-LOG="$(mktemp -t lantern-tests)"
-"$GODOT" --headless --path . --quit-after 2 --script res://tests/run_tests.gd >"$LOG" 2>&1
-CODE=$?
-cat "$LOG"
-if grep -q -E "SCRIPT ERROR|Parse Error|Compile Error" "$LOG"; then
-  echo "Script errors found in the test log."
-  exit 1
-fi
-exit $CODE
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/lantern-tests.XXXXXXXX")"
+# Resolve macOS temporary directory aliases before Godot derives user://.
+scratch="$(cd "$scratch" && pwd -P)"
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/home" "$scratch/game"
+rsync -a --exclude '.godot/' "$project/" "$scratch/game/"
+cd "$scratch/game"
+export HOME="$scratch/home"
+
+# A Godot script error can leave the process running or return exit code zero.
+# Require a complete result from every suite as well as a clean engine log.
+run_engine() {
+    local phase="$1" log="$scratch/$1.log"
+    shift
+    if ! "$GODOT" --headless --audio-driver Dummy --path . "$@" >"$log" 2>&1 ||
+        grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|^ERROR:|leaked at exit' "$log"; then
+        cat "$log"
+        return 1
+    fi
+    if [[ "$phase" == import ]]; then
+        return
+    fi
+    if ! grep -Eq '^[1-9][0-9]* passed, 0 failed$' "$log"; then
+        cat "$log"
+        return 1
+    fi
+    printf '%s  ' "$phase"
+    grep ' passed, 0 failed$' "$log"
+}
+
+run_engine import --editor --import
+for suite in tests/run_tests.gd tests/run_*_tests.gd; do
+    run_engine "${suite:t:r}" --script "res://$suite"
+done

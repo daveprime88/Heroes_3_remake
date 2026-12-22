@@ -10,6 +10,7 @@ const BattleScreen := preload("res://ui/battle_screen.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
+const LanternMoment := preload("res://ui/lantern_moment.gd")
 
 var screen: Control
 var adventure: Control
@@ -444,7 +445,7 @@ func _check_level() -> void:
 	for c in get_children():
 		if c.is_queued_for_deletion():
 			continue
-		if c.has_meta("levelup") or c is Dialogue:
+		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
 			return
 	show_levelup()
 
@@ -535,9 +536,24 @@ func _after_battle(res: Dictionary) -> void:
 		if key != "":
 			if key == "lantern1_after" or key == "lantern2_after":
 				Sound.sfx("lantern")
-			story(key)
+			_lantern_moment(key, func(): story(key))
 	elif res.has("story"):
 		adventure.toast("Back where you stood before the battle.")
+
+## Plays the lighting of the lantern whose victory scene is `key` on the map,
+## then calls `then`. For any other key it calls `then` at once.
+func _lantern_moment(key: String, then: Callable) -> void:
+	var lamp := {}
+	for o in World.OBJECTS:
+		if o["type"] == "lantern" and key == "lantern%d_after" % int(o["lantern"]):
+			lamp = o
+	if lamp.is_empty() or adventure == null or not is_instance_valid(adventure):
+		then.call()
+		return
+	var m := LanternMoment.new()
+	m.setup(adventure.map, int(lamp["lantern"]), lamp["pos"])
+	m.finished.connect(then)
+	add_child(m)
 
 # --- Journal, menu, settings ---------------------------------------------
 

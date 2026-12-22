@@ -607,8 +607,8 @@ func test_a_long_panel_shows_its_scroll_bar() -> void:
 	_kill()
 
 ## Two taps on Continue after a win arrive in one frame, as after a stalled
-## frame on the phone. The map and the lantern's victory scene open once, and
-## the first tap at once shows that the map is on its way.
+## frame on the phone. The map, the lantern moment and the lantern's victory
+## scene open once, and the first tap at once shows that the map is on its way.
 func test_a_double_tap_on_continue_leaves_the_battle_once() -> void:
 	_new_save("guardian", 33)
 	game.set_flag("moth")
@@ -630,11 +630,129 @@ func test_a_double_tap_on_continue_leaves_the_battle_once() -> void:
 	check(b.disabled and b.text == "Returning to the map…", "the first tap shows the way back: %s" % b.text)
 	await _frames(4)
 	eq(left["n"], 1, "battle exits after two taps in one frame")
+	eq(_moments().size(), 1, "lantern moments open")
+	await _wait(LanternMoment.DURATION + 0.3)
 	var open := 0
 	for c in main.get_children():
 		if c.get_script() == Dialogue and not c.is_queued_for_deletion():
 			open += 1
 	eq(open, 1, "victory scenes open")
+	_kill()
+
+# --- The lantern moment ----------------------------------------------------
+
+var LanternMoment: Script = load("res://ui/lantern_moment.gd")
+
+func _moments() -> Array:
+	return main.get_children().filter(func(c): return c.get_script() == LanternMoment and not c.is_queued_for_deletion())
+
+## Wins the market lantern battle on a real main screen and presses Continue.
+## The hero has `xp` experience before the battle.
+func _win_market_lantern(seed_value: int, xp: int = 0) -> void:
+	_new_save("guardian", seed_value)
+	game.set_flag("moth")
+	game.state["hero"]["xp"] = xp
+	game.save()
+	await _continue_game()
+	main.start_battle("lantern_market")
+	await _frames()
+	var bs: Control = main.screen
+	for s in bs.battle.stacks:
+		if s["side"] == "enemy":
+			s["count"] = 0
+	bs.battle.outcome = "win"
+	bs._show_result()
+	await _frames()
+	var b := _button_in(bs._result_panel, "Continue")
+	check(b != null, "the result offers Continue")
+	if b != null:
+		b.pressed.emit()
+	await _frames(4)
+
+## After the lantern battle the map shows the lantern dark, glides to it and
+## lights it. The victory scene opens only after the moment, and a level-up
+## waits for the scene.
+func test_the_victory_scene_opens_after_the_lantern_moment() -> void:
+	await _win_market_lantern(60, Progression.LEVEL_XP[1] - 1)
+	check(Progression.pending_levels(game.state) > 0, "the battle gives a new level")
+	eq(int(game.state["lanterns"]), 1, "the save holds the lit lantern")
+	eq(_saved()["pending_story"], "lantern1_after", "the scene is pending in the save")
+	var map: Control = main.adventure.map
+	var lamp := World.object_by_id("lantern_market")
+	check(_moments().size() == 1 and map.lantern_moment_playing(), "the moment plays")
+	eq(map._lanterns(), 0, "the map shows the lantern dark first")
+	check(_dialogue() == null, "no scene during the moment")
+	check(not _levelup_open(), "no level-up during the moment")
+	var seen := {}
+	var start := Time.get_ticks_msec()
+	var t := 0.0
+	while not _moments().is_empty() and t < 4.0:
+		check(_dialogue() == null, "no scene before the moment ends")
+		if map.lantern_moment_playing():
+			seen[map._lanterns()] = true
+		await _wait(0.05)
+		t = (Time.get_ticks_msec() - start) / 1000.0
+	check(seen.has(0) and seen.has(1), "the map showed the lantern dark, then lit: %s" % [seen.keys()])
+	check(t >= LanternMoment.DURATION - 0.2 and t <= LanternMoment.DURATION + 0.4, "the moment lasts about 2 s: %.2f s" % t)
+	check(map.cam.distance_to(map.cam_for(lamp["pos"])) < 1.0, "the view ends on the lantern")
+	eq(map._lanterns(), 1, "the map stays lit")
+	await _frames()
+	var d := _dialogue()
+	check(d != null and d.index == 0, "the victory scene opens at its first page")
+	check(not _levelup_open(), "the level-up waits for the scene")
+	if d != null:
+		await _finish(d)
+		check(_levelup_open(), "the level-up opens after the scene")
+	_kill()
+
+## A tap during the moment shows the lit map at once and orders nothing: no
+## walk, no route and no page turn. The scene opens after a short pause.
+func test_a_tap_during_the_lantern_moment_starts_nothing() -> void:
+	await _win_market_lantern(61)
+	var map: Control = main.adventure.map
+	var lamp := World.object_by_id("lantern_market")
+	var hero: Vector2i = game.hero_pos()
+	var mp := int(game.state["hero"]["mp"])
+	check(map.lantern_moment_playing(), "the moment plays")
+	# The tap lands on the hero's neighbour tile, where a second tap would walk.
+	var spot: Vector2 = map.get_global_rect().position + map.cell_center(hero + Vector2i(1, 0)) - map.cam
+	_tap(spot, true)
+	await _frames()
+	check(not map.lantern_moment_playing(), "the tap shows the lit map")
+	eq(map._lanterns(), 1, "the lantern is lit")
+	check(map.cam.distance_to(map.cam_for(lamp["pos"])) < 1.0, "the view is on the lantern")
+	check(map.preview.is_empty(), "no route after the tap")
+	eq(game.hero_pos(), hero, "the hero stays")
+	eq(int(game.state["hero"]["mp"]), mp, "no moves spent")
+	check(_dialogue() == null, "the scene waits for the pause")
+	_tap(spot)
+	main._on_back()
+	await _frames()
+	check(_dialogue() == null, "a second tap and Back start nothing")
+	check(not main.get_children().any(func(c): return c is Control and c.has_meta("closable")), "Back opens no menu")
+	await _wait(LanternMoment.HOLD + 0.2)
+	var d := _dialogue()
+	check(d != null and d.index == 0, "the scene opens at its first page")
+	check(_moments().is_empty(), "the moment is gone")
+	check(map.preview.is_empty(), "still no route")
+	eq(game.state.get("battle", {}), {}, "no battle")
+	_kill()
+
+## With reduced motion the map shows the lit lantern at once, under one short
+## fade, and then the scene opens.
+func test_reduced_motion_shows_the_lit_lantern_at_once() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _win_market_lantern(62)
+	var map: Control = main.adventure.map
+	var lamp := World.object_by_id("lantern_market")
+	check(not map.lantern_moment_playing(), "no dark lantern with reduced motion")
+	eq(map._lanterns(), 1, "the lit lantern at once")
+	check(map.cam.distance_to(map.cam_for(lamp["pos"])) < 1.0, "the view is on the lantern at once")
+	check(_dialogue() == null, "the scene waits for the fade")
+	await _wait(LanternMoment.FADE + 0.2)
+	check(_dialogue() != null, "the scene opens after the fade")
+	Sound.reduced_motion = was
 	_kill()
 
 # --- Opening and hints -----------------------------------------------------

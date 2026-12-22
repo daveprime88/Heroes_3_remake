@@ -372,6 +372,86 @@ func test_busy_effects_take_the_oldest_player() -> void:
 	eq(s._sfx.filter(func(p): return p.playing).size(), 1, "players for two taps within 35 ms")
 	await _done(s)
 
+## Plays of `name` called every `every_ms` for `for_ms`. Returns the times of
+## the calls that played.
+func _plays(s: Node, name: String, every_ms: int, for_ms: int, jitter := 0.0) -> Array:
+	var out := []
+	for t in range(10000, 10000 + for_ms, every_ms):
+		s._sfx_at(name, jitter, t)
+		if int(s._last_sfx.get(name, -1)) == t:
+			out.append(t)
+	return out
+
+## A map walk asks for a step on every tile, ten a second. The player hears
+## at most four footsteps a second. Enemy turns in a fast battle thin out the
+## same way.
+func test_a_fast_walk_plays_at_most_four_steps_a_second() -> void:
+	_clean_settings()
+	var s := _sound()
+	for name in ["step", "turn"]:
+		var played := _plays(s, name, 100, 2000, 0.15)
+		check(played.size() <= 8, "%s plays %d times in 2 s of calls every 100 ms" % [name, played.size()])
+		check(played.size() >= 6, "%s still plays during the run: %d times" % [name, played.size()])
+		for i in range(1, played.size()):
+			check(played[i] - played[i - 1] >= 250, "%s plays are 250 ms or more apart" % name)
+	await _done(s)
+
+## Quick presses each confirm with a tap, up to eight a second. A tap that
+## follows another within a quarter second plays at least 3 dB quieter.
+func test_quick_taps_thin_out_and_soften() -> void:
+	_clean_settings()
+	var s := _sound()
+	var played := _plays(s, "tap", 50, 1000)
+	check(played.size() <= 8, "taps in 1 s of presses every 50 ms: %d" % played.size())
+	check(played.size() >= 5, "most quick presses still tap: %d" % played.size())
+	for p in s._sfx:
+		p.stop()
+	s._sfx_at("tap", 0.0, 20000)
+	var first: float = s._sfx.filter(func(p): return p.playing)[0].volume_db
+	for p in s._sfx:
+		p.stop()
+	s._sfx_at("tap", 0.0, 20150)
+	var second: float = s._sfx.filter(func(p): return p.playing)[0].volume_db
+	check(second <= SoundScript.EFFECT_TRIM_DB - 3.0 + 0.01, "a quick second tap plays at %.1f dB" % second)
+	check(first >= SoundScript.EFFECT_TRIM_DB - 1.51, "a lone tap plays at %.1f dB" % first)
+	await _done(s)
+
+## Repeated footsteps and taps differ a little in pitch and level, so a run
+## of them never sounds like one sample on a loop. Every effect stays at or
+## under its trim.
+func test_repeats_vary_in_pitch_and_level() -> void:
+	_clean_settings()
+	var s := _sound()
+	for name in ["step", "tap"]:
+		var pitches := {}
+		var levels := {}
+		for i in range(12):
+			for p in s._sfx:
+				p.stop()
+			s._sfx_at(name, 0.0, 30000 + i * 1000)
+			var p: AudioStreamPlayer = s._sfx.filter(func(q): return q.playing)[0]
+			pitches[snappedf(p.pitch_scale, 0.001)] = true
+			levels[snappedf(p.volume_db, 0.01)] = true
+			check(p.volume_db <= SoundScript.EFFECT_TRIM_DB + 0.001, "%s at or under its trim" % name)
+			check(absf(p.pitch_scale - 1.0) <= 0.06 + 0.001, "%s pitch within 6%%" % name)
+		check(pitches.size() > 3, "%s pitches differ: %d of 12" % [name, pitches.size()])
+		check(levels.size() > 3, "%s levels differ: %d of 12" % [name, levels.size()])
+	await _done(s)
+
+## Effects and stings sit 0.8 times their amplitude under the trims that
+## leave headroom over the score, whatever the Effects slider says.
+func test_effects_and_stings_sit_under_the_score() -> void:
+	eq(snappedf(db_to_linear(SoundScript.QUIETER_DB), 0.01), 0.8, "amplitude of the quieter trim")
+	check(SoundScript.EFFECT_TRIM_DB <= -4.9, "effect trim %.2f dB" % SoundScript.EFFECT_TRIM_DB)
+	for sting in SoundScript.STING_TRIM_DB:
+		check(SoundScript.STING_TRIM_DB[sting] <= -3.9, "%s trim %.2f dB" % [sting, SoundScript.STING_TRIM_DB[sting]])
+	_clean_settings()
+	var s := _sound()
+	s._sfx_at("melee", 0.0, 40000)
+	var p: AudioStreamPlayer = s._sfx.filter(func(q): return q.playing)[0]
+	check(absf(p.volume_db - SoundScript.EFFECT_TRIM_DB) < 0.01, "melee plays at the effect trim")
+	await _done(s)
+
 ## Every sound at full volume at once stays under the Master limiter's
 ## -1 dBFS ceiling, so the phone speaker never gets a clipped peak.
 func test_full_volume_burst_stays_under_the_ceiling() -> void:

@@ -27,10 +27,16 @@ const MUSIC_TRIM_DB := {
 	"title": -2.0, "map": -1.5, "town": -1.0, "battle": -2.5,
 	"beacon": -1.5, "flotilla": -1.5,
 }
+# Effects and stings play at 0.8 times their amplitude (-1.94 dB), so they
+# accompany the score without crowding it.
+const QUIETER_DB := -1.94
 # Effects sit 3 dB under their masters, to leave headroom over the score.
-const EFFECT_TRIM_DB := -3.0
-# Stings land near -20 LUFS, level with the music they replace or duck.
-const STING_TRIM_DB := {"victory": -4.5, "defeat": -2.0, "level": -3.0, "lantern": -2.5}
+const EFFECT_TRIM_DB := -3.0 + QUIETER_DB
+# Stings land near -22 LUFS, just under the music they replace or duck.
+const STING_TRIM_DB := {
+	"victory": -4.5 + QUIETER_DB, "defeat": -2.0 + QUIETER_DB,
+	"level": -3.0 + QUIETER_DB, "lantern": -2.5 + QUIETER_DB,
+}
 # true: the sting ends the scene and stops the music. false: it ducks the music.
 const STING_STOPS_MUSIC := {"victory": true, "defeat": true, "level": false, "lantern": false}
 
@@ -46,6 +52,21 @@ const SILENT_DB := -80.0
 const SFX_VOICES := 6
 # The same effect twice within this time plays once, so hits do not stack.
 const REPEAT_MS := 35
+# Effects that can repeat quickly: a map walk, a run of enemy turns, quick
+# button presses. "gap": a call sooner than this many ms after the last play
+# of the same effect is dropped, so step and turn play at most four times a
+# second and tap at most eight. "run_db": a play within RUN_MS of the last
+# one is this much quieter. "pitch" and "level": each play varies at random
+# by up to this pitch scale and this many dB down, so repeats never sound
+# identical. A call site can ask for a wider pitch spread.
+const REPEATS := {
+	"step": {"gap": 250, "pitch": 0.06, "level": 2.0},
+	"tap": {"gap": 125, "run_db": -3.0, "pitch": 0.04, "level": 1.5},
+	"turn": {"gap": 250, "level": 1.0},
+	"build": {"level": 1.0},
+	"defend": {"pitch": 0.04, "level": 1.5},
+}
+const RUN_MS := 250
 const RELEASE_TIMEOUT_MS := 500
 const LIMITER_CEILING_DB := -1.0
 
@@ -160,13 +181,18 @@ func music(name: String) -> void:
 	_apply_voices()
 
 func sfx(name: String, pitch_jitter := 0.0) -> void:
+	_sfx_at(name, pitch_jitter, Time.get_ticks_msec())
+
+## sfx() at a given clock time in ms. Tests call it with their own times.
+func _sfx_at(name: String, pitch_jitter: float, now: int) -> void:
 	if _released or _app_paused or not is_node_ready() or sfx_volume < MUTE_BELOW:
 		return
 	var s := _stream(name, "wav")
 	if s == null:
 		return
-	var now := Time.get_ticks_msec()
-	if _last_sfx.has(name) and now - int(_last_sfx[name]) < REPEAT_MS:
+	var rule: Dictionary = REPEATS.get(name, {})
+	var since: int = now - int(_last_sfx[name]) if _last_sfx.has(name) else 1 << 30
+	if since < maxi(REPEAT_MS, int(rule.get("gap", 0))):
 		return
 	_last_sfx[name] = now
 	if STING_STOPS_MUSIC.has(name):
@@ -183,8 +209,10 @@ func sfx(name: String, pitch_jitter := 0.0) -> void:
 	var p := _sfx[best]
 	p.stop()
 	p.stream = s
-	p.volume_db = EFFECT_TRIM_DB
-	var j := clampf(pitch_jitter, 0.0, 0.5)
+	p.volume_db = EFFECT_TRIM_DB - randf() * float(rule.get("level", 0.0))
+	if since < RUN_MS:
+		p.volume_db += float(rule.get("run_db", 0.0))
+	var j := clampf(maxf(pitch_jitter, float(rule.get("pitch", 0.0))), 0.0, 0.5)
 	p.pitch_scale = 1.0 + randf_range(-j, j)
 	p.play()
 	_sfx_started[best] = now

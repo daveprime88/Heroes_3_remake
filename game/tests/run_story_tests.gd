@@ -5,7 +5,7 @@ extends SceneTree
 ##   Godot --headless --path . --script res://tests/run_story_tests.gd
 ## Exits with code 1 if any test fails.
 
-const SUITES := ["res://tests/test_story.gd", "res://tests/test_story_flow.gd"]
+const SUITES := ["res://tests/test_story.gd", "res://tests/test_story_flow.gd", "res://tests/test_moment_flow.gd"]
 
 func _initialize() -> void:
 	_run.call_deferred()

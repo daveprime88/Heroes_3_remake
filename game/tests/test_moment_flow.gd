@@ -1,0 +1,230 @@
+extends "res://tests/test_case.gd"
+## The lantern moment, the level-up and what the map shows around them,
+## through the real screens with the save on disk. `run_story_tests.gd` runs
+## it with the flow suites.
+
+var Main: Script = load("res://ui/main.gd")
+var Dialogue: Script = load("res://ui/dialogue.gd")
+var LanternMoment: Script = load("res://ui/lantern_moment.gd")
+var main: Control
+
+func _frames(n: int = 2) -> void:
+	for i in n:
+		await game.get_tree().process_frame
+
+func _wait(seconds: float) -> void:
+	await game.get_tree().create_timer(seconds).timeout
+
+func _kill() -> void:
+	if main != null and is_instance_valid(main):
+		main.free()
+	main = null
+	game.state = {}
+
+func _continue_game() -> void:
+	_kill()
+	main = Main.new()
+	main.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(main)
+	main._continue()
+	await _frames()
+
+func _new_save(cls: String, seed_value: int) -> void:
+	game.new_game(cls, seed_value)
+	game.state["pending_story"] = ""
+
+func _saved() -> Dictionary:
+	return game._from_json(JSON.parse_string(FileAccess.get_file_as_string(game.save_path)))
+
+func _dialogue() -> Control:
+	for c in main.get_children():
+		if c.get_script() == Dialogue and not c.is_queued_for_deletion():
+			return c
+	return null
+
+func _levelup() -> Control:
+	for c in main.get_children():
+		if c.has_meta("levelup") and not c.is_queued_for_deletion():
+			return c
+	return null
+
+func _moments() -> Array:
+	return main.get_children().filter(func(c): return c.get_script() == LanternMoment and not c.is_queued_for_deletion())
+
+func _button_in(node: Node, prefix: String) -> Button:
+	if node == null:
+		return null
+	for b in node.find_children("*", "Button", true, false):
+		if String(b.text).begins_with(prefix) and not b.is_queued_for_deletion():
+			return b
+	return null
+
+## Taps at a point on the canvas through the engine's own input.
+func _tap(canvas_pos: Vector2) -> void:
+	var root: Window = game.get_tree().root
+	var pos: Vector2 = root.get_final_transform() * canvas_pos
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = pos
+		e.global_position = pos
+		root.push_input(e)
+
+## Wins the market lantern battle on a real main screen and presses Continue.
+func _win_market_lantern(seed_value: int, xp: int = 0) -> void:
+	_new_save("guardian", seed_value)
+	game.set_flag("moth")
+	game.state["hero"]["xp"] = xp
+	game.save()
+	await _continue_game()
+	main.start_battle("lantern_market")
+	await _frames()
+	var bs: Control = main.screen
+	for s in bs.battle.stacks:
+		if s["side"] == "enemy":
+			s["count"] = 0
+	bs.battle.outcome = "win"
+	bs._show_result()
+	await _frames()
+	var b := _button_in(bs._result_panel, "Continue")
+	check(b != null, "the result offers Continue")
+	if b != null:
+		b.pressed.emit()
+	await _frames(4)
+
+## While the map shows the new lantern dark, the sidebar shows it dark too,
+## and its income leaves out the market that the lantern reopens. Both change
+## when the map lights the lantern.
+func test_the_sidebar_waits_for_the_lantern_moment() -> void:
+	await _win_market_lantern(80)
+	var adv: Control = main.adventure
+	var map: Control = adv.map
+	check(map.lantern_moment_playing(), "the moment plays")
+	var full := Town.income(game.state["town"])
+	var before := full - int(Town.BUILDINGS["market"]["income"])
+	await _frames(2)
+	eq(adv.tracker_lit(), 0, "the sidebar shows no lantern lit during the moment")
+	eq(adv._income.text, "+%d a day" % before, "the income before the market opens")
+	var t := 0.0
+	while not _moments().is_empty() and t < 4.0:
+		await _wait(0.05)
+		t += 0.05
+	await _frames(2)
+	eq(adv.tracker_lit(), 1, "the sidebar shows the lantern lit after the moment")
+	eq(adv._income.text, "+%d a day" % full, "the income with the market")
+	_kill()
+
+## A tap in the first moments of the lantern moment, such as the second tap
+## of a double tap on Continue, does not skip it. A later tap does.
+func test_a_quick_tap_does_not_skip_the_lantern_moment() -> void:
+	await _win_market_lantern(81)
+	var map: Control = main.adventure.map
+	check(map.lantern_moment_playing(), "the moment plays")
+	var m: Control = _moments()[0] if not _moments().is_empty() else null
+	if m == null:
+		return
+	_tap(m.get_global_rect().get_center())
+	await _frames(2)
+	check(map.lantern_moment_playing(), "a quick tap leaves the moment playing")
+	await _wait(LanternMoment.TAP_GRACE_MS / 1000.0)
+	_tap(m.get_global_rect().get_center())
+	await _frames(2)
+	check(not map.lantern_moment_playing(), "a tap after the grace shows the lit map")
+	eq(map._lanterns(), 1, "the lantern is lit")
+	_kill()
+
+## With reduced motion, taps during the moment do not hold it back. The scene
+## opens after the short fade, however often the player taps.
+func test_taps_with_reduced_motion_do_not_delay_the_scene() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _win_market_lantern(82)
+	var start := Time.get_ticks_msec()
+	var opened := -1
+	while Time.get_ticks_msec() - start < 2000:
+		for m in _moments():
+			m.skip()
+		if _dialogue() != null:
+			opened = Time.get_ticks_msec() - start
+			break
+		await _wait(0.1)
+	check(opened >= 0 and opened < 1000, "the scene opened %d ms after the moment began, while the player tapped" % opened)
+	Sound.reduced_motion = was
+	_kill()
+
+## A stop on the result or during the lantern moment loses nothing: Continue
+## plays the moment again, and then the victory scene opens.
+func test_continue_replays_the_lantern_moment() -> void:
+	await _win_market_lantern(83)
+	eq(_saved()["pending_story"], "lantern1_after", "the save holds the pending scene")
+	await _continue_game()
+	check(_moments().size() == 1, "the moment plays after Continue")
+	var map: Control = main.adventure.map
+	eq(map._lanterns(), 0, "the map shows the lantern dark first")
+	check(_dialogue() == null, "no scene during the moment")
+	var t := 0.0
+	while not _moments().is_empty() and t < 4.0:
+		await _wait(0.05)
+		t += 0.05
+	await _frames()
+	var d := _dialogue()
+	check(d != null and d.index == 0, "the victory scene opens after the moment")
+	_kill()
+
+## The level-up can open under the finger that closed the last page. A tap on
+## a Choose button in its first moments picks nothing. A later tap picks.
+func test_a_quick_tap_on_the_level_up_picks_nothing() -> void:
+	_new_save("guardian", 84)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames()
+	var ov := _levelup()
+	check(ov != null, "the level-up is open")
+	if ov == null:
+		return
+	var b := _button_in(ov, "Choose")
+	check(b != null, "a card has a Choose button")
+	if b == null:
+		return
+	_tap(b.get_global_rect().get_center())
+	await _frames(2)
+	eq(game.state["hero"]["picks"].size(), 0, "picks after a quick tap")
+	await _wait(Dialogue.CHOICE_DELAY_MS / 1000.0 + 0.05)
+	_tap(b.get_global_rect().get_center())
+	await _frames(2)
+	eq(game.state["hero"]["picks"].size(), 1, "picks after a tap once the cards are in view")
+	_kill()
+
+## When the mill scene ends with a level-up waiting, the Tide Compass toast
+## waits until the upgrade is chosen, so the level-up does not hide it.
+func test_the_compass_toast_waits_for_the_level_up() -> void:
+	_new_save("spellcaster", 85)
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.save()
+	await _continue_game()
+	await _frames()
+	check(_levelup() == null, "no level-up before the scene")
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	check(Progression.pending_levels(game.state) > 0, "a level-up waits")
+	main.story("lantern2_after")
+	await _frames()
+	var d := _dialogue()
+	check(d != null, "the mill scene shows")
+	if d == null:
+		return
+	d._choose("guess_callum")
+	await _frames(3)
+	var ov := _levelup()
+	check(ov != null, "the level-up opens after the scene")
+	check(not (main.adventure._toast_t > 0.0 and main.adventure._toast.text.begins_with("Found the")), "no toast under the level-up")
+	if ov == null:
+		return
+	var b := _button_in(ov, "Choose")
+	b.pressed.emit()
+	await _frames(3)
+	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast after the choice")
+	check(main.adventure._toast_t > 3.0, "the toast has its full time")
+	_kill()

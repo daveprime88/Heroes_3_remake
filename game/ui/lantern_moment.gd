@@ -4,9 +4,12 @@ extends Control
 ## district lights up. Then `finished` fires once, and the moment goes.
 ##
 ## The moment covers the screen and takes every tap. A tap or Android Back
-## shows the lit map at once. The moment then waits a short time before it
-## finishes, so that tap can never reach what opens next. With reduced motion
-## the view moves to the lit lantern at once, under one short fade.
+## shows the lit map at once. A tap in the first TAP_GRACE_MS does nothing, so
+## the second tap of a double tap on the result's Continue cannot skip the
+## moment. After a skip the moment waits a short time before it finishes, so
+## that tap can never reach what opens next. Later taps change nothing. With
+## reduced motion the view moves to the lit lantern at once, under one short
+## fade.
 ##
 ## The save already holds the lit lantern and the pending victory scene, so a
 ## stop at any point loses nothing.
@@ -21,6 +24,8 @@ const DURATION := GLIDE + BLOOM + SPREAD
 ## The fade with reduced motion, and the pause after a skip.
 const FADE := 0.35
 const HOLD := 0.4
+## A tap this soon after the moment opens does not skip it, in milliseconds.
+const TAP_GRACE_MS := 400
 
 var map: Control
 var lantern := 0
@@ -35,6 +40,7 @@ var _wait := 0.0
 var _sent := false
 var _still := false
 var _shade := 0.0
+var _opened_ms := 0
 
 ## `map_view` is the adventure map. `number` is the lantern's number and
 ## `at` its tile.
@@ -45,6 +51,7 @@ func setup(map_view: Control, number: int, at: Vector2i) -> void:
 
 func _ready() -> void:
 	set_meta("lantern_moment", true)
+	_opened_ms = Time.get_ticks_msec()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_still = Sound.reduced_motion
@@ -73,6 +80,9 @@ func _process(delta: float) -> void:
 		if _still:
 			_show_lit()
 			_wait = FADE
+		elif _shown:
+			# A skip came before the map had its size. Now the view can move.
+			_show_lit()
 	if _shown:
 		_wait -= delta
 		if _still:
@@ -104,7 +114,7 @@ func _show_lit() -> void:
 
 ## Jumps to the lit map. Nothing else starts until the pause ends.
 func skip() -> void:
-	if _sent or (_shown and not _still):
+	if _sent or _shown:
 		return
 	if not _started and is_instance_valid(map) and map.size.x > 0.0:
 		_started = true
@@ -124,7 +134,7 @@ func _send() -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	accept_event()
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.pressed and Time.get_ticks_msec() - _opened_ms >= TAP_GRACE_MS:
 		skip()
 
 ## Android Back shows the lit map, as a tap does. It decides nothing.

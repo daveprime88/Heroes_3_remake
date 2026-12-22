@@ -25,6 +25,11 @@ func _continue_game() -> void:
 	game.get_tree().root.add_child(main)
 	main._continue()
 	await _frames()
+	# A pending victory scene plays its lantern moment first. Skip it.
+	for c in main.get_children():
+		if c.has_meta("lantern_moment") and not c.is_queued_for_deletion():
+			c.skip()
+			await _wait(c.HOLD + 0.1)
 
 func _dialogue() -> Control:
 	for c in main.get_children():
@@ -714,6 +719,7 @@ func test_a_tap_during_the_lantern_moment_starts_nothing() -> void:
 	var hero: Vector2i = game.hero_pos()
 	var mp := int(game.state["hero"]["mp"])
 	check(map.lantern_moment_playing(), "the moment plays")
+	await _wait(LanternMoment.TAP_GRACE_MS / 1000.0 + 0.05)
 	# The tap lands on the hero's neighbour tile, where a second tap would walk.
 	var spot: Vector2 = map.get_global_rect().position + map.cell_center(hero + Vector2i(1, 0)) - map.cam
 	_tap(spot, true)

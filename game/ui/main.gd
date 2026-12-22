@@ -183,6 +183,14 @@ func _continue() -> void:
 			show_ending()
 		return
 	show_adventure()
+	# A victory scene that was pending plays its lantern moment again first,
+	# so a stop on the result or during the moment still shows the lighting.
+	if pending.begins_with("lantern") and pending.ends_with("_after"):
+		var key := pending
+		if key == "lantern1_after" or key == "lantern2_after":
+			Sound.sfx("lantern")
+		_lantern_moment(key, func(): story(key, _follow_up(key)))
+		return
 	# All three lanterns are lit, but no ending was chosen: ask again.
 	if pending == "" and int(Game.state["lanterns"]) >= 3:
 		pending = "lantern3_after"
@@ -419,8 +427,9 @@ func story(key: String, after: Callable = Callable()) -> void:
 			if effect.begins_with("home:"):
 				_home_result(effect.substr(5))
 		if World.SCENE_FINDS.has(key) and is_instance_valid(adventure):
+			# The find shows once no level-up covers the map.
 			var a: Dictionary = Progression.ARTIFACTS[World.SCENE_FINDS[key]]
-			adventure.toast("Found the %s: %s" % [a["name"], a["text"]])
+			_find_toast = "Found the %s: %s" % [a["name"], a["text"]]
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())
@@ -442,11 +451,12 @@ func _pages(pages: Array, cb: Callable) -> void:
 	add_child(d)
 
 func _check_level() -> void:
-	if Game.state.is_empty() or Progression.pending_levels(Game.state) <= 0:
+	if Game.state.is_empty():
 		return
 	# The last victory can award more than one level. Leave the homecoming
 	# visible and let the player claim each upgrade from the ending.
-	if int(Game.state["lanterns"]) >= 3 or Game.state["ending"] != "":
+	if Progression.pending_levels(Game.state) <= 0 or int(Game.state["lanterns"]) >= 3 or Game.state["ending"] != "":
+		_show_find()
 		return
 	# A dialogue that just finished is still a child until the end of the frame.
 	for c in get_children():
@@ -455,6 +465,15 @@ func _check_level() -> void:
 		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
 			return
 	show_levelup()
+
+## Shows what the last scene found, such as the Tide Compass, as a toast.
+## It waits until the level-ups are chosen, so the player can read it.
+var _find_toast := ""
+
+func _show_find() -> void:
+	if _find_toast != "" and adventure != null and is_instance_valid(adventure):
+		adventure.toast(_find_toast)
+	_find_toast = ""
 
 func show_levelup() -> void:
 	var home: bool = Game.state["ending"] != ""
@@ -489,6 +508,21 @@ func show_levelup() -> void:
 	if home:
 		h["ov"].set_meta("closable", true)
 		col.add_child(UI.button("Decide later", h["ov"].queue_free))
+	# The cards can open under the finger that closed a scene. Their buttons
+	# take a tap only after the same delay as a story choice.
+	var buttons := col.find_children("*", "Button", true, false)
+	for b in buttons:
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The timer is a child of the overlay, so it never fires after it goes.
+	var gate := Timer.new()
+	gate.one_shot = true
+	gate.wait_time = Dialogue.CHOICE_DELAY_MS / 1000.0
+	gate.autostart = true
+	gate.timeout.connect(func():
+		for b in buttons:
+			if is_instance_valid(b):
+				b.mouse_filter = Control.MOUSE_FILTER_STOP)
+	col.add_child(gate)
 	add_child(h["ov"])
 	Sound.sfx("level")
 

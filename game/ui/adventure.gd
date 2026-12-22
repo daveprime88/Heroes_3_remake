@@ -42,6 +42,8 @@ const CANDLE_NOTICE := 2
 ## ends, in milliseconds. `_tap_shield` takes them meanwhile.
 const TAP_GRACE_MS := 350
 var _tap_shield: Control
+## The lanterns that the map showed lit when the sidebar last refreshed.
+var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
 const COIN_FLIGHT := 0.6
 const COIN_GAP := 0.07
@@ -495,6 +497,10 @@ func _process(delta: float) -> void:
 	# checks the treasury itself.
 	if not Game.state.is_empty() and _gold_last >= 0 and int(Game.state["gold"]) != _gold_last and not day_changing():
 		_refresh()
+	# The sidebar follows the lanterns that the map shows lit.
+	if not Game.state.is_empty() and map.lanterns_shown() != _lanterns_seen:
+		_lanterns_seen = map.lanterns_shown()
+		_refresh()
 	_since_side += delta
 	_glow_town(_since_side >= 0.033)
 	if _since_side < 0.033:
@@ -546,6 +552,10 @@ func _refresh() -> void:
 	var day := int(Game.state["day"])
 	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
 	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200
+	# The market lantern reopens the market. Its gold shows once the map shows
+	# the lantern lit, so the sidebar does not give the lantern moment away.
+	if map.lanterns_shown() < 1 and Game.state["town"]["built"].has("market"):
+		income -= int(Town.BUILDINGS["market"].get("income", 0))
 	_refresh_gold()
 	var to_week := 7 - ((day - 1) % 7)
 	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
@@ -1400,13 +1410,18 @@ func memories_seen() -> Vector2i:
 ## the rest.
 const TRACKER_SPLIT := 0.48
 
+## The lanterns that the tracker shows lit: those that the map shows lit, so
+## a lantern moment lights the new lantern on the map first.
+func tracker_lit() -> int:
+	return map.lanterns_shown()
+
 func _draw_tracker() -> void:
 	if Game.state.is_empty():
 		return
 	var w := _tracker.size.x
 	var h := _tracker.size.y
 	var split := w * TRACKER_SPLIT
-	var lit := int(Game.state["lanterns"])
+	var lit := tracker_lit()
 	var lw := split / 3.0
 	for i in range(3):
 		_draw_lantern_icon(Vector2(lw * (i + 0.5), h / 2.0), h, i < lit)

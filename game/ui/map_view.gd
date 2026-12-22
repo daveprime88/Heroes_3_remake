@@ -516,6 +516,11 @@ func _in_view(r: Rect2) -> bool:
 func _lanterns() -> int:
 	return moment_lit if moment_lit >= 0 else int(Game.state["lanterns"])
 
+## The number of lanterns the map shows lit. While a lantern moment shows the
+## new lantern dark, it is one less than the save holds.
+func lanterns_shown() -> int:
+	return _lanterns()
+
 ## Objects on explored tiles in view, back to front. Objects under the fog
 ## are never drawn, so the map does not reveal unknown enemies.
 func _objects_to_draw(v: Rect2i) -> Array:

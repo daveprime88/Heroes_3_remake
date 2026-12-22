@@ -1508,3 +1508,33 @@ func test_the_days_gold_arrives_in_the_morning() -> void:
 	eq(_gold_shown(), after, "after a tap the figure is up to date")
 	check(not adv.coins_flying(), "no coins fly after the tap")
 	Sound.reduced_motion = was
+
+## A dwelling that Hester built brings its first recruits that morning. The
+## report shows the building with those recruits beside it, and no line of
+## text. Gold that Hester spent shows beside the income.
+func test_morning_report_shows_a_new_dwelling_and_its_recruits() -> void:
+	const DayChange := preload("res://ui/day_change.gd")
+	var s := {"gold": 1000, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
+	s["town"]["plan"] = "defence"
+	s["town"]["auto_build"] = true
+	var before := int(s["gold"])
+	var news := Town.process_days(s, 2)
+	check(s["town"]["built"].has("briar"), "Hester built the Briar Range")
+	var report := DayChange.items(news, {})
+	eq(report, [
+		{"kind": "gold", "amount": Town.BASE_INCOME},
+		{"kind": "built", "key": "briar", "name": "Briar Range", "troops": {"briar_scout": 6}}], "items")
+	DayChange.add_spending(report, before, int(s["gold"]))
+	eq(report[1], {"kind": "spent", "amount": 800}, "the cost of the Briar Range follows the income")
+	var quiet := DayChange.items(["Day 3: +500 gold."], {})
+	DayChange.add_spending(quiet, 100, 600)
+	eq(quiet, [{"kind": "gold", "amount": 500}], "a night with no spending adds nothing")
+	var dc: Control = DayChange.new()
+	dc.setup(2, report, false, false, false)
+	holder.add_child(dc)
+	await tree.process_frame
+	eq(dc.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Hester built the")), [],
+		"no line of text repeats the news")
+	var spent: Label = dc.find_child("Spent", true, false)
+	check(spent != null and spent.text == "−800", "the spent gold shows as −800")
+	dc.free()

@@ -760,6 +760,7 @@ func _rest(short: bool = false) -> String:
 	Sound.sfx("turn")
 	var mp_before := int(Game.state["hero"]["mp"])
 	var growth := Town.weekly_growth(Game.state["town"])
+	var gold_before := int(Game.state["gold"])
 	if day_change_scale > 0.0:
 		_moves_shown = mp_before
 		_night = true
@@ -768,7 +769,7 @@ func _rest(short: bool = false) -> String:
 		_gold_from = _screen_at(World.TOWN)
 	var news := Game.end_day()
 	day_ended.emit(news)
-	_show_day_change(news, growth, short)
+	_show_day_change(news, growth, short, gold_before)
 	return Journey.news_summary(news, int(Game.state["day"]))
 
 # --- Change of day -------------------------------------------------------------
@@ -781,12 +782,14 @@ func day_changing() -> bool:
 func handle_back() -> bool:
 	return day_changing()
 
-func _show_day_change(news: Array, growth: Dictionary, short: bool) -> void:
+func _show_day_change(news: Array, growth: Dictionary, short: bool, gold_before: int) -> void:
 	if day_change_scale <= 0.0:
 		return
 	var day := int(Game.state["day"])
 	var dc: Control = DayChange.new()
-	dc.setup(day, DayChange.items(news, growth), (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
+	var report := DayChange.items(news, growth)
+	DayChange.add_spending(report, gold_before, int(Game.state["gold"]))
+	dc.setup(day, report, (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
 	dc.morning.connect(_fill_moves)
 	dc.morning.connect(_morning_gold)
 	dc.finished.connect(_on_day_changed)

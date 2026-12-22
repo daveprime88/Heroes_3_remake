@@ -19,7 +19,9 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pyloudnorm
 import soundfile as sf
+from scipy import signal
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -143,9 +145,12 @@ class MusicFiles(unittest.TestCase):
 
 class EffectFiles(unittest.TestCase):
 
-    LIMITS = {"tap": 0.3, "step": 0.5, "melee": 1.0, "arrow": 1.0, "defend": 1.0,
-              "pickup": 1.5, "turn": 2.0, "build": 2.5, "spell": 3.0, "level": 4.0,
+    LIMITS = {"tap": 0.2, "step": 0.3, "melee": 1.0, "arrow": 1.0, "defend": 0.6,
+              "pickup": 1.5, "turn": 1.5, "build": 2.5, "spell": 3.0, "level": 4.0,
               "lantern": 7.0, "victory": 9.0, "defeat": 9.0}
+    # The foley that repeats, and the seconds of each file that hold it. The
+    # rest of build.wav is its plucked chord.
+    FOLEY = {"tap": None, "step": None, "defend": None, "build": 0.55}
 
     def test_effects_are_short_16_bit_files_with_headroom(self):
         """Each effect is 16-bit PCM at 44.1 kHz, shorter than its limit, and peaks at or below -1 dBTP."""
@@ -173,6 +178,62 @@ class EffectFiles(unittest.TestCase):
             with self.subTest(name):
                 x, sr = read(f"{name}.wav")
                 self.assertLess(np.abs(x[-int(0.005 * sr):]).max(), 10 ** (-50 / 20))
+
+
+    def foley(self, name: str) -> tuple[np.ndarray, int]:
+        x, sr = read(f"{name}.wav")
+        upto = self.FOLEY[name]
+        return (x if upto is None else x[:int(upto * sr)]), sr
+
+    def test_repeated_foley_has_no_pitched_ring(self):
+        """In the foley that repeats, no partial from 60 Hz to 2.5 kHz stands 14 dB above its octave.
+
+        A strong partial is the pitched "donk" of a struck block, which makes
+        a sound that repeats all game long tiring. Felt, cloth, leather and
+        earth have no such partial. The spectrum averages 1024-sample
+        windows over the first 0.3 s, so the noise in a short sound does not
+        read as a partial.
+        """
+        for name in self.FOLEY:
+            with self.subTest(name):
+                x, sr = self.foley(name)
+                mono = x.mean(axis=1)[:int(0.3 * sr)]
+                f, p = signal.welch(mono, sr, nperseg=1024)
+                keep = (f > 60) & (f < 2500)
+                f, p = f[keep], p[keep]
+                i = int(p.argmax())
+                octave = (f > f[i] / 2) & (f < f[i] * 2)
+                self.assertLess(10 * math.log10(p[i] / np.median(p[octave])), 14.0)
+
+    def test_frequent_foley_starts_softly_and_ends_soon(self):
+        """Tap, step and build's knocks take 2 ms or more to rise from -40 to -6 dB below their peak.
+
+        Tap and step also fall 40 dB below their peak within 150 ms, so a
+        quick run of them never blurs into a roll.
+        """
+        for name in ("tap", "step", "build"):
+            with self.subTest(name):
+                x, sr = self.foley(name)
+                level = np.abs(x).max(axis=1)
+                top = level.max()
+                rise = int(np.argmax(level > top * 10 ** (-6 / 20))) - \
+                    int(np.argmax(level > top * 10 ** (-40 / 20)))
+                self.assertGreaterEqual(rise / sr, 0.002)
+        for name in ("tap", "step"):
+            with self.subTest(name):
+                x, sr = read(f"{name}.wav")
+                w = int(0.005 * sr)
+                power = np.convolve((x ** 2).mean(axis=1), np.ones(w) / w, mode="same")
+                loud = np.nonzero(power > power.max() * 10 ** (-40 / 10))[0]
+                self.assertLessEqual((loud[-1] - loud[0]) / sr, 0.15)
+
+    def test_frequent_effects_stay_quiet(self):
+        """Tap and step stay at or below -35 LUFS, and turn at or below -26 LUFS, as analyse.py measures them."""
+        for name, most in (("tap", -35.0), ("step", -35.0), ("turn", -26.0)):
+            with self.subTest(name):
+                x, sr = read(f"{name}.wav")
+                meter = pyloudnorm.Meter(sr, block_size=min(0.4, len(x) / sr * 0.9))
+                self.assertLessEqual(meter.integrated_loudness(x), most)
 
 
 class ImportSettings(unittest.TestCase):

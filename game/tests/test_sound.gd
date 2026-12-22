@@ -477,7 +477,7 @@ func test_release_frees_every_playback_quickly() -> void:
 	var s := _sound()
 	s.music("battle")
 	s.sfx("melee")
-	s.sfx("tap")
+	s.sfx("pickup")
 	s.sfx("victory")
 	await _wait(0.2)
 	var refs := []

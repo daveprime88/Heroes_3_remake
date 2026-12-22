@@ -9,6 +9,7 @@ tire the ear. Each musical sting quotes the lantern motif.
 from __future__ import annotations
 
 import numpy as np
+import pyloudnorm
 
 import engine
 from engine import Note, Part, Piece
@@ -16,7 +17,8 @@ from notation import pitch, seq
 from pieces.common import (FLUTTER, celesta, cellos, choir, glock, gliss, harp, horns, kit,
                            pizz, roll, timpani, trombones, trumpets, violas, violins, violins2,
                            basses, clarinet, flute)
-from synth import band, env, karplus, modal, n_samples, place, sparkles, stereo, sweep_band
+from synth import (band, env, grains, karplus, modal, n_samples, place, soft_hit, sparkles,
+                   stereo, sweep_band)
 
 
 def music(bpm: float, beats: float, parts: list[Part], rt60: float = 1.8, wet: float = 0.3,
@@ -26,6 +28,16 @@ def music(bpm: float, beats: float, parts: list[Part], rt60: float = 1.8, wet: f
                   rt60=rt60, wet=wet)
     x, _ = engine.mix(piece)
     return x
+
+
+def loudness(x: np.ndarray) -> float:
+    """Integrated loudness in LUFS, as analyse.py measures it.
+
+    A sound shorter than 0.45 s gets a gating block of 90% of its length,
+    because the standard 0.4 s block does not fit.
+    """
+    return pyloudnorm.Meter(engine.SR, block_size=min(0.4, len(x) / engine.SR * 0.9)) \
+        .integrated_loudness(x)
 
 
 def room(x: np.ndarray, rt60: float = 0.5, wet: float = 0.18, seed: int = 11) -> np.ndarray:
@@ -57,7 +69,7 @@ def finish(x: np.ndarray, *, lufs: float | None = None, peak_db: float | None = 
     x[-fade:] *= ramp[:, None] if x.ndim == 2 else ramp
     if lufs is not None:
         x2 = x if x.ndim == 2 else x[:, None]
-        x = x * engine.db(lufs - engine.loudness(x2))
+        x = x * engine.db(lufs - loudness(x2))
     if peak_db is not None:
         x = x * engine.db(peak_db) / np.abs(x).max()
     x2 = x if x.ndim == 2 else x[:, None]
@@ -69,43 +81,48 @@ def finish(x: np.ndarray, *, lufs: float | None = None, peak_db: float | None = 
 
 
 # --- Foley ------------------------------------------------------------------
+#
+# The sounds that repeat (tap, step, build's knocks, defend) are soft foley:
+# filtered noise with a rounded attack of a few milliseconds and no pitched
+# body, so they never "donk" like a stock interface sound. They sit well
+# under the occasional effects and give way to the music.
 
 def step() -> np.ndarray:
-    """A soft boot on packed earth and wood: heel, then toe."""
+    """One soft footfall on earth: a muffled press, a brush of soil and a little grit."""
     rng = np.random.default_rng(101)
-    dur = 0.3
+    dur = 0.2
+    press = soft_hit(dur, 90, 450, 0.006, 0.075, rng)
+    brush = band(rng.standard_normal(n_samples(0.07)), 450, 1900) * np.hanning(n_samples(0.07)) ** 2
+    soil = grains(0.06, rng, count=7, lo=1200, hi=3200, decay=0.003)
     out = np.zeros(n_samples(dur))
-    for at, cut, gain in ((0.0, 650, 1.0), (0.05, 950, 0.55)):
-        thud = band(rng.standard_normal(n_samples(0.2)), None, cut) * env(0.2, 0.002, 0.07)
-        body = modal([92, 160], [0.06, 0.04], [0.6, 0.25], 0.2, rng, attack=0.003)
-        grit = band(rng.standard_normal(n_samples(0.2)), 2200, 5000) * env(0.2, 0.001, 0.03)
-        place(out, gain * (thud + body + 0.12 * grit), at)
-    return finish(room(band(out, 60, 6000), rt60=0.3, wet=0.07), peak_db=-11.0)
+    place(out, press, 0.0)
+    place(out, 0.08 * brush, 0.004)
+    place(out, 0.06 * soil, 0.01)
+    return finish(room(band(out, 90, 3500), rt60=0.25, wet=0.05), lufs=-36.5)
 
 
 def tap() -> np.ndarray:
-    """A small wooden tick for buttons: warm and short, never a beep."""
+    """A fingertip on felt over wood, for buttons: a short, dull touch with no ring."""
     rng = np.random.default_rng(102)
-    tick = modal([1150, 2470, 3900], [0.045, 0.03, 0.02], [1.0, 0.45, 0.2], 0.12, rng)
-    click = band(rng.standard_normal(n_samples(0.12)), 1500, 6000) * env(0.12, 0.0003, 0.006)
-    body = modal([420], [0.03], [0.5], 0.12, rng)
-    x = band(tick + 0.4 * click + body, None, 7000)
-    return finish(room(x, rt60=0.25, wet=0.08), peak_db=-12.0)
+    dur = 0.09
+    pad = soft_hit(dur, 300, 1500, 0.004, 0.035, rng)
+    touch = soft_hit(dur, 1100, 2800, 0.003, 0.012, rng)
+    x = band(pad + 0.3 * touch, None, 3500)
+    return finish(room(x, rt60=0.2, wet=0.04), lufs=-36.3)
 
 
 def melee() -> np.ndarray:
-    """A sword meeting a blade or shield: crack, ringing steel, a body thump."""
+    """A sword meeting a blade or shield: crack, ringing steel and a dull body blow."""
     rng = np.random.default_rng(103)
     dur = 0.9
     crack = band(rng.standard_normal(n_samples(dur)), 900, 7000) * env(dur, 0.0005, 0.025)
     freqs = [612, 615, 1431, 2213, 2218, 3172, 4381]
     ring = modal(freqs, [0.55, 0.5, 0.42, 0.33, 0.3, 0.22, 0.16],
                  [0.5, 0.5, 0.55, 0.4, 0.3, 0.25, 0.15], dur, rng)
-    thump = band(rng.standard_normal(n_samples(dur)), None, 320) * env(dur, 0.002, 0.09)
-    sub = modal([78], [0.1], [1.0], dur, rng, attack=0.002)
-    x = 0.9 * crack + 0.32 * ring + 1.4 * thump + 0.7 * sub
+    blow = soft_hit(dur, 60, 300, 0.004, 0.06, rng)
+    x = 0.9 * crack + 0.32 * ring + 1.1 * blow
     x = band(x, 45, 8500)
-    return finish(room(stereo(x, 0.0, width_ms=0.4), rt60=0.6, wet=0.22), peak_db=-3.0)
+    return finish(room(stereo(x, 0.0, width_ms=0.4), rt60=0.6, wet=0.22), lufs=-25.3)
 
 
 def arrow() -> np.ndarray:
@@ -124,24 +141,24 @@ def arrow() -> np.ndarray:
 
 
 def defend() -> np.ndarray:
-    """Raising a shield: a leather rustle, then a firm wooden thunk with an iron boss."""
+    """Raising a shield: a leather creak, then the padded shield settles against the arm."""
     rng = np.random.default_rng(105)
-    dur = 0.7
-    rustle = band(rng.standard_normal(n_samples(0.16)), 700, 3200) * np.hanning(n_samples(0.16))
-    wood = modal([176, 405, 770, 1230], [0.14, 0.09, 0.06, 0.04], [1.0, 0.6, 0.35, 0.2], dur, rng)
-    boss = modal([1260, 2935, 4100], [0.35, 0.22, 0.12], [0.2, 0.12, 0.05], dur, rng)
-    thump = band(rng.standard_normal(n_samples(dur)), None, 260) * env(dur, 0.002, 0.08)
-    out = np.zeros(n_samples(dur + 0.15))
-    place(out, 0.35 * rustle, 0.0)
-    place(out, 0.8 * wood + boss + 1.2 * thump, 0.11)
-    return finish(room(band(out, 50, 9000), rt60=0.55, wet=0.18), peak_db=-5.0)
+    dur = 0.45
+    creak = sweep_band(rng.standard_normal(n_samples(0.18)), 600, 1500, q=1.4)
+    creak *= np.hanning(n_samples(0.18))
+    settle = soft_hit(0.3, 90, 700, 0.005, 0.09, rng)
+    strap = soft_hit(0.3, 700, 2000, 0.003, 0.02, rng)
+    out = np.zeros(n_samples(dur))
+    place(out, 0.3 * creak, 0.0)
+    place(out, settle + 0.15 * strap, 0.12)
+    return finish(room(band(out, 70, 4000), rt60=0.4, wet=0.1), lufs=-29.5)
 
 
-def hammer(rng: np.random.Generator, pitch_scale: float = 1.0) -> np.ndarray:
-    wood = modal([215 * pitch_scale, 520 * pitch_scale, 1090 * pitch_scale, 1800 * pitch_scale],
-                 [0.16, 0.09, 0.05, 0.03], [1.0, 0.55, 0.3, 0.15], 0.35, rng)
-    click = band(rng.standard_normal(n_samples(0.35)), 1200, 5000) * env(0.35, 0.0003, 0.01)
-    return band(wood + 0.4 * click, None, 7000)
+def knock(rng: np.random.Generator, bright: float = 1.0) -> np.ndarray:
+    """A felt-wrapped mallet on a beam: a dull knock with no ring."""
+    thud = soft_hit(0.2, 120, 800, 0.005, 0.06, rng)
+    wood = soft_hit(0.2, 600 * bright, 1600 * bright, 0.004, 0.02, rng)
+    return band(thud + 0.35 * wood, None, 3000)
 
 
 # --- Musical stings -----------------------------------------------------------
@@ -262,44 +279,40 @@ def spell() -> np.ndarray:
 
 
 def pickup() -> np.ndarray:
-    """A small reward: three rising notes of D major and a glint."""
-    rng = np.random.default_rng(108)
-    cel = celesta(dyn=[(0, .6)])
-    cel.add(seq("A5:.25 D6:.25 F#6:.25 A6:1"))
-    gl = glock(dyn=[(0, .5)])
-    gl.add(seq("r:.5 F#6:.25 A6:1", vel=70))
+    """A small reward: three rising notes of D major on a soft celesta over a harp fifth."""
+    cel = celesta(dyn=[(0, .5)])
+    cel.add(seq("A4:.25 D5:.25 F#5:.25 A5:1", vel=62))
     hp = harp(dyn=[(0, .5)])
-    hp.add(seq("D4+A4:1.5", vel=70))
-    x = music(150, 1.75, [cel, gl, hp], rt60=1.4, wet=0.3, tail=1.2)
-    place(x, stereo(0.04 * sparkles(0.5, rng, count=10, lo=4000), 0.1, width_ms=0.6), 0.1)
-    return finish(x, peak_db=-6.0, max_s=1.4)
+    hp.add(seq("D4+A4:1.5", vel=65))
+    x = music(150, 1.75, [cel, hp], rt60=1.4, wet=0.3, tail=1.2)
+    return finish(x, lufs=-20.5, max_s=1.4)
 
 
 def turn() -> np.ndarray:
-    """A new turn: a gently rolled harp chord and one celesta note, quiet and warm."""
+    """A new turn: a gently rolled harp chord and one low celesta note, quiet and warm."""
     hp = harp(dyn=[(0, .45)])
     hp.add([Note(0.06 * i, 2.0, p) for i, p in
             enumerate([pitch(n) for n in ("D3", "A3", "D4", "F#4", "A4")])])
-    cel = celesta(dyn=[(0, .4)])
-    cel.add(seq("r:.25 D6:1.5", vel=70))
+    cel = celesta(dyn=[(0, .35)])
+    cel.add(seq("r:.25 D5:1.5", vel=55))
     x = music(100, 2.0, [hp, cel], rt60=1.6, wet=0.3, tail=1.5)
-    return finish(x, peak_db=-9.0, max_s=1.8)
+    return finish(x, lufs=-27.5, max_s=1.4)
 
 
 def build() -> np.ndarray:
-    """Construction: three mallet knocks on timber, then a bright plucked chord."""
+    """Construction: three soft mallet knocks on timber, then a plucked F major chord."""
     rng = np.random.default_rng(109)
     pz = pizz(dyn=[(0, .6)])
-    pz.add(seq("F3+C4+A4:1", vel=85))
-    gl = glock(dyn=[(0, .5)])
-    gl.add(seq("C6:.5 F6:1", vel=70))
+    pz.add(seq("F3+C4+A4:1", vel=80))
+    hp = harp(dyn=[(0, .45)])
+    hp.add(seq("r:.25 C5:.5 F5:1", vel=60))
     x = np.zeros((n_samples(2.4), 2))
-    tune = music(110, 1.5, [pz, gl], rt60=1.4, wet=0.25, tail=1.2)
+    tune = music(110, 1.5, [pz, hp], rt60=1.4, wet=0.25, tail=1.2)
     place(x, tune, 0.6, gain=2.0)
-    for i, (at, scale) in enumerate(((0.0, 1.0), (0.19, 1.04), (0.38, 0.97))):
-        knock = room(hammer(rng, scale), rt60=0.45, wet=0.15, seed=20 + i)
-        place(x, 1.6 * knock, at)
-    return finish(x, peak_db=-6.0, max_s=2.0)
+    for i, (at, bright) in enumerate(((0.0, 1.0), (0.2, 1.05), (0.4, 0.95))):
+        k = room(knock(rng, bright), rt60=0.35, wet=0.1, seed=20 + i)
+        place(x, 2.2 * k, at)
+    return finish(x, lufs=-32.5, max_s=2.0)
 
 
 EFFECTS = {

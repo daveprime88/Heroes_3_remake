@@ -47,6 +47,25 @@ def modal(freqs, t60s, amps, dur: float, rng: np.random.Generator, attack: float
     return out * np.clip(t / attack, 0, 1)
 
 
+def soft_hit(dur: float, lo: float | None, hi: float | None, attack: float, decay: float,
+             rng: np.random.Generator) -> np.ndarray:
+    """Band-limited noise with a rounded attack: felt, cloth, leather or a foot on earth.
+
+    It has no partials, so it never rings at a pitch the way ``modal`` does.
+    """
+    return band(rng.standard_normal(n_samples(dur)), lo, hi) * env(dur, attack, decay, curve=2.0)
+
+
+def grains(dur: float, rng: np.random.Generator, count: int, lo: float, hi: float,
+           decay: float = 0.004) -> np.ndarray:
+    """A few tiny noise grains scattered over ``dur``: soil, fibre or paper crackle."""
+    out = np.zeros(n_samples(dur))
+    for _ in range(count):
+        grain = band(rng.standard_normal(n_samples(decay * 3)), lo, hi) * env(decay * 3, 0.0005, decay)
+        place(out, grain * rng.uniform(0.3, 1.0), dur * rng.random() ** 1.5)
+    return out
+
+
 def sweep_band(x: np.ndarray, f_start: float, f_end: float, q: float = 1.2) -> np.ndarray:
     """Band-pass filter whose centre glides from ``f_start`` to ``f_end`` (log scale).
 

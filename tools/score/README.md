@@ -17,14 +17,14 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `level.wav` | 3.6 s | Harp rise, the motif on glockenspiel, warm horn chord. |
 | `lantern.wav` | 6.5 s | Ignition breath, the moth flutter on celesta, choir and strings glowing into D major. |
 | `spell.wav` | 2.8 s | Harp sweep in D lydian, choir breath, celesta cluster and glints. |
-| `pickup.wav` | 1.4 s | Three rising celesta notes and a glint. |
-| `turn.wav` | 1.8 s | A rolled harp chord and one celesta note. Quiet, because it repeats often. |
-| `build.wav` | 2.0 s | Three mallet knocks on timber, then a plucked F major chord. |
-| `melee.wav` | 0.6 s | Crack, ringing steel and a body thump. Starts on the impact. |
+| `pickup.wav` | 1.4 s | Three rising notes on a soft, mid-register celesta over a harp fifth. |
+| `turn.wav` | 1.4 s | A rolled harp chord and one low celesta note. Quiet, because it repeats often. |
+| `build.wav` | 2.0 s | Three soft knocks of a felt mallet on timber, then a plucked F major chord with harp. |
+| `melee.wav` | 0.6 s | Crack, ringing steel and a dull body blow. Starts on the impact. |
 | `arrow.wav` | 0.8 s | Bow-string release and the flight. It has no impact sound. |
-| `defend.wav` | 0.7 s | Leather rustle, then a wooden shield thunk with an iron boss. |
-| `step.wav` | 0.3 s | A soft heel and toe on packed earth. |
-| `tap.wav` | 0.2 s | A small wooden tick for buttons. |
+| `defend.wav` | 0.5 s | A leather creak, then the padded shield settles against the arm. |
+| `step.wav` | 0.3 s | One soft footfall on earth, with a brush of soil. |
+| `tap.wav` | 0.2 s | A fingertip on felt, for buttons. Dull and short, with no ring. |
 
 Each asset has a Godot `.import` file. The music imports with `loop=true`. The four scene tracks loop from `loop_offset=0.0`. The two endings loop from `loop_offset=21.977347`, the start of bar 7, so their openings play once. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
 
@@ -108,7 +108,9 @@ Three techniques do most of the work against a mechanical sound. First, the sust
 
 ## Levels
 
-The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -19.7 and -18.1 LUFS for the beacon, and -21.2 and -17.8 LUFS for the flotilla. Every true peak is at or below -1 dBTP. Effects are set by role: frequent sounds peak low (tap -12 dBFS, step -11, turn -9) and occasional ones higher (melee -3, victory -15 LUFS). Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
+The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -19.7 and -18.1 LUFS for the beacon, and -21.2 and -17.8 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
+
+Effects are set by role. The foley that repeats is soft filtered noise with no pitched body and a rounded attack of a few milliseconds: tap -36.3 LUFS, step -36.5, build -32.5 and defend -29.5. Turn is -27.5 LUFS and pickup -20.5. The occasional effects are louder: melee -25.3 LUFS with a -3.7 dBFS peak, and victory -15 LUFS. `finish()` in `effects.py` measures a file shorter than 0.45 s with a gating block of 90% of its length, as `analyse.py` does. In the game, `game/autoload/sound.gd` plays each effect 4.9 dB under its file and each sting 3.9 to 6.4 dB under. It plays step and turn at most four times a second and tap at most eight, and it varies the pitch and level of each repeat. Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
 
 The scene tracks use Vorbis quality 0.6, about 160 kbps. The endings use quality 0.5, about 139 kbps, so the pair stays under 3 MiB (2.66 MiB). Quality 0.5 keeps the full band to 20 kHz. Its waveform signal-to-noise ratio against the master is 27 dB, 2 dB below quality 0.6.
 

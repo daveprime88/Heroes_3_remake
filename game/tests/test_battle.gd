@@ -114,6 +114,34 @@ func test_glimmer_mark_makes_the_next_hit_ignore_defence() -> void:
 	var after := b.damage_range(b.stacks[0], b.stacks[1], "melee")
 	check(after.x > before.x, "marked target takes more damage (%s vs %s)" % [after, before])
 
+## A counter-strike keeps the mark for the player's own next attack. The
+## guards' counter-strike on marked wisps meets their defence and leaves the
+## mark in place.
+func test_counter_strike_keeps_the_glimmer_mark() -> void:
+	var b := Battle.new()
+	b.setup({"player": [{"type": "quay_guard", "count": 10}],
+		"enemy": [{"type": "fog_wisp", "count": 10}], "hero": {"mana": 10, "spells": ["glimmer"]}, "seed": 21, "obstacles": 0})
+	b.stacks[1]["pos"] = Vector2i(6, 3)
+	b.start()
+	eq(b.active_id, 0, "the guards decide after the wisps' first blow")
+	b.apply({"t": "spell", "spell": "glimmer", "target": 1})
+	check(b.stacks[1]["marked"], "Glimmer marks the wisps")
+	var plain := b.damage_range(b.stacks[0], b.stacks[1], "retaliate")
+	check(b.damage_range(b.stacks[0], b.stacks[1], "melee").x > plain.x * 1.0, "the guards' own attack ignores the defence")
+	b.stacks[1]["marked"] = false
+	eq(b.damage_range(b.stacks[0], b.stacks[1], "retaliate"), plain, "a counter-strike meets the defence")
+	b.stacks[1]["marked"] = true
+	var before: int = b.log_lines.size()
+	b.apply({"t": "defend"})
+	var retaliated := false
+	for line in b.log_lines.slice(before):
+		if String(line).contains("strike back at"):
+			retaliated = true
+			check(not String(line).contains("Glimmer pierced"), "a counter-strike used the mark: " + line)
+	check(retaliated, "the guards struck back in round 2")
+	eq(b.active_id, 0, "the guards' turn in round 2")
+	check(b.stacks[1]["marked"], "the wisps are still marked for the guards' own attack")
+
 func test_hero_casts_only_once_per_round_and_pays_mana() -> void:
 	var b := Battle.new()
 	b.setup(_setup(3))

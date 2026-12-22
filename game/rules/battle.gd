@@ -185,7 +185,9 @@ func _defense_stat(s: Dictionary) -> int:
 ## Multiplier from every fixed modifier. `kind` is melee, ranged or retaliate.
 func _multiplier(att: Dictionary, def: Dictionary, kind: String) -> float:
 	var a := _attack_stat(att)
-	var d := 0 if def["marked"] else _defense_stat(def)
+	# Glimmer's mark waits for an attack the player chooses. A counter-strike
+	# meets the full defence.
+	var d := 0 if def["marked"] and kind != "retaliate" else _defense_stat(def)
 	var m: float
 	if a >= d:
 		m = minf(3.0, 1.0 + 0.05 * (a - d))
@@ -485,7 +487,7 @@ func _strike(att: Dictionary, def: Dictionary, kind: String) -> void:
 		if rng.randf() < LUCK_CHANCE_PER_POINT * int(hero["luck"]):
 			dmg *= 2
 			lucky = true
-	var pierced: bool = def["marked"] and att["side"] != def["side"]
+	var pierced: bool = def["marked"] and att["side"] != def["side"] and kind != "retaliate"
 	if pierced:
 		def["marked"] = false
 	var kills := _apply_damage_to(def, dmg)

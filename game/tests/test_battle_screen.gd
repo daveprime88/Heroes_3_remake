@@ -4,6 +4,8 @@ extends "res://tests/test_case.gd"
 ## tap during playback always finds the screen still playing.
 
 var BattleScreen: Script = load("res://ui/battle_screen.gd")
+var XpBar: Script = load("res://ui/xp_bar.gd")
+var Pictures: Script = load("res://ui/result_pictures.gd")
 
 func _data(player: Array, enemy: Array) -> Dictionary:
 	return {
@@ -970,8 +972,26 @@ func test_level_mark_only_when_the_level_rises() -> void:
 	check(int(bs._res["xp"]) > 0, "the battle gives experience")
 	var bar: Node = bs._result_panel.find_child("Experience", true, false)
 	check(bar != null, "the experience row")
-	check(bs._result_panel.find_child("LevelMark", true, false) != null, "the level mark from 59 experience")
+	var mark: Control = bs._result_panel.find_child("LevelMark", true, false)
+	check(mark != null, "the level mark from 59 experience")
 	eq(_find(bs._result_panel, "Label", "Level up!") != null, true, "the mark says Level up!")
+	# The mark shows when the bar has filled.
+	var filling: Control = null
+	for n in bs._result_panel.find_children("*", "Control", true, false):
+		if n.has_method("final_fill"):
+			filling = n
+	if mark != null and filling != null:
+		eq(mark.modulate.a, 0.0, "the mark waits for the bar")
+		filling._process(XpBar.FILL_TIME + 0.01)
+		eq(mark.modulate.a, 1.0, "the mark shows once the bar is full")
+	_close(bs)
+	# With reduced motion the bar is full at once, and so is the mark.
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	bs = _won_screen("glade_wisps", Progression.LEVEL_XP[1] - 1, -1, 0)
+	mark = bs._result_panel.find_child("LevelMark", true, false)
+	check(mark != null and mark.modulate.a == 1.0, "with reduced motion the mark shows at once")
+	Sound.reduced_motion = was
 	_close(bs)
 	bs = _won_screen("glade_wisps", Progression.LEVEL_XP[3], 1, 0)
 	var gain := int(bs._res["xp"])
@@ -986,6 +1006,23 @@ func test_level_mark_only_when_the_level_rises() -> void:
 		eq(xp_bar.xp_from, Progression.LEVEL_XP[3], "the bar starts at the experience before the battle")
 		eq(xp_bar.xp_to, Progression.LEVEL_XP[3] + gain, "the bar ends at the experience after it")
 	_close(bs)
+
+## When one battle gives two levels, the bar names the level the hero
+## reaches, and the mark says so. One level names the next level.
+func test_two_levels_at_once_name_the_level_reached() -> void:
+	var bar: Control = XpBar.new(299, 505)
+	eq(bar.levels_gained(), 2, "299 to 505 experience gives two levels")
+	eq(bar.right_label(), "Level 5", "the right end names level 5")
+	bar.free()
+	bar = XpBar.new(299, 350)
+	eq(bar.right_label(), "Level 4", "one level names the next level")
+	bar.free()
+	bar = XpBar.new(310, 350)
+	eq(bar.right_label(), "Level 5", "no new level names the next level")
+	bar.free()
+	var row: Control = Pictures.xp_row(206, 299, 505)
+	eq(_find(row, "Label", "2 levels up!") != null, true, "the mark says 2 levels up!")
+	row.free()
 
 ## A lantern battle shows the lantern, lit after a win.
 func test_lantern_battle_result_shows_the_lantern() -> void:

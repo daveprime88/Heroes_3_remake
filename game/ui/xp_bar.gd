@@ -2,7 +2,9 @@ extends Control
 ## The experience from a battle as a bar toward the next level. The part the
 ## hero had before shows dim, and the new part fills in bright blue. If the
 ## hero reaches a new level, the bar fills to the end and `filled` fires, so
-## a "Level up!" mark can show. With reduced motion it shows full at once.
+## a "Level up!" mark can show. If the battle gives more than one level, the
+## right end names the level the hero reaches. With reduced motion it shows
+## full at once.
 
 signal filled
 
@@ -26,12 +28,23 @@ func _ready() -> void:
 	if Sound.reduced_motion or xp_to == xp_from:
 		_k = 1.0
 		set_process(false)
+		# The mark beside the bar connects before the bar enters the tree.
 		if level_rises():
-			filled.emit.call_deferred()
+			filled.emit()
 
 ## True when the experience reaches a new level.
 func level_rises() -> bool:
-	return Progression.level_for_xp(xp_to) > Progression.level_for_xp(xp_from)
+	return levels_gained() > 0
+
+## The number of levels the experience gives.
+func levels_gained() -> int:
+	return Progression.level_for_xp(xp_to) - Progression.level_for_xp(xp_from)
+
+## The name at the right end of the bar: the next level, or the level that
+## the hero reaches when the battle gives more than one.
+func right_label() -> String:
+	var lvl: int = _band()[0]
+	return "Level %d" % (lvl + maxi(1, levels_gained()))
 
 ## The level before the battle, and the experience at its start and at the
 ## next level. At the highest level both ends are the same.
@@ -79,7 +92,7 @@ func _draw() -> void:
 	draw_string_outline(font, at, "Level %d" % lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 4, shade)
 	draw_string(font, at, "Level %d" % lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, px, UI.INK)
 	if hi > lo:
-		var next := "Level %d" % (lvl + 1)
+		var next := right_label()
 		at = Vector2(r.position.x, y)
 		draw_string_outline(font, at, next, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8, px, 4, shade)
 		draw_string(font, at, next, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8, px, UI.GOLD if level_rises() else UI.INK)

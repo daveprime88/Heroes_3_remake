@@ -9,6 +9,8 @@ const RewardIcon := preload("res://ui/reward_icon.gd")
 
 const TILE := 76.0
 const LEVEL_MARK := "Level up!"
+## The mark when one battle gives more than one level, such as "2 levels up!".
+const LEVELS_MARK := "%d levels up!"
 
 ## One tile for each stack of `side` in `battle`, in the order of the field.
 static func army_row(battle: Battle, side: String) -> HBoxContainer:
@@ -20,7 +22,8 @@ static func army_row(battle: Battle, side: String) -> HBoxContainer:
 	return row
 
 ## "Experience: +N" with a bar from `before` to `after`. A "Level up!" mark
-## shows when the bar fills, only if the hero reaches a new level.
+## shows when the bar fills, only if the hero reaches a new level. Two levels
+## at once show "2 levels up!".
 static func xp_row(gained: int, before: int, after: int) -> HBoxContainer:
 	var row := UI.hbox(12)
 	row.name = "Experience"
@@ -31,7 +34,8 @@ static func xp_row(gained: int, before: int, after: int) -> HBoxContainer:
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(bar)
 	if bar.level_rises():
-		var mark := UI.heading(LEVEL_MARK, 24)
+		var levels: int = bar.levels_gained()
+		var mark := UI.heading(LEVEL_MARK if levels == 1 else LEVELS_MARK % levels, 24 if levels == 1 else 21)
 		mark.name = "LevelMark"
 		mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mark.custom_minimum_size.x = 136

@@ -64,9 +64,13 @@ var _action_btn: Button
 var _cancel_btn: Button
 var _end_day_btn: Button
 var _end_day_armed := false
-## True while the way drawn on the map is the one that Goal planned, so the
-## next Goal tap walks it.
+## True while the way drawn on the map is the one that Goal planned and the
+## view still shows the goal, so the next Goal tap walks it.
 var _goal_armed := false
+## The camera position that shows the goal Goal armed.
+var _goal_cam := Vector2.ZERO
+## The glide of the last look, while it runs.
+var _look_tween: Tween
 var _busy := false
 ## True after the player was told that a longer route replaced the planned one.
 var _detour := false
@@ -536,13 +540,16 @@ func open_sheet(focus: int) -> Control:
 # --- Looking around --------------------------------------------------------
 
 ## Moves the view so `px` (big-map pixels) is in the middle. It never moves the hero.
+## A look elsewhere disarms Goal.
 func look_at_world(px: Vector2, smooth: bool = true) -> void:
+	_goal_armed = false
 	var target: Vector2 = map.clamp_cam(px - map.size / 2.0)
 	if not smooth or Sound.reduced_motion or not is_inside_tree():
 		map.cam = target
 		map.mark_dirty()
 		return
 	var tw := create_tween()
+	_look_tween = tw
 	tw.tween_method(func(c: Vector2):
 		map.cam = c
 		map.mark_dirty(), map.cam, target, 0.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
@@ -555,12 +562,16 @@ func look_at_hero() -> void:
 func look_at_goal() -> void:
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]
-	if _goal_armed and map.preview_goal == p and not map.preview.is_empty() and not map.walking and not _busy:
+	# A drag of the map moves the view without a look. The glide to the goal
+	# still counts as a view of the goal.
+	var on_goal: bool = map.cam.distance_to(_goal_cam) < 1.0 or (_look_tween != null and _look_tween.is_running())
+	if _goal_armed and on_goal and map.preview_goal == p and not map.preview.is_empty() and not map.walking and not _busy:
 		var plan: Dictionary = map.preview
 		map.clear_preview()
 		map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
 		return
 	look_at_world(map.cell_center(p))
+	_goal_cam = map.clamp_cam(map.cell_center(p) - map.size / 2.0)
 	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
 	_goal_armed = map.preview_goal == p and not map.preview.is_empty()
 

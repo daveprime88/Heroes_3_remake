@@ -642,6 +642,51 @@ func test_second_goal_button_tap_walks() -> void:
 	eq(walks_log.size(), 1, "walks after the second Goal tap")
 	check(game.hero_pos() != World.START, "the second Goal tap walks")
 
+## Drags the map by `by` pixels, as a finger does.
+func _drag_map(by: Vector2) -> void:
+	var mv: Control = adv.map
+	var start := mv.size / 2.0
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = start
+	mv._gui_input(press)
+	for i in range(1, 6):
+		var m := InputEventMouseMotion.new()
+		m.position = start + by * (i / 5.0)
+		mv._gui_input(m)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = start + by
+	mv._gui_input(release)
+
+## A player who drags the map, taps the minimap or taps Hero after Goal has
+## looked away from the goal. The next Goal tap brings the goal back into
+## view and never walks.
+func test_goal_after_looking_away_does_not_walk() -> void:
+	var looks := {
+		"a drag of the map": func(): _drag_map(Vector2(500, 200)),
+		"a minimap look": func(): _click(adv.minimap, adv.minimap.to_local_px(Vector2(20, 12) * 72.0)),
+		"Hero": func(): adv.look_at_hero(),
+	}
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	for look in looks:
+		await _make("guardian", World.START)
+		adv.look_at_goal()
+		await _frames(1)
+		var at_goal: Vector2 = adv.map.cam
+		looks[look].call()
+		await _frames(1)
+		check(adv.map.cam.distance_to(at_goal) > 100.0, look + " moves the view")
+		adv.look_at_goal()
+		await _frames(1)
+		eq(walks_log.size(), 0, "walks after Goal, %s, then Goal" % look)
+		eq(game.hero_pos(), World.START, "hero position after Goal, %s, then Goal" % look)
+		check(adv.map.cam.distance_to(at_goal) < 1.0, "Goal after %s shows the goal again" % look)
+	Sound.reduced_motion = was
+
 ## Closing a book from the road brings the player back to the army sheet,
 ## so looking up a spell neither moves the hero nor loses the selected stack.
 func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:

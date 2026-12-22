@@ -759,3 +759,125 @@ func test_top_and_bottom_hits_stay_in_the_field() -> void:
 				points.append(p)
 			check(absf(points[0].y - points[1].y) >= 36, "two lines above adjacent units")
 		_close_sized(bs)
+
+## Plays the next event with no animation time.
+func _play_one(bs: Control) -> Dictionary:
+	var e: Dictionary = bs.battle.events[bs._ev_i]
+	if bs._anim:
+		bs._anim.kill()
+	bs._play_next()
+	return e
+
+## While the battle log is open, the field gives no order. A tap outside the
+## log closes it, and a tap inside it changes nothing.
+func test_open_log_takes_the_field_taps() -> void:
+	for w in [1600, 1560, 1280]:
+		var data := _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}])
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs._toggle_log()
+		var panel: Rect2 = bs._log_panel.get_rect()
+		var cell := Vector2i(1, 0)
+		var q: Vector2 = bs._px(cell)
+		check(bs.battle.reach(bs.battle.active()).has(cell) and not panel.has_point(q), "%d: (1,0) is a reachable cell outside the log" % w)
+		_tap(bs, panel.get_center())
+		check(bs._log_panel.visible, "%d: a tap inside the log keeps it open" % w)
+		_tap(bs, q)
+		check(not bs._log_panel.visible, "%d: a tap outside the log closes it" % w)
+		eq(bs.sel_kind, "", "%d: selection after the tap that closed the log" % w)
+		_tap(bs, q)
+		eq(bs.battle.commands.size(), 0, "%d: orders after the log closed and one more tap" % w)
+		_close_sized(bs)
+
+## A tap on one of the player's own stacks clears an attack preview from the
+## field and disarms Quick combat, so the next single tap on the enemy or on
+## Quick combat asks again.
+func test_own_stack_tap_clears_the_selection() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 4}, {"type": "quay_guard", "count": 5}], [{"type": "fog_wisp", "count": 30}]), {2: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(2)["pos"]))
+	eq(bs.sel_kind, "attack", "the enemy tap previews an attack")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	eq(bs._pv, {}, "field labels after an own-stack tap")
+	eq(bs.sel_target, -1, "target ring after an own-stack tap")
+	bs._quick()
+	check(bs._auto_armed, "the first tap arms Quick combat")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(not bs._auto_armed, "an own-stack tap disarms Quick combat")
+	bs._quick()
+	check(not bs.battle.auto_player, "one more tap on Quick combat asks again")
+	eq(bs.battle.commands.size(), 0, "orders after the taps")
+	_close(bs)
+	bs = _screen(_data([{"type": "briar_scout", "count": 6}, {"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 10}]))
+	eq(bs.battle.active()["type"], "briar_scout", "the scouts act first")
+	var enemy: Dictionary = bs.battle.side_alive("enemy")[0]
+	_tap(bs, bs._px(enemy["pos"]))
+	eq(bs.sel_kind, "shoot", "the first enemy tap previews a shot")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	_tap(bs, bs._px(enemy["pos"]))
+	eq(bs.battle.commands.size(), 0, "orders after one enemy tap that followed an own-stack tap")
+	_close(bs)
+
+## The counter-strike label has no minus sign in front of a range.
+func test_counter_label_reads_as_a_loss() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}]), {1: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	var react: String = bs._pv.get("react", "")
+	check(react.begins_with("Counter: lose "), "counter label: " + react)
+	check(not react.contains("-"), "counter label without a minus sign: " + react)
+	_close(bs)
+
+## With luck, the preview hint gives the chance of a lucky double blow, which
+## the kill range leaves out. Without luck it says nothing about luck.
+func test_preview_hint_names_the_luck_chance() -> void:
+	var data := _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}])
+	var bs := _screen(data, {1: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(not bs._info.text.contains("Luck"), "no luck note without luck: " + bs._info.text)
+	_close(bs)
+	data["hero"]["luck"] = 2
+	bs = _screen(data, {1: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(bs._info.text.contains("Luck may double it (16%)."), "attack hint with luck 2: " + bs._info.text)
+	var hint: String = bs._info.text
+	_close(bs)
+	bs = _screen_sized(data, Vector2(1280, 720))
+	bs._info.text = hint
+	var bar := _settled_bar(bs)
+	check(bar.size.y <= 66.0 and bs._info.get_line_count() <= 2, "the luck hint fits the bar at 1280: %d px, %d lines" % [bar.size.y, bs._info.get_line_count()])
+	_close_sized(bs)
+	data = _data([{"type": "briar_scout", "count": 6}], [{"type": "fog_wisp", "count": 10}])
+	data["hero"]["luck"] = 1
+	bs = _screen(data)
+	_tap(bs, bs._px(bs.battle.side_alive("enemy")[0]["pos"]))
+	check(bs._info.text.contains("Luck may double it (8%)."), "shot hint with luck 1: " + bs._info.text)
+	_close(bs)
+
+## In Quick combat the enemy-turn hint does not promise the player a turn.
+func test_quick_combat_enemy_hint_skips_to_the_result() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 6}], [{"type": "fog_wisp", "count": 12}]))
+	bs._quick()
+	bs._quick()
+	check(bs.battle.auto_player, "Quick combat runs")
+	var found := false
+	while bs._ev_i < bs.battle.events.size():
+		var e := _play_one(bs)
+		if e["t"] == "turn" and bs.battle.stack_by_id(e["id"])["side"] == "enemy":
+			found = true
+			check(bs._info.text.ends_with("Tap to skip to the result."), "enemy hint in Quick combat: " + bs._info.text)
+			break
+	check(found, "an enemy turn played in Quick combat")
+	_close(bs)
+
+## With one stack fallen and the rest unhurt, the spellbook says that Mend
+## cannot raise a fallen stack, not that everyone is at full health.
+func test_mend_reason_after_a_whole_stack_falls() -> void:
+	var b := Battle.new()
+	b.setup(_data([{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}], [{"type": "fog_wisp", "count": 6}]))
+	b.start()
+	var book = load("res://ui/spellbook.gd").new()
+	book.setup(b, func(_k): pass, func(): pass)
+	eq(book._reason("mend", true), "Everyone is at full health", "Mend reason with every stack unhurt")
+	b.stacks[1]["count"] = 0
+	b.stacks[1]["top_hp"] = 0
+	check(not b.spell_has_target("mend"), "the rules refuse Mend on the fallen scouts")
+	eq(book._reason("mend", true), "Mend cannot raise a fallen stack", "Mend reason after the scouts fell")
+	book.free()

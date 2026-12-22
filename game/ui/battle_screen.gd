@@ -509,7 +509,7 @@ func _play_next() -> void:
 			var who := battle.stack_by_id(e["id"])
 			var shown := Creatures.group_text(who["type"], disp[e["id"]]["count"])
 			if who["side"] == "enemy":
-				_info.text = "Enemy turn: %s. Tap to skip to your turn." % shown
+				_info.text = "Enemy turn: %s. Tap to skip to %s." % [shown, "the result" if battle.auto_player else "your turn"]
 			elif battle.auto_player:
 				_info.text = "Quick combat: %s. Tap to skip to the result." % shown
 			if who["side"] == "enemy":
@@ -1018,6 +1018,11 @@ func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		return
 	accept_event()
+	if _log_panel.visible:
+		# The open log takes the field's taps. A tap outside it closes it.
+		if not event.pressed and not _log_panel.get_rect().has_point(event.position):
+			_toggle_log()
+		return
 	if event.pressed:
 		if _playing:
 			# This tap only skips. Its release must not become an order.
@@ -1046,8 +1051,8 @@ func _tap(pos: Vector2) -> void:
 		_tap_enemy(st, pos, act)
 		return
 	if not st.is_empty():
+		_clear_selection()
 		_info.text = _describe(st)
-		sel_cell = Vector2i(-1, -1)
 		return
 	var r := battle.reach(act)
 	if not r.has(cell):
@@ -1071,7 +1076,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		sel_kind = "shoot"
 		sel_target = enemy["id"]
 		var p := battle.preview(act["id"], enemy["id"], act["pos"], "ranged")
-		_info.text = "Shoot %s: kills %s. No counter-strike. Tap again to shoot." % [_name(enemy), _range(p["kmin"], p["kmax"])]
+		_info.text = "Shoot %s: kills %s.%s No counter-strike. Tap again to shoot." % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
 		_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED}
 		return
 	var from := _attack_cell(enemy, pos, act)
@@ -1087,7 +1092,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 	sel_target = enemy["id"]
 	sel_cell = from
 	var p := battle.preview(act["id"], enemy["id"], from, "melee")
-	var txt := "Attack %s: kills %s." % [_name(enemy), _range(p["kmin"], p["kmax"])]
+	var txt := "Attack %s: kills %s.%s" % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
 	var react := ""
 	# The rules let a target strike back only if it survives the blow and still
 	# has its reaction, or is steadfast. kmin is the fewest it can lose.
@@ -1098,18 +1103,26 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		txt += " It falls and cannot strike back."
 	elif p["kmax"] >= enemy["count"] and p["rmax"] > 0:
 		txt += " If it survives, it strikes back: you lose up to %d." % p["rmax"]
-		react = "Counter: up to -%d" % p["rmax"]
+		react = "Counter: lose up to %d" % p["rmax"]
 	elif p["kmax"] >= enemy["count"]:
 		txt += " If it survives, it strikes back, but none of yours fall."
 		react = "Counter: no losses"
 	elif p["rmax"] > 0:
 		txt += " It strikes back: you lose %s." % _range(p["rmin"], p["rmax"])
-		react = "Counter: -%s" % _range(p["rmin"], p["rmax"])
+		react = "Counter: lose %s" % _range(p["rmin"], p["rmax"])
 	else:
 		txt += " It strikes back, but none of yours fall."
 		react = "Counter: no losses"
 	_info.text = txt + " Tap again to attack."
 	_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED, "react": react}
+
+## The chance that the hero's luck doubles the player's blow, which the kill
+## range leaves out. Empty without luck.
+func _luck_note() -> String:
+	var luck := int(battle.hero.get("luck", 0))
+	if luck <= 0:
+		return ""
+	return " Luck may double it (%d%%)." % mini(100, roundi(Battle.LUCK_CHANCE_PER_POINT * luck * 100))
 
 ## The short label over a previewed target: the kill range, or that it falls.
 func _kill_label(p: Dictionary, target: Dictionary) -> String:

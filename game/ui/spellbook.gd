@@ -108,7 +108,11 @@ func _reason(key: String, known: bool) -> String:
 		return "Not enough mana"
 	if not _battle.spell_has_target(key):
 		match key:
-			"mend": return "Everyone is at full health"
+			"mend":
+				for st in _battle.stacks:
+					if st["side"] == "player" and st["count"] == 0:
+						return "Mend cannot raise a fallen stack"
+				return "Everyone is at full health"
 			"glimmer": return "All enemies are marked"
 		return "No available target"
 	return ""

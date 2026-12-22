@@ -15,6 +15,7 @@ signal done(result: Dictionary)
 const UIArt := preload("res://assets/art/art.gd")
 const FX := preload("res://ui/battle_fx.gd")
 const Spellbook := preload("res://ui/spellbook.gd")
+const Pictures := preload("res://ui/result_pictures.gd")
 const R := 50.0
 const STEP_TIME := 0.09
 const FLOAT_RISE := 40.0
@@ -1854,6 +1855,8 @@ func _draw_banner(font: Font) -> void:
 ## The result of the finished battle, kept so the panel can be rebuilt.
 var _res := {}
 var _result_panel: Control
+## The hero's experience before the battle, for the bar on the result.
+var _xp_before := 0
 ## The help offer under review. Empty when the review panel is closed.
 var _help_offer := {}
 var _help_panel: Control
@@ -1861,9 +1864,11 @@ var _help_panel: Control
 var _helped := {}
 
 func _show_result() -> void:
+	var xp_before := int(Game.state.get("hero", {}).get("xp", 0))
 	var res := Game.finish_battle(battle)
 	if res.is_empty():
 		return
+	_xp_before = xp_before
 	Sound.sfx("victory" if res["outcome"] == "win" else "defeat")
 	_res = res
 	_build_result()
@@ -1873,13 +1878,21 @@ func _build_result() -> void:
 		_result_panel.queue_free()
 	var res := _res
 	var col := UI.vbox(12)
-	col.custom_minimum_size = Vector2(620, 0)
+	col.custom_minimum_size = Vector2(680, 0)
 	var win: bool = res["outcome"] == "win"
-	col.add_child(UI.label("Victory" if win else "The army falls back", 34, UI.GOLD if win else UI.RED))
+	var title := UI.hbox(14)
+	if String(res.get("story", "")).begins_with("lantern") or World.object_by_id(object_id).get("type", "") == "lantern":
+		title.add_child(Pictures.lantern(win))
+	var heading := UI.label("Victory" if win else "The army falls back", 34, UI.GOLD if win else UI.RED)
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.add_child(heading)
+	col.add_child(title)
+	col.add_child(Pictures.army_row(battle, "player"))
 	col.add_child(UI.label("Your losses: %s" % _losses_text(res["lost"]), 20))
+	col.add_child(Pictures.army_row(battle, "enemy"))
 	col.add_child(UI.label("Enemy losses: %s" % _losses_text(res["killed"]), 20))
 	if win:
-		col.add_child(UI.label("Experience: +%d" % res["xp"], 20, UI.BLUE))
+		col.add_child(Pictures.xp_row(int(res["xp"]), _xp_before, _xp_before + int(res["xp"])))
 	else:
 		var hint_pages: Array = World.STORY.get(res["story"], [])
 		if object_id == "lantern_breakwater":

@@ -903,3 +903,146 @@ func test_order_bar_shows_the_next_round_at_the_end_of_a_round() -> void:
 		_finish(bs)
 	check(seen > 0, "the test reached the last turn of a round")
 	_close(bs)
+
+# --- Result in pictures ----------------------------------------------------
+
+## A won battle at `id`. The hero starts with `xp`. Each enemy stack loses
+## `enemy_lost` creatures, or all of them when it is negative, and the first
+## player stack loses `player_lost`.
+func _won_screen(id: String, xp: int, enemy_lost: int, player_lost: int) -> Control:
+	game.new_game("guardian", 5)
+	game.state["army"] = [{"type": "quay_guard", "count": 12}, {"type": "briar_scout", "count": 6}, {"type": "hillrunner", "count": 2}]
+	game.state["hero"]["xp"] = xp
+	var b: Battle = game.begin_battle(id)
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, id)
+	bs.size = Vector2(1280, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	for s in b.stacks:
+		if s["side"] == "enemy":
+			s["count"] = 0 if enemy_lost < 0 else maxi(0, int(s["start_count"]) - enemy_lost)
+	for s in b.stacks:
+		if s["side"] == "player":
+			s["count"] = maxi(0, int(s["start_count"]) - player_lost)
+			break
+	b.outcome = "win"
+	bs._show_result()
+	return bs
+
+func _stacks(bs: Control, side: String) -> Array:
+	return bs.battle.stacks.filter(func(s): return s["side"] == side)
+
+## The result shows one tile for each stack on both sides, with the number
+## each stack lost, and keeps every line of text and the Continue button.
+func test_result_has_a_tile_for_each_stack() -> void:
+	var bs := _won_screen("glade_wisps", 0, -1, 3)
+	var mine: Node = bs._result_panel.find_child("PlayerTiles", true, false)
+	var theirs: Node = bs._result_panel.find_child("EnemyTiles", true, false)
+	check(mine != null and theirs != null, "both rows of tiles")
+	if mine == null or theirs == null:
+		_close(bs)
+		return
+	eq(mine.get_child_count(), _stacks(bs, "player").size(), "a tile for each of the player's stacks")
+	eq(theirs.get_child_count(), _stacks(bs, "enemy").size(), "a tile for each enemy stack")
+	var lost := []
+	for t in mine.get_children():
+		lost.append(t.lost)
+	eq(lost, [3, 0, 0], "the number each player stack lost")
+	for i in theirs.get_child_count():
+		var s: Dictionary = _stacks(bs, "enemy")[i]
+		eq(theirs.get_child(i).lost, int(s["start_count"]), "enemy stack %d is defeated" % i)
+		eq(theirs.get_child(i).count, 0, "enemy stack %d has none left" % i)
+	var shown := _texts(bs._result_panel)
+	check("Victory" in shown, "the heading: %s" % [shown])
+	check("Your losses: 3 Quay Guards" in shown, "your losses line: %s" % [shown])
+	check(shown.any(func(t): return t.begins_with("Enemy losses: ")), "the enemy losses line")
+	check("Experience: +%d" % bs._res["xp"] in shown, "the experience line: %s" % [shown])
+	check(_find(bs._result_panel, "Button", "Continue") != null, "Continue stays")
+	check(bs._result_panel.find_child("Lantern", true, false) == null, "a plain battle shows no lantern")
+	_close(bs)
+
+## The "Level up!" mark is there only when the battle's experience reaches a
+## new level. The bar fills from the experience before the battle.
+func test_level_mark_only_when_the_level_rises() -> void:
+	var bs := _won_screen("glade_wisps", Progression.LEVEL_XP[1] - 1, -1, 0)
+	check(int(bs._res["xp"]) > 0, "the battle gives experience")
+	var bar: Node = bs._result_panel.find_child("Experience", true, false)
+	check(bar != null, "the experience row")
+	check(bs._result_panel.find_child("LevelMark", true, false) != null, "the level mark from 59 experience")
+	eq(_find(bs._result_panel, "Label", "Level up!") != null, true, "the mark says Level up!")
+	_close(bs)
+	bs = _won_screen("glade_wisps", Progression.LEVEL_XP[3], 1, 0)
+	var gain := int(bs._res["xp"])
+	check(gain > 0 and Progression.LEVEL_XP[3] + gain < Progression.LEVEL_XP[4], "a small win: +%d" % gain)
+	check(bs._result_panel.find_child("LevelMark", true, false) == null, "no level mark without a new level")
+	var xp_bar: Control = null
+	for n in bs._result_panel.find_children("*", "Control", true, false):
+		if n.has_method("final_fill"):
+			xp_bar = n
+	check(xp_bar != null, "the experience bar")
+	if xp_bar != null:
+		eq(xp_bar.xp_from, Progression.LEVEL_XP[3], "the bar starts at the experience before the battle")
+		eq(xp_bar.xp_to, Progression.LEVEL_XP[3] + gain, "the bar ends at the experience after it")
+	_close(bs)
+
+## A lantern battle shows the lantern, lit after a win.
+func test_lantern_battle_result_shows_the_lantern() -> void:
+	var bs := _won_screen("lantern_market", 0, -1, 0)
+	var lamp: Node = bs._result_panel.find_child("Lantern", true, false)
+	check(lamp != null, "the lantern on the result")
+	if lamp != null:
+		eq(lamp.kind, "lantern", "the lantern is lit")
+	_close(bs)
+
+## A defeat shows the same tiles, and its buttons in the same order.
+func test_defeat_result_has_tiles_and_the_same_buttons() -> void:
+	var bs := _lost_screen(func(s): s["gold"] = 520)
+	var mine: Node = bs._result_panel.find_child("PlayerTiles", true, false)
+	check(mine != null and mine.get_child_count() == _stacks(bs, "player").size(), "a tile for each stack after a defeat")
+	check(bs._result_panel.find_child("Experience", true, false) == null, "no experience bar after a defeat")
+	var names := []
+	for b in bs._result_panel.find_children("*", "Button", true, false):
+		names.append(b.text)
+	eq(names, ["Try again", "Back to the map"], "the buttons in order")
+	_close(bs)
+
+## A battle that an earlier build saved mid-fight still ends with a working
+## result: tiles for every stack and the button back to the map.
+func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
+	var dir := "res://tests/old_saves/"
+	var path := "user://celebration_old_battle.json"
+	var was: String = game.save_path
+	game.save_path = path
+	for f in DirAccess.get_files_at(dir):
+		if not f.ends_with(".json"):
+			continue
+		var w := FileAccess.open(path, FileAccess.WRITE)
+		w.store_string(FileAccess.get_file_as_string(dir + f))
+		w.close()
+		check(game.load_game(), f + " loads")
+		var id: String = game.state["battle"]["setup"]["object_id"]
+		var b: Battle = game.resume_battle()
+		if b.outcome == "":
+			b.apply({"t": "auto"})
+		var bs: Control = BattleScreen.new()
+		bs.setup(b, id)
+		bs.size = Vector2(1280, 720)
+		game.get_tree().root.add_child(bs)
+		bs._layout()
+		_finish(bs)
+		bs._show_result()
+		check(bs._result_panel != null, f + ": the result opens")
+		if bs._result_panel != null:
+			var mine: Node = bs._result_panel.find_child("PlayerTiles", true, false)
+			var theirs: Node = bs._result_panel.find_child("EnemyTiles", true, false)
+			eq(mine.get_child_count() if mine else -1, _stacks(bs, "player").size(), f + ": player tiles")
+			eq(theirs.get_child_count() if theirs else -1, _stacks(bs, "enemy").size(), f + ": enemy tiles")
+			var leave := "Continue" if b.outcome == "win" else "Back to the map"
+			var btn: Button = _find(bs._result_panel, "Button", leave)
+			check(btn != null and not btn.disabled, f + ": %s can be pressed" % leave)
+		_close(bs)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	game.save_path = was
+	game.new_game("guardian", 5)

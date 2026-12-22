@@ -1,0 +1,95 @@
+extends RefCounted
+## A level-up choice as a card: a picture of what it changes, the number that
+## changes in large type, and one short line. A spell shows its painting.
+
+const TownIcon := preload("res://ui/town_icon.gd")
+const RewardIcon := preload("res://ui/reward_icon.gd")
+const SpellPicture := preload("res://ui/spell_picture.gd")
+
+## The drawn icon for each upgrade that is not a spell: the script and its kind.
+const ICONS := {
+	"attack": ["town", "attack"], "defense": ["town", "defence"],
+	"leadership": ["town", "morale"], "archery": ["town", "shots"],
+	"power": ["reward", "power"], "knowledge": ["reward", "mana"],
+	"fortune": ["reward", "luck"], "logistics": ["reward", "movement"],
+}
+
+const SPELL_REACH := {"enemy": "One enemy stack.", "all_enemies": "Every enemy stack.", "ally": "One of your stacks."}
+
+## The picture for upgrade `key`, `px` tall, or null for an unknown key.
+static func picture(key: String, px: float) -> Control:
+	if key.begins_with("spell:"):
+		var spell: String = key.substr(6)
+		if not SpellPicture.FRAMES.has(spell):
+			return null
+		var art: Control = SpellPicture.new(spell, true)
+		art.custom_minimum_size = Vector2(roundf(px * 1.7), px)
+		return art
+	var icon: Array = ICONS.get(key, [])
+	if icon.is_empty():
+		return null
+	return TownIcon.new(icon[1], px) if icon[0] == "town" else RewardIcon.new(icon[1], px)
+
+## The number that choosing `key` changes, as text for the card:
+## {"from": "2", "to": "3", "unit": "Attack"}. A new spell has no "from". It
+## shows its damage or healing at the hero's Power, or else its mana cost.
+static func figure(state: Dictionary, key: String) -> Dictionary:
+	var before := Progression.stats(state)
+	if key.begins_with("spell:"):
+		var spell: String = key.substr(6)
+		var amount := Creatures.spell_amount(spell, int(before["power"]))
+		if amount > 0:
+			return {"from": "", "to": str(amount), "unit": "health" if spell == "mend" else "damage"}
+		return {"from": "", "to": str(int(Creatures.SPELLS[spell]["cost"])), "unit": "mana"}
+	var sim: Dictionary = state.duplicate(true)
+	sim["hero"]["picks"].append({"level": 0, "offers": [key, key], "pick": key})
+	var after := Progression.stats(sim)
+	var stat: String = Progression.SHOWN_AS.get(key, key)
+	var signed := stat in ["morale", "luck"]
+	return {"from": _num(before[stat], signed), "to": _num(after[stat], signed), "unit": Progression.STAT_NAMES[stat]}
+
+## One short line under the number. For a hero strength it is the preview
+## without the figure that the card shows in large type. For a spell it says
+## what the spell reaches and what it costs, or what it does.
+static func short_line(state: Dictionary, key: String) -> String:
+	if key.begins_with("spell:"):
+		var info: Dictionary = Creatures.SPELLS[key.substr(6)]
+		if Creatures.spell_amount(key.substr(6), 0) > 0:
+			return "%s Costs %d mana." % [SPELL_REACH.get(info["target"], ""), int(info["cost"])]
+		return String(info["text"]).get_slice(". ", 0).trim_suffix(".") + "."
+	var text := Progression.upgrade_preview(state, key)
+	var cut := text.find(". ")
+	return text.substr(cut + 2) if cut >= 0 else text
+
+static func _num(v, signed: bool) -> String:
+	return ("+%d" % int(v)) if signed and int(v) > 0 else str(int(v))
+
+## The whole card. `on_choose` runs when the player taps Choose.
+static func build(state: Dictionary, key: String, on_choose: Callable) -> PanelContainer:
+	var up: Dictionary = Progression.UPGRADES[key]
+	var card := UI.vbox(8)
+	card.custom_minimum_size = Vector2(380, 0)
+	card.add_child(UI.label(Progression.lane_label(key), 17, UI.BLUE))
+	card.add_child(UI.heading(up["name"], 24))
+	var row := UI.hbox(16)
+	row.custom_minimum_size.y = 92
+	var art := picture(key, 84)
+	if art != null:
+		art.name = "Picture"
+		art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(art)
+	var f := figure(state, key)
+	var nums := UI.vbox(0)
+	nums.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var big := UI.heading(f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], 44)
+	big.name = "Figure"
+	nums.add_child(big)
+	nums.add_child(UI.label(f["unit"], 18, UI.DIM))
+	row.add_child(nums)
+	card.add_child(row)
+	var line := UI.label(short_line(state, key), 18, UI.INK, true)
+	line.name = "Line"
+	line.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.add_child(line)
+	card.add_child(UI.large_button("Choose", on_choose))
+	return UI.panel(card)

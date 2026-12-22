@@ -509,7 +509,7 @@ func _in_view(r: Rect2) -> bool:
 	return Rect2(cam - Vector2(40, 40), size + Vector2(80, 80)).intersects(r)
 
 func _lanterns() -> int:
-	return int(Game.state["lanterns"])
+	return moment_lit if moment_lit >= 0 else int(Game.state["lanterns"])
 
 ## Objects on explored tiles in view, back to front. Objects under the fog
 ## are never drawn, so the map does not reveal unknown enemies.
@@ -958,6 +958,9 @@ func _draw_lantern(o: Dictionary, c: Vector2) -> void:
 		var r2 := _sprite(tex, foot, 80.0, false, Color(0.5, 0.56, 0.72))
 		var head2 := r2.position + Vector2(r2.size.x * 0.69, r2.size.y * 0.44)
 		_soft_at(head2, Vector2(30, 30), Color(0.4, 0.55, 0.9, 0.25))
+		# During its lantern moment the guards are already beaten.
+		if o["pos"] == _moment_cell:
+			return
 		var kind: String = o["army"][0]["type"]
 		_soft_at(c + Vector2(24, 30), Vector2(56, 22), Color(0.55, 0.05, 0.02, 0.3))
 		_sprite(MapArt.troop(kind), c + Vector2(24, 32), 52.0, true)
@@ -1177,3 +1180,85 @@ func _draw_objective() -> void:
 		ci.draw_texture_rect(MapPaint.soft(), Rect2(at - Vector2(30, 30), Vector2(60, 60)), false, Color(1.0, 0.8, 0.4, 0.3 + 0.2 * pulse))
 		ci.draw_colored_polygon(arrow, Color(1, 0.82, 0.4, 0.8 + 0.2 * pulse))
 		ci.draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(0.2, 0.12, 0.02, 0.9), 2.0, true)
+
+# --- Lantern moment ------------------------------------------------------
+
+## While a lantern moment plays, the map draws this many lanterns lit in place
+## of the saved count. -1 draws the saved count.
+var moment_lit := -1
+var _moment_cell := Vector2i(-1, -1)
+var _moment_bloom := 0.0
+var _moment_flash := 0.0
+
+## Starts a lantern moment: the lantern at `cell` and its district show dark,
+## with `lit_before` lanterns lit, as before its battle.
+func begin_lantern_moment(cell: Vector2i, lit_before: int) -> void:
+	moment_lit = maxi(0, lit_before)
+	_moment_cell = cell
+	_moment_bloom = 0.0
+	_moment_flash = 0.0
+	if not _top.draw.is_connected(_draw_lantern_moment):
+		_top.draw.connect(_draw_lantern_moment)
+	_dirty = true
+
+## `bloom` grows the new flame from 0 to 1. `lit` shows the saved count of
+## lanterns, so the district lights up. `flash` is a wash of warm light, from
+## 1 just after the district lights to 0.
+func set_lantern_moment(bloom: float, lit: bool, flash: float) -> void:
+	if _moment_cell.x < 0:
+		return
+	_moment_bloom = clampf(bloom, 0.0, 1.0)
+	_moment_flash = clampf(flash, 0.0, 1.0)
+	moment_lit = -1 if lit else moment_lit
+	_dirty = true
+
+## Ends the moment. The map draws the saved state again.
+func end_lantern_moment() -> void:
+	moment_lit = -1
+	_moment_cell = Vector2i(-1, -1)
+	_moment_bloom = 0.0
+	_moment_flash = 0.0
+	if _top.draw.is_connected(_draw_lantern_moment):
+		_top.draw.disconnect(_draw_lantern_moment)
+	_dirty = true
+
+func lantern_moment_playing() -> bool:
+	return _moment_cell.x >= 0
+
+## The camera position that puts `cell` in the middle of the view.
+func cam_for(cell: Vector2i) -> Vector2:
+	return _clamp_cam(_center(cell) - size / 2.0)
+
+## The growing flame and the wash of light, drawn above the fog with the path.
+## The flame sits where `_draw_lantern` puts the lantern's head.
+func _draw_lantern_moment() -> void:
+	if _moment_cell.x < 0:
+		return
+	var tex := MapArt.scenery("lantern")
+	if tex == null:
+		return
+	var c := _o(_moment_cell) + Vector2(TILE, TILE) / 2.0
+	var foot := c + Vector2(-6, 26)
+	var h := 80.0
+	var w := h * tex.get_size().x / tex.get_size().y
+	var head := Vector2(foot.x - w / 2.0, foot.y - h) + Vector2(w * 0.69, h * 0.44)
+	var soft := MapPaint.soft()
+	var b := _moment_bloom
+	if b > 0.0 and _moment_flash <= 0.0 and moment_lit >= 0:
+		var grow := ease(b, 0.5)
+		var glow := lerpf(40.0, 320.0, grow)
+		_top.draw_texture_rect(soft, Rect2(head - Vector2(glow, glow) / 2.0, Vector2(glow, glow)), false, Color(1.0, 0.76, 0.36, 0.3 + 0.5 * grow))
+		var core := lerpf(16.0, 70.0, grow)
+		_top.draw_texture_rect(soft, Rect2(head - Vector2(core, core) / 2.0, Vector2(core, core)), false, Color(1.0, 0.97, 0.8, 0.9))
+		var fh := lerpf(5.0, 24.0, grow)
+		var fw := fh * 0.45
+		_top.draw_colored_polygon(PackedVector2Array([head + Vector2(0, -fh), head + Vector2(fw, fh * 0.15),
+			head + Vector2(0, fh * 0.4), head + Vector2(-fw, fh * 0.15)]), Color(1.0, 0.82, 0.38, 0.95))
+		_top.draw_circle(head + Vector2(0, fh * 0.05), fw * 0.5, Color(1, 0.98, 0.85))
+	var f := _moment_flash
+	if f > 0.0:
+		# A ring of light spreads over the district while the wash fades.
+		var r := lerpf(60.0, 420.0, 1.0 - f)
+		_top.draw_texture_rect(soft, Rect2(head - Vector2(r, r), Vector2(r, r) * 2.0), false, Color(1.0, 0.8, 0.45, 0.55 * f))
+		_top.draw_arc(head, r * 0.8, 0.0, TAU, 64, Color(1.0, 0.9, 0.6, 0.6 * f), 4.0, true)
+		_top.draw_texture_rect(soft, Rect2(head - Vector2(60, 60), Vector2(120, 120)), false, Color(1.0, 0.97, 0.8, 0.9 * f))

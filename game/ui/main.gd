@@ -10,6 +10,9 @@ const BattleScreen := preload("res://ui/battle_screen.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
+const UpgradeCard := preload("res://ui/upgrade_card.gd")
+const LanternMoment := preload("res://ui/lantern_moment.gd")
+const EndingRecap := preload("res://ui/ending_recap.gd")
 
 var screen: Control
 var adventure: Control
@@ -444,7 +447,7 @@ func _check_level() -> void:
 	for c in get_children():
 		if c.is_queued_for_deletion():
 			continue
-		if c.has_meta("levelup") or c is Dialogue:
+		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
 			return
 	show_levelup()
 
@@ -464,15 +467,7 @@ func show_levelup() -> void:
 	var h := {}
 	for k in offers:
 		var key: String = k
-		var up: Dictionary = Progression.UPGRADES[key]
-		var card := UI.vbox(10)
-		card.custom_minimum_size = Vector2(380, 200)
-		card.add_child(UI.label(Progression.lane_label(key), 17, UI.BLUE))
-		card.add_child(UI.heading(up["name"], 24))
-		var t := UI.label(Progression.upgrade_preview(Game.state, key), 19, UI.INK, true)
-		t.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		card.add_child(t)
-		card.add_child(UI.large_button("Choose", func():
+		row.add_child(UpgradeCard.build(Game.state, key, func():
 			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
 				return
 			Sound.sfx("level")
@@ -483,7 +478,6 @@ func show_levelup() -> void:
 				show_ending()
 			else:
 				_check_level.call_deferred()))
-		row.add_child(UI.panel(card))
 	col.add_child(row)
 	h["ov"] = UI.overlay(col, 0.7)
 	h["ov"].set_meta("levelup", true)
@@ -535,9 +529,24 @@ func _after_battle(res: Dictionary) -> void:
 		if key != "":
 			if key == "lantern1_after" or key == "lantern2_after":
 				Sound.sfx("lantern")
-			story(key)
+			_lantern_moment(key, func(): story(key))
 	elif res.has("story"):
 		adventure.toast("Back where you stood before the battle.")
+
+## Plays the lighting of the lantern whose victory scene is `key` on the map,
+## then calls `then`. For any other key it calls `then` at once.
+func _lantern_moment(key: String, then: Callable) -> void:
+	var lamp := {}
+	for o in World.OBJECTS:
+		if o["type"] == "lantern" and key == "lantern%d_after" % int(o["lantern"]):
+			lamp = o
+	if lamp.is_empty() or adventure == null or not is_instance_valid(adventure):
+		then.call()
+		return
+	var m := LanternMoment.new()
+	m.setup(adventure.map, int(lamp["lantern"]), lamp["pos"])
+	m.finished.connect(then)
+	add_child(m)
 
 # --- Journal, menu, settings ---------------------------------------------
 
@@ -652,6 +661,7 @@ func show_ending() -> void:
 	var stats := UI.label(summary, 19, UI.DIM)
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(stats)
+	col.add_child(EndingRecap.build(Game.state))
 	var review := UI.hbox(10)
 	var hero := UI.button("View hero", func(): add_child(HeroSheet.build()))
 	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL

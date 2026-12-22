@@ -97,12 +97,13 @@ def opening(band: Band) -> list[Chord]:
     trem.add(pad(chords[1:3], pitch("G4"), pitch("E5"), 3))
 
     hn = band.take(horns)
-    hn.dyn += [(beat(2) + 2, .2), (beat(3), .4), (beat(4), .24), (beat(5), .3), (beat(6) + 2, .24)]
+    hn.dyn += [(beat(2) + 2, .2), (beat(3), .4), (beat(4), .24), (beat(5), .38), (beat(6), .36),
+               (beat(6) + 2, .28)]
     hn.add(at("G#3+B3+E4:4", 3, B, vel=60))
     hn.add(at("D4:1.5 A4:.5 B4:2 | A4:2 F#4:2", 5, B, vel=72))
 
     bsn = band.take(bassoon)
-    bsn.dyn += [(beat(5), .3), (beat(6) + 2, .24)]
+    bsn.dyn += [(beat(5), .38), (beat(6), .36), (beat(6) + 2, .28)]
     bsn.add(at("D3:1.5 A3:.5 B3:2 | A3:2 F#3:2", 5, B, vel=65))
 
     # The beam's brass: soft trombones on an open fifth of E over the tuba's D.

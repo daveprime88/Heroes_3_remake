@@ -98,7 +98,7 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | File | Purpose |
 | --- | --- |
 | `notation.py` | Melody text such as `D4:1.5 A4:.5 B4:2`, chord symbols and voice leading. It checks bar lengths. |
-| `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
+| `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes and an optional detune in cents. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
 | `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
@@ -110,13 +110,13 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 
 Each track is written for a symphony orchestra in sections, not for a soloist over an accompaniment. Each one follows the same arc: a quiet statement, a build, a tutti statement of its theme and a release that leads into the loop point. The melody passes between sections, woodwinds double the strings, and the horns carry the warm middle. Trumpets, trombones and tuba join the title, the battle and the dawn of the endings. Timpani rolls, suspended-cymbal swells and harp sweeps mark the turns into each climax. The map and the town keep their arcs gentle and use percussion only at those turns.
 
-The string sections use the soundfont's ensemble presets. `orchestra()` in `pieces/common.py` layers a quieter solo preset under each sustained section, so the cellos and basses sound like sections and the violins and violas get their own colour. Parts that share an ensemble preset double at the octave and never in unison, because two copies of one sample in unison comb-filter. The cellos or the bassoon double the bass line an octave above the basses where the harmony depends on it, because a phone speaker reproduces little below about 200 Hz. The accompaniment leaves the tenor register (about 200 to 500 Hz) to a melody that sits there.
+The string sections use the soundfont's ensemble presets. `orchestra()` in `pieces/common.py` layers a quieter solo preset under each sustained section, so the cellos and basses sound like sections and the violins and violas get their own colour. The fast, slow and tremolo string presets (48, 49 and 44) all play the same 34 samples. Two parts on those samples in unison would comb-filter, because a small time offset between two copies of one recording notches the spectrum. `orchestra()` therefore detunes those parts 5 to 15 cents from each other (`SECTION_DETUNE`, and the third value in `SECTION_LAYERS`), so the notches move and no notch stays in place. The cellos or the bassoon double the bass line an octave above the basses where the harmony depends on it, because a phone speaker reproduces little below about 200 Hz. The accompaniment leaves the tenor register (about 200 to 500 Hz) to a melody that sits there.
 
 Three techniques do most of the work against a mechanical sound. First, the sustained instruments use the soundfont's expressive presets (bank 17), where controller 2 shapes loudness and timbre while a note sounds. Phrase dynamics and a small swell on each long note drive that controller. Second, timing and velocity vary slightly, and the calm tracks slow a little at phrase ends. Third, each loop renders with its tail, and the tail is folded back onto the start, so releases and reverb carry over the loop point.
 
 ## Levels
 
-The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -20.8 and -17.9 LUFS for the beacon, and -22.6 and -17.6 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
+The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -20.5 and -17.9 LUFS for the beacon, and -22.4 and -17.6 LUFS for the flotilla. Every true peak is at or below -1 dBTP.
 
 Effects are set by role. The foley that repeats is soft filtered noise with no pitched body and a rounded attack of a few milliseconds: tap -36.3 LUFS, step -36.5, build -32.5 and defend -29.5. Turn is -27.5 LUFS and pickup -20.5. The occasional effects are louder: melee -25.3 LUFS with a -3.7 dBFS peak, and victory -15 LUFS. `finish()` in `effects.py` measures a file shorter than 0.45 s with a gating block of 90% of its length, as `analyse.py` does. In the game, `game/autoload/sound.gd` plays each effect 4.9 dB under its file and each sting 3.9 to 6.4 dB under. It plays step and turn at most four times a second and tap at most eight, and it varies the pitch and level of each repeat. Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
 
@@ -130,6 +130,8 @@ Nobody has listened to these files yet. The composer agents cannot hear audio an
 
 - the balance of plucked and struck instruments (harp, celesta, pizzicato), set from measured stem loudness;
 - the section layers under the strings, and whether the solo violin layer adds edge or harshness;
+- the detuned unisons between string sections, and whether 5 to 15 cents sounds like a section or like a slow wobble;
+- the piccolo in the battle tutti, which doubles the flute in unison and may add nothing;
 - the brass in the tutti of the title, the battle and the endings' dawn, and whether the map stays easy to hear after many loops;
 - the low-mid range where a melody sits in the tenor register: the town's bars 13-20 (cellos and violas) and the title's bars 9-12 (cellos and horns);
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;

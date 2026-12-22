@@ -61,9 +61,11 @@ class Part:
     hp: float | None = None       # high-pass corner in Hz
     lp: float | None = None       # low-pass corner in Hz
     width: float = 1.0            # stereo width of the dry signal
-    # Extra presets that play the same notes, as (program, gain in dB). A
-    # solo cello preset under the string-ensemble preset sounds like a section.
-    layers: list[tuple[int, float]] = field(default_factory=list)
+    detune: float = 0.0           # cents, sent as a pitch-wheel offset at the start
+    # Extra presets that play the same notes, as (program, gain in dB) or
+    # (program, gain in dB, detune in cents). A solo cello preset under the
+    # string-ensemble preset sounds like a section.
+    layers: list[tuple] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
     dyn: list[tuple[float, float]] = field(default_factory=lambda: [(0.0, 0.6)])
 
@@ -192,6 +194,10 @@ def write_midi(part: Part, piece: Piece, path: Path) -> None:
     at(0, 3, mido.Message("control_change", channel=ch, control=7, value=100))
     at(0, 3, mido.Message("control_change", channel=ch, control=10,
                           value=int(round(64 + 63 * max(-1.0, min(1.0, part.pan))))))
+    if part.detune:
+        # FluidSynth bends 2 semitones (200 cents) at full pitch-wheel travel.
+        bend = int(round(part.detune / 200.0 * 8192))
+        at(0, 3, mido.Message("pitchwheel", channel=ch, pitch=max(-8192, min(8191, bend))))
     notes = _humanized(part, piece)
     end_beat = max((e for _, e, _, _ in notes), default=0.0)
     cc_num = 2 if part.expressive else 11
@@ -214,8 +220,9 @@ def write_midi(part: Part, piece: Piece, path: Path) -> None:
 def render_part(part: Part, piece: Piece) -> np.ndarray:
     """Render one part dry to a stereo float array, with its layers mixed in."""
     audio = _render_preset(part, piece)
-    for program, gain_db in part.layers:
-        layer = _render_preset(replace(part, program=program, layers=[]), piece) * db(gain_db)
+    for program, gain_db, *cents in part.layers:
+        layer = replace(part, program=program, layers=[], detune=cents[0] if cents else 0.0)
+        layer = _render_preset(layer, piece) * db(gain_db)
         n = max(len(audio), len(layer))
         audio = np.pad(audio, ((0, n - len(audio)), (0, 0))) + np.pad(layer, ((0, n - len(layer)), (0, 0)))
     return audio

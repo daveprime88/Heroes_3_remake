@@ -34,7 +34,7 @@ def opening(band: Band) -> list[Chord]:
     cb.add(roots(chords, pitch("C#2"), pitch("C3")))
 
     vc = band.take(cellos)
-    vc.dyn += low
+    vc.dyn += [(0, .21), (beat(3), .3), (beat(4), .25), (beat(6) + 2, .22)]
     vc.add(pad(chords, pitch("A2"), pitch("A3"), 2))
 
     vla = band.take(violas)
@@ -93,7 +93,7 @@ def opening(band: Band) -> list[Chord]:
     hn.add(at("B3+D4:4 | B3+E4:2 A3+D4:2 | A3+D4:4", 4, B, vel=55))
 
     cl = band.take(clarinet)
-    cl.dyn += [(beat(4), .4), (beat(5) + 2, .42), (beat(6) + 2, .3)]
+    cl.dyn += [(beat(4), .44), (beat(5) + 2, .45), (beat(6) + 2, .32)]
     cl.add(at("B3:1.5 D4:.5 G4:2 | G#4:1 F#4:.5 E4:.5 A4:2 | F#4:4", 4, B))
     return chords
 

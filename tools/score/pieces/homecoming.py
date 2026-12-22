@@ -104,8 +104,8 @@ def reprise(band: Band) -> list[Chord]:
     bsn.add(roots(within(later, dawn, dawn + 1, B), pitch("D3"), pitch("C#4")))
 
     vc = band.take(cellos)
-    vc.dyn += [(s(1), .3), (s(5), .46), (s(6) + 2, .5), (s(8), .44), (s(9), .46), (s(12), .52),
-               (s(13), .58), (s(14), .55), (s(15), .45), (s(16), .32), (s(17), .3)]
+    vc.dyn += [(s(1), .28), (s(4) + 3, .3), (s(5), .46), (s(6) + 2, .5), (s(8), .44), (s(9), .46),
+               (s(12), .52), (s(13), .58), (s(14), .55), (s(15), .45), (s(16), .32), (s(17), .3)]
     vc.add(roots(within(theme_chords, FIRST, FIRST + 3, B), pitch("D3"), pitch("C#4")))
     vc.add(at(THEME_B, FIRST + 4, B))
     vc.add(at("G3:1.5 D4:.5 E4:2 | A3:4 | B3:1.5 F#4:.5 G4:2 | E4:1 D4:1 C#4:1 A3:1 | "

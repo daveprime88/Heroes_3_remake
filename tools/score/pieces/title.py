@@ -118,8 +118,8 @@ def build() -> Piece:
     vla.add(pad(within(a1, 5, 8, B) + a2 + fog, pitch("A3"), pitch("F#4"), 2))
     vla.add(pad(coda, pitch("D4"), pitch("A4"), 2))
 
-    vc = cellos(dyn=[(0, .26), (beat(5), .32), (beat(9), .45), (beat(12), .55), (beat(13), .6),
-                     (beat(20), .55), (beat(21), .5), (beat(25), .45), (beat(29), .32), (beat(32), .26)])
+    vc = cellos(dyn=[(0, .26), (beat(5), .3), (beat(8) + 3, .32), (beat(9), .45), (beat(12), .55),
+                     (beat(13), .6), (beat(20), .55), (beat(21), .5), (beat(25), .45), (beat(29), .32), (beat(32), .26)])
     # Mist: an open fifth an octave above the basses, so a phone speaker keeps the pedal.
     vc.add(at("D3+A3:4 | D3+B3:4 | D3+A3:4 | D3+B3:4", 1, B, vel=60))
     vc.add(roots(within(a1, 5, 8, B), pitch("D3"), pitch("C#4")))

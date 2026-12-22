@@ -159,29 +159,46 @@ def kit(**kw) -> Part:
 
 
 # Extra presets under each string section in the music, as (program, gain in
-# dB). The ensemble presets make each line sound like a section and not a
-# soloist. A quiet solo preset under an ensemble gives each section its own
-# colour: the solo violin adds bow detail on top, and the ensemble under the
-# cellos and basses turns their solo presets into sections. Parts on the
-# same ensemble preset double at the octave, never in unison, because two
-# copies of one sample in unison comb-filter.
+# dB, detune in cents). The ensemble presets make each line sound like a
+# section and not a soloist. A quiet solo preset under an ensemble gives each
+# section its own colour: the solo violin adds bow detail on top, and the
+# ensemble under the cellos and basses turns their solo presets into sections.
 SECTION_LAYERS = {
-    "violins": [(40, -9.0)],
-    "violas": [(41, -6.0)],
-    "cellos": [(49, 0.0)],
-    "basses": [(49, -5.0)],
+    "violins": [(40, -9.0, 0.0)],
+    "violas": [(41, -6.0, 0.0)],
+    "cellos": [(49, 0.0, -5.0)],
+    "basses": [(49, -5.0, 5.0)],
+}
+
+# Detune in cents for the parts that play the ensemble string samples.
+# MuseScore_General's fast, slow and tremolo string presets (48, 49 and 44)
+# all play the same 34 samples. Two parts on those samples in unison would
+# add two copies of one recording, and a small time offset between the copies
+# notches the spectrum (comb filtering). Parts that can meet in unison sit 5
+# to 15 cents apart, so their phase drifts and no notch stays in place. The
+# cellos' and basses' layers take their detune from SECTION_LAYERS.
+SECTION_DETUNE = {
+    "violins": -5.0,
+    "violins2": 0.0,
+    "violas": 5.0,
+    "tremolo": 10.0,
+    "waltz": 5.0,
+    "low_strings": -10.0,
 }
 
 
 def orchestra(parts: list[Part]) -> list[Part]:
-    """Give the sustained string parts of a music track their section layers.
+    """Give the string parts of a music track their section layers and detune.
 
     A short-note part such as the battle's viola ostinato keeps its single
     preset, because its gain is set for the quieter "fast strings" preset.
+    The effects do not call this, so their renders do not change.
     """
     for part in parts:
         if part.expressive and not part.layers:
             part.layers = list(SECTION_LAYERS.get(part.name, []))
+        if not part.detune:
+            part.detune = SECTION_DETUNE.get(part.name, 0.0)
     return parts
 
 

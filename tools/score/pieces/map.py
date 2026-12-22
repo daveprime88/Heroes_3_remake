@@ -25,7 +25,8 @@ Bars 29-36  The fullest part: the tune on violins and clarinet, flute
             descant, horn chords, cello counter-line and arco basses.
 Bars 37-44  The flute and violins share the second half, the horns take the
             counter-line from bar 13, and the strings fade.
-Bars 45-48  The pulse thins out and leads back to bar 1.
+Bars 45-48  The pulse thins out, and soft horn chords in bars 47-48 lead back
+            to bar 1.
 """
 
 from engine import Piece
@@ -50,7 +51,7 @@ FOG_CHORDS = ("Em:3 | Cmaj7:3 | Am7:3 | B7sus4:1.5 B7:1.5 | Em:3 | Am:1.5 C:1.5 
 # A tenor counter-line under the second half of the road tune. The cellos
 # play it in bars 13-20 and the horns take it over in bars 37-44.
 CELLO_COUNTER = ("E3:1.5 G3:1.5 | C4:3 | A3:1.5 C4:1.5 | B3:3 | C4:1.5 E4:1.5 | D4:1.5 B3:1.5 | "
-                 "E4:1.5 F#4:1.5 | G3:1.5 B3:1.5")
+                 "E4:1.5 D4:1.5 | G3:1.5 B3:1.5")
 
 
 def walking_bass(chords: list[Chord], low: int, high: int) -> list[Note]:
@@ -84,15 +85,15 @@ def build() -> Piece:
     beat = lambda bar: (bar - 1) * B  # noqa: E731
 
     # --- Woodwinds ---------------------------------------------------------
-    clar = clarinet(dyn=[(0, .46), (beat(13), .3), (beat(29), .4), (beat(37), .35), (beat(45), .32),
-                         (beat(49), .28)])
+    clar = clarinet(dyn=[(0, .46), (beat(12) + 2, .46), (beat(13), .3), (beat(29), .4), (beat(37), .35),
+                         (beat(45), .32), (beat(49), .28)])
     clar.add(at(ROAD_1, 5, B))
     # Bars 29-36: the clarinet doubles the violins' tune, for a warmer unison.
     clar.add(at(ROAD_1, 29, B, vel=60))
     clar.add(at("G4:1 D5:.5 E5:1.5 | D5:.5 C#5:.5 D5:.5 B4:1.5 | r:3 | r:3", 45, B, vel=65))
 
-    flt = flute(dyn=[(0, .35), (beat(25), .32), (beat(28), .42), (beat(29), .45), (beat(37), .5),
-                     (beat(41), .45), (beat(44), .38)])
+    flt = flute(dyn=[(0, .35), (beat(25), .32), (beat(28), .4), (beat(29), .35), (beat(37), .38),
+                     (beat(41), .36), (beat(44), .32)])
     # Echoes of the flutter at the ends of the phrases.
     flt.add(at("r:1.5 D6:.25 C#6:.25 D6:.25 B5:.75", 8, B, vel=70))
     flt.add(at("r:1.5 A5:.25 G#5:.25 A5:.25 F#5:.75", 12, B, vel=70))
@@ -103,7 +104,7 @@ def build() -> Piece:
     flt.add(at("B5:1.5 C6:1.5 | C#6:1.5 B5:1.5 | C6:1.5 A5:1.5 | A5:1.5 F#5:1.5 | B5:1.5 C6:1.5 | "
                "C#6:1.5 D6:1.5 | "
                "D6:1.5 B5:1.5 | C6:1.5 B5:1.5", 29, B))
-    flt.add(at(ROAD_2, 37, B, transpose=12, vel=65))
+    flt.add(at(ROAD_2, 37, B, transpose=12, vel=55))
 
     ob = oboe(dyn=[(beat(21), .42), (beat(25), .5), (beat(27), .48), (beat(29), .38), (beat(37), .4)])
     ob.add(at(FOG, 21, B))
@@ -116,13 +117,14 @@ def build() -> Piece:
     bsn.add(at("G2:3 | A2:3 | C3:3 | D3:3", 45, B, vel=70))
 
     # --- Horns -------------------------------------------------------------
-    hn = horns(dyn=[(beat(21), .35), (beat(25), .45), (beat(29), .4), (beat(33), .44),
+    hn = horns(dyn=[(beat(21), .35), (beat(25), .45), (beat(29), .32), (beat(33), .34),
                     (beat(37), .48), (beat(41), .42), (beat(45), .3)])
     # Bars 21-28: a slow horn line beneath the oboe.
     hn.add(at("B3:3 | E4:3 | E4:1.5 C4:1.5 | F#3:1.5 D#4:1.5 | B3:3 | C4:3 | C4:1.5 D4:1.5 | A3:3", 21, B))
     hn.add(pad(s1, pitch("G3"), pitch("E4"), 2))
     hn.add(at(CELLO_COUNTER, 37, B))
-    hn.add(at("B3+D4:3 | C#4+E4:3 | B3+E4:3 | C4+A4:1.5 C4+F#4:1.5", 45, B, vel=55))
+    # Bars 47-48: soft horn chords after the clarinet's last phrase, into the loop.
+    hn.add(at("B3+E4:3 | C4+A4:1.5 C4+F#4:1.5", 47, B, vel=45))
 
     # --- Strings -----------------------------------------------------------
     pz = pizz(dyn=[(0, .45), (beat(5), .5), (beat(13), .42), (beat(21), .3), (beat(29), .48), (beat(45), .45)])
@@ -146,8 +148,8 @@ def build() -> Piece:
     vla.add(pad(r2, pitch("G3"), pitch("D4"), 1))
     vla.add(pad(s2 + outro, pitch("G3"), pitch("D4"), 2))
 
-    vc = cellos(dyn=[(beat(13), .3), (beat(17), .34), (beat(20), .3), (beat(21), .35), (beat(29), .45),
-                     (beat(41), .4), (beat(45), .3)])
+    vc = cellos(dyn=[(beat(13), .26), (beat(17), .28), (beat(20), .26), (beat(21), .35), (beat(29), .38),
+                     (beat(41), .36), (beat(45), .3)])
     vc.add(at(CELLO_COUNTER, 13, B))
     vc.add(pad(fog, pitch("E3"), pitch("B3"), 1))
     vc.add(at("G3:1.5 C4:1.5 | A3:1.5 B3:1.5 | C4:1.5 A3:1.5 | D4:1.5 F#3:1.5 | G3:1.5 E3:1.5 | "
@@ -161,7 +163,7 @@ def build() -> Piece:
     trem.add(pad(fog, pitch("G4"), pitch("E5"), 3))
 
     # --- Harp and percussion -----------------------------------------------
-    hp = harp(dyn=[(0, .45), (beat(5), .5), (beat(21), .4), (beat(29), .5), (beat(45), .45)])
+    hp = harp(dyn=[(0, .45), (beat(21), .4), (beat(29), .5), (beat(45), .45)])
     hp.add(arpeggio(intro + a1, [0, 2, 4, 5, 4, 2], 0.5, pitch("G2"), pitch("D5")))
     hp.add(arpeggio(fog, [0, 2, 4, 5], 0.75, pitch("E2"), pitch("E5")))
     # D F# A: the Dsus4 and D under the sweep, and the D that resolves to G.

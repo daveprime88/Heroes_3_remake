@@ -102,8 +102,9 @@ def build() -> Piece:
     bsn.add(roots(m2, pitch("C3"), pitch("B3")))
 
     # --- Horns -------------------------------------------------------------
-    hn = horns(dyn=[(0, .42), (beat(9), .48), (beat(12) + 2, .45), (beat(13), .3), (beat(29), .28), (beat(33), .36),
-                    (beat(37), .42), (beat(41), .45), (beat(45), .34), (beat(51), .26)])
+    hn = horns(dyn=[(0, .42), (beat(9), .48), (beat(12) + 2, .45), (beat(13), .3), (beat(33), .24),
+                    (beat(36), .27), (beat(36) + 2, .31),
+                    (beat(37), .42), (beat(41), .45), (beat(45), .34), (beat(51), .26), (beat(53), .2)])
     hn.add(at(HEARTH_1, 5, B))
     hn.add(pad(within(m2, 33, 36, B), pitch("A3"), pitch("F4"), 2))
     # Bars 37-44: a tenor counter-line that moves while the violins hold.
@@ -140,20 +141,23 @@ def build() -> Piece:
     wz.add(waltz(a2, pitch("A3"), pitch("F4")))
 
     vc = cellos(dyn=[(0, .28), (beat(5), .26), (beat(13), .36), (beat(17), .4), (beat(20), .34),
-                     (beat(21), .32), (beat(29), .36), (beat(37), .42), (beat(45), .44), (beat(51), .36),
+                     (beat(21), .32), (beat(29), .36), (beat(37), .36), (beat(44) + 2, .36), (beat(45), .44),
+                     (beat(51), .36),
                      (beat(53), .26)])
     # Bars 1-4: an F pedal an octave above the basses.
     vc.add(at("F3:3 | F3:3 | F3:3 | C3:3", 1, B, vel=60))
     vc.add(at(HEARTH_2, 13, B, transpose=-12))
     vc.add(roots(mem, pitch("C3"), pitch("B3")))
-    vc.add(roots(k1, pitch("C3"), pitch("B3")))
+    # Bar 44: the cellos and basses rest on beat 3 for the bassoon's pickup.
+    vc.add(roots(k1[:-1], pitch("C3"), pitch("B3"))).add(at("F3:2 r:1", 44, B))
     vc.add(at("F3:3 | D3:3 | C3:3 | D3:2 C3:1 | Bb2:3 | C3:3 | C3:2 E3:1 | F3:3", 45, B))
 
     pz = pizz(dyn=[(0, .4), (beat(21), .3), (beat(37), .42)])
     pz.add(roots(intro + a + mem + a2, pitch("C2"), pitch("B2"), rhythm=[3]))
 
     cb = basses(dyn=[(beat(29), .26), (beat(35), .34), (beat(37), .36), (beat(45), .32), (beat(51), .24)])
-    cb.add(roots(m2 + a2, pitch("C2"), pitch("B2")))
+    cb.add(roots(m2 + k1[:-1], pitch("C2"), pitch("B2"))).add(at("F2:2 r:1", 44, B))
+    cb.add(roots(k2, pitch("C2"), pitch("B2")))
 
     # --- Harp, keyboards and percussion -------------------------------------
     hp = harp(dyn=[(0, .45), (beat(21), .45), (beat(37), .38)])

@@ -19,9 +19,10 @@ Bars 21-28  The heroine's turn: the lantern theme in F major on both violin
             harp.
 Bars 29-36  The storm builds over rising chords: tremolo strings, horn and
             trumpet calls, woodwind flutters, a timpani and snare roll and a
-            cymbal swell.
-Bars 37-44  Tutti: the battle tune on violins, piccolo, flute and trumpets,
-            horns an octave below, trombones and tuba, crashes and snare.
+            cymbal swell. In bar 36 the woodwinds double the violins' run.
+Bars 37-44  Tutti: the battle tune on violins, piccolo and flute in unison,
+            and trumpets, horns an octave below, trombones and tuba, crashes
+            and snare.
 Bars 45-48  The ostinato settles and leads back to bar 1.
 """
 
@@ -110,7 +111,7 @@ def build() -> Piece:
     vln.add(at(STORM, 13, B, transpose=12))
     vln.add(at(LANTERN_THEME, 21, B, transpose=15))
     # A rising run into the final statement (A harmonic minor).
-    vln.add(at("r:2 A4:.25 B4:.25 C5:.25 D5:.25 E5:.25 F5:.25 G#5:.25 A5:.25", 36, B))
+    vln.add(at("r:2 A4:.25 B4:.25 C5:.25 D5:.25 E5:.25 F5:.25 G#5:.25 A5:.25", 36, B, vel=90))
     vln.add(at(STORM, 37, B, transpose=12))
 
     # The second violins play each tune an octave under the first violins.
@@ -130,7 +131,9 @@ def build() -> Piece:
 
     # --- Woodwinds ---------------------------------------------------------
     picc = piccolo(dyn=[(beat(37), .5), (beat(41), .45)])
-    picc.add(at(bars(STORM, 1, 4), 37, B, transpose=24))
+    # In unison with the flute: the piccolo's highest sample is C6, and the
+    # octave above would stretch it by up to 14 semitones.
+    picc.add(at(bars(STORM, 1, 4), 37, B, transpose=12))
 
     flt = flute(dyn=[(beat(13), .5), (beat(21), .5), (beat(25), .58), (beat(29), .45), (beat(36), .55),
                      (beat(37), .62), (beat(45), .4)])
@@ -141,15 +144,21 @@ def build() -> Piece:
     ob.add(at(LANTERN_THEME, 21, B, transpose=3, vel=58))
     clr = clarinet(dyn=[(beat(13), .45), (beat(29), .45), (beat(36), .55), (beat(37), .5), (beat(45), .4)])
     clr.add(at(STORM, 13, B, vel=60))
-    for bar in range(29, 37):
+    for bar in range(29, 36):
         # The moth flutter on the fifth of the chord under beats 3 and 4.
         c = chord_at(rise, beat(bar) + 2)
         r = next(p for p in range(pitch("Bb4"), pitch("A5") + 1) if p % 12 == c.root)
         five, four, three = r + 7, r + 6, r + (3 if 3 in c.intervals else 4)
         fig = f"r:2 {name(five)}:.25 {name(four)}:.25 {name(five)}:.25 {name(three)}:.25 {name(five)}:1"
         flt.add(at(fig, bar, B, vel=75))
-        ob.add(at(fig, bar, B, vel=62))
+        # The oboe's highest sample is B flat 5, so it drops an octave above C6.
+        ob.add(at(fig, bar, B, transpose=-12 if five > pitch("C6") else 0, vel=62))
         clr.add(at(fig, bar, B, transpose=-12, vel=70))
+    # Bar 36: the woodwinds double the violins' run into the tutti.
+    run = "r:2 A4:.25 B4:.25 C5:.25 D5:.25 E5:.25 F5:.25 G#5:.25 A5:.25"
+    flt.add(at(run, 36, B, transpose=12, vel=80))
+    ob.add(at(run, 36, B, vel=72))
+    clr.add(at(run, 36, B, vel=75))
     flt.add(at(STORM, 37, B, transpose=12, vel=62))
     ob.add(at(STORM, 37, B, vel=60))
     clr.add(at(STORM, 37, B, vel=60))
@@ -160,7 +169,8 @@ def build() -> Piece:
     bsn.add(at(STORM, 37, B, transpose=-12, vel=70))
 
     # --- Brass -------------------------------------------------------------
-    hn = horns(dyn=[(0, .45), (beat(5), .62), (beat(13), .6), (beat(21), .55), (beat(29), .5),
+    hn = horns(dyn=[(0, .45), (beat(5), .62), (beat(13), .6), (beat(20) + 3, .55), (beat(21), .45),
+                    (beat(28) + 3, .45), (beat(29), .5),
                     (beat(35), .75), (beat(37), .8), (beat(45), .5), (beat(48), .4)])
     hn.add(at("D3+A3:4 | D3+A3:4 | r:4 | r:4", 1, B, vel=60))
     hn.add(at(bars(STORM, 1, 4), 5, B))
@@ -188,8 +198,9 @@ def build() -> Piece:
     tpt.add(at("E5:4", 36, B, vel=70))
     tpt.add(at(STORM, 37, B))
 
-    tbn = trombones(gain_db=-5, dyn=[(0, .35), (beat(4), .5), (beat(13), .5), (beat(21), .42),
-                                     (beat(29), .5), (beat(37), .65), (beat(45), .4)])
+    tbn = trombones(gain_db=-5, dyn=[(0, .35), (beat(4), .5), (beat(13), .5), (beat(20) + 3, .42),
+                                     (beat(21), .35), (beat(28) + 3, .35), (beat(29), .5), (beat(37), .65),
+                                     (beat(45), .4)])
     tbn.add(pad(intro[2:], pitch("D3"), pitch("A3"), 2))
     for chords_ in (a1, a2):
         for c in chords_:
@@ -229,8 +240,8 @@ def build() -> Piece:
     for bar in list(range(13, 21)) + list(range(29, 36)) + list(range(37, 45)):
         kt.add([Note(beat(bar) + o, 0.2, 38, v=v)
                 for o, v in ((1, 70), (1.25, 55), (1.5, 75), (3, 70), (3.5, 80))])
-    kt.add(roll(beat(36), 4, 38, rate=0.0625, v0=25, v1=95))
-    kt.add(swell(beat(36), 4, v0=15, v1=85))
+    kt.add(roll(beat(36), 4, 38, rate=0.0625, v0=25, v1=85))
+    kt.add(swell(beat(36), 4, v0=15, v1=78))
     for bar in (13, 21, 37, 41):
         kt.add([Note(beat(bar), 2.0, 57, v=95 if bar != 21 else 70)])
     kt.add(swell(beat(12) + 2, 2, v0=10, v1=60))

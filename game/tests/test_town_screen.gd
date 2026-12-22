@@ -212,7 +212,10 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	_close()
 	ts = _screen(false, true)
 	eq(ts.page, "troops", "a signal post opens on the troops")
-	check(_all_text(ts).contains("Joins the army: 6 Quay Guards"), "the preview names who joins")
+	var joins := []
+	for tile in _tiles(ts._scroll.find_child("Joins", true, false)):
+		joins.append([tile.type_key, tile.count])
+	eq(joins, [["quay_guard", 6]], "the preview shows who joins")
 	_button(ts, "Send troops to the hero").pressed.emit()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "a quarter stays")
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
@@ -784,8 +787,11 @@ func test_each_building_has_its_own_picture() -> void:
 		for k in Town.BUILDINGS:
 			var pic: Control = ts._cards[k].find_child("Picture_" + k, true, false)
 			check(pic != null and pic.key == k, "%d: the %s card shows its own picture" % [w, k])
+			# A built building has a smaller card, still larger than the
+			# old thumbnail.
+			var least: float = 104 * 78 if game.state["town"]["built"].has(k) else 2.5 * 104 * 78
 			if pic != null:
-				check(pic.size.x * pic.size.y >= 2.5 * 104 * 78, "%d: %s picture is %s" % [w, k, str(pic.size)])
+				check(pic.size.x * pic.size.y >= least, "%d: %s picture is %s" % [w, k, str(pic.size)])
 		_close()
 
 ## Each benefit row repeats what the rules give: the dwelling's creature and
@@ -799,7 +805,13 @@ func test_each_benefit_row_matches_the_rules() -> void:
 	for k in Town.BUILDINGS:
 		var b: Dictionary = Town.BUILDINGS[k]
 		var info: Dictionary = Info.benefit(k)
-		var row: Control = ts._cards[k].find_child("Benefit", true, false)
+		# A built building's small card shows its picture and name. Its
+		# closer look shows the benefit row.
+		var holder: Control = ts._cards[k]
+		if game.state["town"]["built"].has(k):
+			ts.open_building(k)
+			holder = ts._dialog
+		var row: Control = holder.find_child("Benefit", true, false)
 		check(row != null, "%s: a benefit row" % k)
 		if row == null:
 			continue
@@ -823,7 +835,10 @@ func test_each_benefit_row_matches_the_rules() -> void:
 			check(row.get_node_or_null("Icon") != null, "%s: an icon" % k)
 			check(String(b["text"]).contains(info["number"]), "%s: the rules say %s" % [k, info["number"]])
 			check(text.contains(String(info["number"]).trim_prefix("+").get_slice(" ", 0)), "%s: the row shows %s: %s" % [k, info["number"], text])
-		check(_all_text(ts._cards[k]).contains(info["line"]), "%s: one short line under the row" % k)
+		if holder == ts._cards[k]:
+			check(_all_text(holder).contains(info["line"]), "%s: one short line under the row" % k)
+		else:
+			ts.handle_back()
 	_close()
 
 ## The state of each building shows on its picture and card: built, ready,
@@ -845,7 +860,7 @@ func test_building_states_show_as_pictures() -> void:
 	check(_all_text(ts._cards["stables"]).contains("Needs the Briar Range"), _all_text(ts._cards["stables"]))
 	check(_button(ts._cards["stables"], "Build") == null, "no Build button on a building that waits")
 	check(_all_text(ts._cards["barracks"]).contains("Quay Barracks"), "built card names it")
-	check(ts._cards["hall"].find_child("Picture_hall", true, false).tag == "Plan", "the plan's next building is tagged")
+	check(ts._cards["hall"].find_child("Picture_hall", true, false).tag == "Plan suggests", "the plan's next building is tagged")
 	_close()
 
 ## A tap on a building's picture or name opens the closer look with the
@@ -1038,3 +1053,375 @@ func test_building_cards_follow_a_new_screen_width() -> void:
 	var box: StyleBoxFlat = ts._cards["hall"].get_theme_stylebox("panel")
 	eq(box.border_color, UI.GOLD, "the ringed building keeps its frame")
 	_close()
+
+# --- Touch, taps and swipes ------------------------------------------------
+
+## A press or release at a screen position, through the viewport, as a
+## finger or the mouse would send it.
+func _push(at: Vector2, pressed: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	var pos: Vector2 = game.get_tree().root.get_final_transform() * at
+	e.position = pos
+	e.global_position = pos
+	game.get_tree().root.push_input(e)
+
+func _tap_on(c: Control) -> void:
+	var at := c.get_global_rect().get_center()
+	_push(at, true)
+	_push(at, false)
+	for i in range(2):
+		await game.get_tree().process_frame
+
+## A swipe as a touch screen makes it. The finger goes down on `c`, then the
+## list moves with the finger and tells its children that a scroll began,
+## then the finger lifts where it now is. The control under the finger moved
+## with the list, so the release is close to the press in its own coordinates.
+func _swipe_from(ts: Control, c: Control, dy: float) -> void:
+	var at := c.get_global_rect().get_center()
+	_push(at, true)
+	await game.get_tree().process_frame
+	ts._scroll.propagate_notification(Control.NOTIFICATION_SCROLL_BEGIN)
+	ts._scroll.scroll_started.emit()
+	ts._scroll.scroll_vertical += int(-dy)
+	for i in range(2):
+		await game.get_tree().process_frame
+	_push(at + Vector2(0, dy), false)
+
+## The look the open dialog shows: CloserLook, UnitLook or none.
+func _look(ts: Control) -> String:
+	return "none" if ts._dialog == null else String(ts._dialog.get_meta("look", ts._dialog.name))
+
+## A swipe that starts on a building picture, a building's name, a card's
+## benefit row or a hire tile scrolls the list and opens nothing. The list
+## stays where the finger left it.
+func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 4}
+		var ts := _screen(true, false, w, 720)
+		var spots := [["buildings", func(): return ts._cards["hall"].find_child("Picture_hall", true, false)],
+			["buildings", func(): return ts._cards["hall"].find_child("Name", true, false)],
+			["buildings", func(): return ts._cards["inn"].find_child("Benefit", true, false)],
+			["troops", func(): return ts._scroll.find_child("Hire_quay_guard", true, false)],
+			["troops", func(): return ts._scroll.find_child("Hire_quay_guard", true, false).get_parent().get_child(1).get_child(0)]]
+		for spot in spots:
+			ts.show_page(spot[0])
+			for i in range(4):
+				await game.get_tree().process_frame
+			var c: Control = spot[1].call()
+			await _swipe_from(ts, c, -120)
+			var moved: int = ts._scroll.scroll_vertical
+			for i in range(6):
+				await game.get_tree().process_frame
+			eq(_look(ts), "none", "%d: a swipe from the %s on %s opens nothing" % [w, c.name, spot[0]])
+			check(moved > 0, "%d: the list scrolled from the %s: %d" % [w, c.name, moved])
+			eq(ts._scroll.scroll_vertical, moved, "%d: the list stays where the swipe from the %s left it" % [w, c.name])
+			if ts._dialog != null:
+				ts.handle_back()
+			# A tap on the same control still works after the swipe.
+			ts._scroll.scroll_vertical = 0
+			for i in range(3):
+				await game.get_tree().process_frame
+			if c.name != "Benefit":
+				await _tap_on(c)
+				check(_look(ts) != "none", "%d: a tap on the %s after a swipe opens its look" % [w, c.name])
+				ts.handle_back()
+		_close()
+
+## A tap on the small picture of a needed building opens that building's
+## look and rings that building in Saltmere, not the card's own building.
+func test_a_needs_picture_rings_the_needed_building() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("buildings")
+	for i in range(3):
+		await game.get_tree().process_frame
+	ts._scroll.ensure_control_visible(ts._cards["stables"])
+	for i in range(3):
+		await game.get_tree().process_frame
+	var chip: Control = ts._cards["stables"].find_child("Picture_briar", true, false)
+	await _tap_on(chip)
+	check(_all_text(ts._dialog).contains("Briar Range") if ts._dialog != null else false, "the Briar Range look opens")
+	eq(ts.vista.focus_key, "briar", "the Briar Range is ringed in Saltmere")
+	_close()
+
+## A tap on a card outside its pictures and buttons rings the building in
+## Saltmere and leaves the list where it is.
+func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("buildings")
+	for i in range(4):
+		await game.get_tree().process_frame
+	# The inn's card starts just above the view, so a scroll to show it
+	# whole would move the list.
+	var card: Control = ts._cards["inn"]
+	var list: Control = ts._scroll.get_child(0)
+	var top := int(card.get_global_rect().position.y - list.get_global_rect().position.y) + 30
+	ts._scroll.scroll_vertical = top
+	for i in range(3):
+		await game.get_tree().process_frame
+	check(card.get_global_rect().position.y < ts._scroll.get_global_rect().position.y, "the inn's card starts above the view")
+	if true:
+		var row: Control = card.find_child("Benefit", true, false)
+		await _tap_on(row)
+		for i in range(4):
+			await game.get_tree().process_frame
+		eq(ts.vista.focus_key, card.get_meta("building"), "the tapped card's building is ringed")
+		eq(ts._scroll.scroll_vertical, top, "the list did not jump")
+	_close()
+
+## The look of a building that waits for two buildings says it needs both.
+func test_a_locked_look_counts_the_buildings_it_needs() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.open_building("belltower")
+	var text := _all_text(ts._dialog)
+	check(text.contains("Build the buildings it needs first."), text)
+	game.state["town"]["built"]["hall"] = true
+	ts.open_building("belltower")
+	text = _all_text(ts._dialog)
+	check(text.contains("Build the building it needs first."), text)
+	_close()
+
+## The count band on a unit picture always fits: a long count in the small
+## picker tile drops the word, and big counts stay exact.
+func test_unit_counts_fit_their_band_and_stay_exact() -> void:
+	var Tile: Script = load("res://ui/unit_tile.gd")
+	_fresh()
+	var ts := _screen(true)
+	for c in [[84, 1234, "1234 ready", "1234"], [104, 8, "8 ready", "8 ready"], [92, 1049, "", "1049"], [92, 15100, "", "15100"], [56, 2500, "", "2500"]]:
+		var tile: Control = Tile.new("quay_guard", c[1], c[0])
+		tile.band_text = c[2]
+		ts.add_child(tile)
+		await game.get_tree().process_frame
+		var fit: Array = tile.band_fit()
+		var width: float = tile.get_theme_default_font().get_string_size(fit[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fit[1]).x
+		check(width <= tile.size.x - 6.0, "%d px tile: '%s' at %d px is %d wide" % [c[0], fit[0], fit[1], int(width)])
+		eq(fit[0], c[3], "%d px tile with %d" % [c[0], c[1]])
+		check(fit[1] >= 14, "the band text stays readable: %d px" % fit[1])
+		tile.free()
+	_close()
+
+## The Build button in a closer look shows that it waits: it is greyed for
+## the moment after the look opens, then it builds.
+func test_the_look_build_button_shows_its_short_wait() -> void:
+	_fresh(5000)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	ts.open_building("lookout")
+	var b := _button(ts._dialog, "Build")
+	check(b != null and b.disabled, "greyed at first")
+	await game.get_tree().create_timer(0.7).timeout
+	check(is_instance_valid(b) and not b.disabled, "ready after the wait")
+	b.pressed.emit()
+	check(game.state["town"]["built"].has("lookout"), "it builds")
+	# A building the player cannot afford keeps a grey button.
+	game.state["gold"] = 0
+	ts.open_building("inn")
+	await game.get_tree().create_timer(0.7).timeout
+	var c := _button(ts._dialog, "Build")
+	check(c != null and c.disabled, "a building with too little gold stays greyed")
+	_close()
+
+## A look opened from the steward page rings the building only while the
+## look is open, and a build from it leaves no ring behind.
+func test_a_steward_look_leaves_no_ring() -> void:
+	_fresh(5000)
+	var ts := _screen(true)
+	var thumb: Control = ts._panel.find_child("Picture_hall", true, false)
+	thumb.tapped.emit("hall")
+	eq(ts.vista.focus_key, "hall", "ringed while the look is open")
+	ts.handle_back()
+	eq(ts.vista.focus_key, "", "no ring after Back")
+	thumb = ts._panel.find_child("Picture_hall", true, false)
+	thumb.tapped.emit("hall")
+	_exact(ts._dialog, "Close").pressed.emit()
+	eq(ts.vista.focus_key, "", "no ring after Close")
+	thumb = ts._panel.find_child("Picture_hall", true, false)
+	thumb.tapped.emit("hall")
+	await game.get_tree().create_timer(0.7).timeout
+	_button(ts._dialog, "Build").pressed.emit()
+	check(game.state["town"]["built"].has("hall"), "built from the steward page")
+	eq(ts.vista.focus_key, "", "no ring after a build from the steward page")
+	ts.show_page("buildings")
+	ts.open_building("inn")
+	await game.get_tree().create_timer(0.7).timeout
+	_button(ts._dialog, "Build").pressed.emit()
+	eq(ts.vista.focus_key, "inn", "a build on the buildings page rings the new building")
+	_close()
+
+## The creature in a building's look opens its strengths, and Back or Close
+## there returns to the building's look.
+func test_the_unit_look_returns_to_the_building_look() -> void:
+	for way in ["back", "close"]:
+		_fresh(1500)
+		var ts := _screen(true)
+		ts.show_page("buildings")
+		ts.open_building("briar")
+		var tile: Control = ts._dialog.find_child("Benefit", true, false).get_node("Unit")
+		tile.tapped.emit("briar_scout")
+		eq(_look(ts), "UnitLook", "%s: the archer's strengths" % way)
+		if way == "back":
+			check(ts.handle_back(), "Back stays in the town")
+		else:
+			_exact(ts._dialog, "Close").pressed.emit()
+		eq(_look(ts), "CloserLook", "%s: the Briar Range look is back" % way)
+		check(_all_text(ts._dialog).contains("Briar Range"), "%s: it is the same building" % way)
+		ts.handle_back()
+		eq(_look(ts), "none", "%s: Back on the look closes it" % way)
+		_close()
+
+## A planned purchase on the steward page is a tap target the size of its
+## whole row, so a finger that hits the words opens the look too.
+func test_steward_rows_are_whole_tap_targets() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var thumb: Control = ts._panel.find_child("Picture_hall", true, false)
+		var row: Control = thumb.get_parent()
+		check(row.size.y >= 36 and row.size.x >= 200, "%d: the row is %s" % [w, str(row.size)])
+		check(thumb.size.y >= 36, "%d: the picture is %s" % [w, str(thumb.size)])
+		var words: Control = row.get_child(row.get_child_count() - 2)
+		await _tap_on(words)
+		eq(_look(ts), "CloserLook", "%d: a tap on the words opens the look" % w)
+		ts.handle_back()
+		_close()
+
+## The building list has no half-empty rows and stays about as short as the
+## list in version 0.3.1. The building that the plan suggests is the first
+## card, in view with its Build button when the page opens, and it is marked
+## with the words that the pin over the painting uses.
+func test_the_suggested_building_comes_first_and_the_list_is_compact() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var list: Control = ts._scroll.get_child(0)
+		check(list.size.y < 2700, "%d: the list is %d px long" % [w, int(list.size.y)])
+		for g in list.find_children("*", "GridContainer", true, false):
+			var grid := g as GridContainer
+			check(grid.get_child_count() % grid.columns == 0, "%d: a grid of %d cards in %d columns leaves a gap" % [w, grid.get_child_count(), grid.columns])
+		var top := ""
+		var best := INF
+		for k in ts._cards:
+			var y: float = ts._cards[k].get_global_rect().position.y
+			if y < best:
+				best = y
+				top = k
+		eq(top, Town.next_building(game.state["town"])["key"], "%d: the first card" % w)
+		var card: Control = ts._cards[top]
+		var view: Rect2 = ts._scroll.get_global_rect()
+		check(view.encloses(card.get_global_rect()), "%d: the suggested card is fully in view: %s in %s" % [w, str(card.get_global_rect()), str(view)])
+		var b := _button(card, "Build")
+		check(b != null and view.encloses(b.get_global_rect()), "%d: its Build button is in view" % w)
+		var pic: Control = card.find_child("Picture_" + top, true, false)
+		eq(pic.tag, "Plan suggests", "%d: the picture's ribbon" % w)
+		check(ts._pin.text.begins_with(pic.tag), "%d: the pin uses the same words: %s" % [w, ts._pin.text])
+		var box: StyleBoxFlat = card.get_theme_stylebox("panel")
+		check(box.shadow_color.r > 0.5 and box.shadow_size >= 8, "%d: the suggested card glows" % w)
+		_close()
+
+## Pictures and numbers carry the page: the Build buttons show a coin, a
+## building the player can build now has a hammer on its picture, the hire
+## rows show the weekly growth and the troops in town as icons, and the
+## troops that join or stay show as pictures without a sentence that repeats them.
+func test_pictures_replace_repeated_words() -> void:
+	_fresh(1500)
+	game.state["town"]["garrison"] = {"quay_guard": 3}
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var b := _button(ts._cards["hall"], "Build")
+	check(b != null and b.icon != null, "the Build button shows a coin")
+	check(ts._cards["hall"].find_child("Picture_hall", true, false).get_node_or_null("Badge") != null, "a hammer on a building that can be built now")
+	check(ts._cards["forge"].find_child("Picture_forge", true, false).get_node_or_null("Badge") == null, "no hammer on one that costs too much")
+	ts.show_page("troops")
+	var row: Control = ts._scroll.find_child("Hire_quay_guard", true, false).get_parent()
+	var kinds := []
+	for n in row.find_children("*", "Control", true, false):
+		if n.get_script() == load("res://ui/town_icon.gd"):
+			kinds.append(n.kind)
+	check("growth" in kinds and "house" in kinds, "the hire row icons: %s" % str(kinds))
+	var text := _all_text(ts)
+	check(not text.contains("Joins the army:") and not text.contains("Waiting in Saltmere:"), text)
+	_close()
+
+## After the first lantern, the Moonlit Market card says what it gives, not
+## that it opens with the lantern.
+func test_the_open_market_says_what_it_gives() -> void:
+	_fresh(1500)
+	# With one built building, its card has room for the short line.
+	game.state["town"]["built"] = {}
+	Town.restore(game.state["town"], "market")
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var text := _all_text(ts._cards["market"])
+	check(not text.contains("Opens with the first lantern."), text)
+	check(text.contains("More gold every morning."), text)
+	_close()
+
+## The closer look of a troop building that is not built yet says how many
+## troops are ready to hire as soon as it stands, with the creature's picture.
+## The number comes from the rules, so the Granary changes it.
+func test_a_dwelling_look_promises_its_first_recruits() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.open_building("briar")
+	var n: int = Town.weekly_growth({"built": {"briar": true}})["briar_scout"]
+	check(_all_text(ts._dialog).contains("%d ready as soon as it is built" % n), _all_text(ts._dialog))
+	var tiles := []
+	for t in _tiles(ts._dialog):
+		tiles.append([t.type_key, t.count])
+	check(["briar_scout", n] in tiles, "the picture shows the archers: %s" % str(tiles))
+	Town.restore(game.state["town"], "granary")
+	ts.open_building("briar")
+	check(_all_text(ts._dialog).contains("%d ready as soon as it is built" % int(n * 1.5)), _all_text(ts._dialog))
+	ts.open_building("barracks")
+	check(not _all_text(ts._dialog).contains("as soon as it is built"), "a built dwelling promises nothing")
+	ts.open_building("inn")
+	check(not _all_text(ts._dialog).contains("as soon as it is built"), "the inn has no troops")
+	_close()
+
+## Every UnitTile under `root`, visible or not.
+func _tiles_any(root: Node) -> Array:
+	var out := []
+	for n in root.find_children("*", "Control", true, false):
+		if n.get_script() == load("res://ui/unit_tile.gd"):
+			out.append(n)
+	return out
+
+# --- Building pictures ------------------------------------------------------
+
+## No two building pictures from the same painting share more than a tenth
+## of either picture, and no crop is so small that a phone blurs it.
+func test_building_pictures_do_not_overlap_and_are_sharp_enough() -> void:
+	var Art: Script = load("res://assets/art/art.gd")
+	var keys: Array = Art.BUILDINGS.keys()
+	for i in range(keys.size()):
+		var a: Dictionary = Art.BUILDINGS[keys[i]]
+		check(a["rect"].size.x >= 270.0, "%s: the crop is %d px wide" % [keys[i], int(a["rect"].size.x)])
+		for j in range(i + 1, keys.size()):
+			var b: Dictionary = Art.BUILDINGS[keys[j]]
+			if a["sheet"] != b["sheet"]:
+				continue
+			var both: Rect2 = a["rect"].intersection(b["rect"])
+			var share := both.get_area() / minf(a["rect"].get_area(), b["rect"].get_area())
+			check(share <= 0.1, "%s and %s share %d%%" % [keys[i], keys[j], roundi(share * 100)])
+
+## The sword and the arrow are drawn wide enough to read at 22 px.
+func test_the_attack_and_shots_icons_are_bold() -> void:
+	var Icon: Script = load("res://ui/town_icon.gd")
+	var blade: Array = Icon.SWORD_BLADE
+	var area := 0.0
+	for i in range(blade.size()):
+		var p: Vector2 = blade[i]
+		var q: Vector2 = blade[(i + 1) % blade.size()]
+		area += p.x * q.y - q.x * p.y
+	check(absf(area) * 0.5 >= 0.06, "the blade covers %.3f of the square" % (absf(area) * 0.5))
+	check(Icon.SHAFT_WIDTH >= 0.11, "the arrow shaft is %.2f of the square" % Icon.SHAFT_WIDTH)

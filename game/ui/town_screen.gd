@@ -64,6 +64,7 @@ func _ready() -> void:
 	_pin = Button.new()
 	_pin.add_theme_font_size_override("font_size", 17)
 	_pin.custom_minimum_size = Vector2(0, 48)
+	_pin.focus_mode = Control.FOCUS_ACCESSIBILITY
 	_pin.pressed.connect(func():
 		Sound.sfx("tap")
 		var nb := Town.next_building(Game.state["town"])

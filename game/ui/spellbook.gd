@@ -125,7 +125,7 @@ func _card(key: String, side: int, index: int) -> Button:
 	button.accessibility_name = info["name"]
 	button.accessibility_description = "%s mana. %s %s" % [info["cost"], text, reason]
 	button.disabled = _battle != null and not reason.is_empty()
-	button.focus_mode = Control.FOCUS_NONE if button.disabled else Control.FOCUS_ALL
+	button.focus_mode = Control.FOCUS_NONE if button.disabled else Control.FOCUS_ACCESSIBILITY
 	button.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	button.keep_pressed_outside = false
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW if button.disabled else Control.CURSOR_POINTING_HAND

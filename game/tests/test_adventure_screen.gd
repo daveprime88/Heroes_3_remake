@@ -643,3 +643,32 @@ func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:
 		eq(game.snapshot(), before, "the hero state stays the same")
 	else:
 		check(false, "the hero sheet needs a spellbook")
+
+func _push(event: InputEvent) -> void:
+	tree.root.push_input(event)
+	await _frames(1)
+
+## A click on a button leaves no hidden keyboard focus behind. On a desktop,
+## Space and Enter after a click on End day end no day.
+func test_a_clicked_button_takes_no_keyboard_press() -> void:
+	await _make("guardian", World.START, func(): pass, 1280)
+	var pos: Vector2 = tree.root.get_final_transform() * adv._end_day_btn.get_global_rect().get_center()
+	for i in 2:
+		for pressed in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = pressed
+			e.position = pos
+			e.global_position = pos
+			await _push(e)
+	var day := int(game.state["day"])
+	eq(day, 2, "two clicks on End day rest once")
+	eq(tree.root.gui_get_focus_owner(), null, "keyboard focus after the clicks")
+	for code in [KEY_SPACE, KEY_SPACE, KEY_ENTER, KEY_ENTER]:
+		for pressed in [true, false]:
+			var k := InputEventKey.new()
+			k.keycode = code
+			k.physical_keycode = code
+			k.pressed = pressed
+			await _push(k)
+	eq(int(game.state["day"]), day, "the day after Space and Enter")

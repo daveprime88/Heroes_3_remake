@@ -178,6 +178,10 @@ static func button(text: String, cb: Callable, min_w: int = 0) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(min_w, TOUCH)
+	# The theme draws no focus ring, so a tap or click leaves no keyboard
+	# focus that Space or Enter could press later. A screen reader still
+	# reaches the button.
+	b.focus_mode = Control.FOCUS_ACCESSIBILITY
 	b.pressed.connect(func():
 		Sound.sfx("tap")
 		cb.call())

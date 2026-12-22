@@ -19,6 +19,7 @@ func _ready() -> void:
 	_chime = Button.new()
 	_chime.text = "Test chime"
 	_chime.custom_minimum_size.y = UI.TOUCH
+	_chime.focus_mode = Control.FOCUS_ACCESSIBILITY
 	_chime.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chime.pressed.connect(func(): Sound.sfx("pickup"))
 	buttons.add_child(_chime)
@@ -43,6 +44,7 @@ func _switch(title: String, value: bool, apply: Callable) -> CheckButton:
 	b.text = title
 	b.button_pressed = value
 	b.custom_minimum_size.y = UI.TOUCH
+	b.focus_mode = Control.FOCUS_ACCESSIBILITY
 	b.toggled.connect(func(v: bool):
 		apply.call(v)
 		Sound.save_settings())

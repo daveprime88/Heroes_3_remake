@@ -1388,6 +1388,33 @@ func test_a_dwelling_look_promises_its_first_recruits() -> void:
 	check(not _all_text(ts._dialog).contains("as soon as it is built"), "the inn has no troops")
 	_close()
 
+## An army card on the map's hero sheet shows the same unit look as the
+## town: the picture with the count, and the strengths as icons with numbers.
+func test_the_hero_sheet_shows_the_unit_look() -> void:
+	var Sheet: Script = load("res://ui/hero_sheet.gd")
+	for t in ["quay_guard", "briar_scout", "hillrunner"]:
+		var card: Control = Sheet._stack_card(t, 12)
+		var tiles := _tiles_any(card)
+		check(tiles.size() == 1 and tiles[0].type_key == t and tiles[0].count == 12, "%s: one picture with the count" % t)
+		var grid: Control = card.find_child("Stats", true, false)
+		check(grid != null, "%s: the strengths grid" % t)
+		if grid != null:
+			var info := Creatures.t(t)
+			var stats := {}
+			for cell in grid.get_children():
+				var parts := []
+				for l in cell.find_children("*", "Label", true, false):
+					parts.append(l.text)
+				stats[cell.get_meta("stat")] = "\n".join(parts)
+			eq(stats.keys().size(), 6, "%s: six strengths" % t)
+			check(stats["health"].begins_with(str(info["hp"])), "%s: health %s" % [t, stats["health"]])
+			check(stats["attack"].begins_with(str(info["atk"])), "%s: attack %s" % [t, stats["attack"]])
+			check(stats["defence"].begins_with(str(info["def"])), "%s: defence %s" % [t, stats["defence"]])
+			check(stats["damage"].begins_with("%d–%d" % [int(info["dmin"]), int(info["dmax"])]), "%s: damage %s" % [t, stats["damage"]])
+			check(stats["speed"].begins_with(str(info["speed"])), "%s: speed %s" % [t, stats["speed"]])
+			check(stats.has("shots") == (int(info["shots"]) > 0), "%s: shots or melee" % t)
+		card.free()
+
 ## Every UnitTile under `root`, visible or not.
 func _tiles_any(root: Node) -> Array:
 	var out := []

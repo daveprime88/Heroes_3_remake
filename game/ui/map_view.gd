@@ -10,8 +10,9 @@ extends Control
 ##    hero and small ambient details.
 ## 3. The fog: a starfield shader with soft edges round the explored tiles.
 ## 4. The path preview and the objective marker, which show through the fog.
-## Today's reach is a thin green dotted border on layer 2, under the fog. It
-## shows while the hero waits for an order. See `reach.gd`.
+## Today's reach is a thin green dotted line round its outer edge, on layer 2
+## under the fog. It shows while the hero waits for an order, with a faint red
+## patch under each guard's zone. See `reach.gd`.
 ## With Sound.reduced_motion on, the ambient animation stops and the map only
 ## redraws when something changes.
 
@@ -40,12 +41,15 @@ const DRAG_START := 14.0
 const MAX_BAKE_SCALE := 1.49
 ## Unexplored texels round the fog mask, so the world edge is always dark.
 const FOG_PAD := 2
-## The reach border: a pale green that reads on grass, road and water, with a
-## dark edge under it. Dashes and gaps are in big-map pixels.
-const REACH_INK := Color(0.82, 1.0, 0.7, 0.8)
-const REACH_EDGE := Color(0.02, 0.1, 0.03, 0.45)
-const REACH_DASH := 6.0
-const REACH_GAP := 6.0
+## The reach line: short green dots with a faint dark edge under them, so the
+## line reads on grass, sand and road. Dots and gaps are in big-map pixels.
+const REACH_INK := Color(0.42, 0.95, 0.36, 0.82)
+const REACH_EDGE := Color(0.0, 0.12, 0.02, 0.4)
+const REACH_DASH := 2.5
+const REACH_GAP := 6.5
+const REACH_WIDTH := 2.5
+## The patch under the zone of each guard in view while the reach shows.
+const ZONE_TINT := Color(0.85, 0.12, 0.08, 0.16)
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
@@ -55,6 +59,9 @@ var walking := false
 ## False while something covers the map, such as a story page or the change
 ## of day. The adventure screen sets it. The reach border then hides.
 var reach_wanted := true
+## Taps on the map do nothing until this time, in milliseconds since start.
+## A double tap that ends the change of day then cannot give an order.
+var taps_ignored_until := 0
 ## Microseconds the last reach search took, and the number of searches, for
 ## performance checks.
 var reach_usec := 0
@@ -273,12 +280,7 @@ func refresh_reach() -> void:
 	_reach = Reach.cells(Game)
 	reach_usec = Time.get_ticks_usec() - t0
 	reach_runs += 1
-	var any := false
-	var hi := Game.hero_pos().y * World.WIDTH + Game.hero_pos().x
-	for i in range(_reach.size()):
-		if _reach[i] == 1 and i != hi:
-			any = true
-			break
+	var any := Reach.has_step(Game, _reach)
 	_reach_dashes = Reach.border_dashes(Game, _reach, TILE, REACH_DASH, REACH_GAP) if any else PackedVector2Array()
 	_dirty = true
 
@@ -300,9 +302,12 @@ func set_reach_wanted(on: bool) -> void:
 func _draw_reach() -> void:
 	if not reach_shown():
 		return
+	for o in Game.visible_objects():
+		if Game.guard_seen(o) and _in_view(Rect2((Vector2(o["pos"]) - Vector2.ONE) * TILE, Vector2(3, 3) * TILE)):
+			_soft_at(_o(o["pos"]) + Vector2(TILE, TILE) / 2.0, Vector2(3.4, 3.0) * TILE, ZONE_TINT)
 	draw_set_transform(-cam, 0.0, Vector2.ONE)
-	draw_multiline(_reach_dashes, REACH_EDGE, 4.0, true)
-	draw_multiline(_reach_dashes, REACH_INK, 2.0, true)
+	draw_multiline(_reach_dashes, REACH_EDGE, REACH_WIDTH + 2.0, true)
+	draw_multiline(_reach_dashes, REACH_INK, REACH_WIDTH, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # --- Input ---------------------------------------------------------------
@@ -331,7 +336,7 @@ func _gui_input(event: InputEvent) -> void:
 		_dirty = true
 
 func _tap(pos: Vector2) -> void:
-	if walking:
+	if walking or Time.get_ticks_msec() < taps_ignored_until:
 		return
 	_dirty = true
 	var cell := Vector2i(((pos + cam) / TILE).floor())
@@ -528,10 +533,10 @@ var draw_usec := 0
 func _draw() -> void:
 	var t0 := Time.get_ticks_usec()
 	var v := _view_tiles()
+	_draw_reach()
 	_draw_starfog(v)
 	_draw_bridge()
 	_draw_causeway()
-	_draw_reach()
 	_draw_market()
 	_draw_buildings()
 	_draw_harbour_boats()

@@ -555,6 +555,39 @@ func test_lantern_scene_then_fight_or_not_yet() -> void:
 	check(main.screen != null and main.screen.has_method("_toggle_log"), "the battle screen is open")
 	_kill()
 
+## The Fight or Not yet panel opens where the scene's last tap landed. A second
+## tap of a double tap presses neither button. A tap after the delay does.
+func test_a_double_tap_on_a_scene_does_not_press_fight() -> void:
+	_new_save("guardian", 31)
+	game.set_flag("moth")
+	game.state["done"]["glade_wisps"] = true
+	game.state["done"]["candle_steps"] = true
+	game.state["hero"]["pos"] = [10, 18]
+	game._reveal_around(Vector2i(10, 18))
+	game.save()
+	await _continue_game()
+	main.adventure._use_object(World.object_by_id("lantern_market"))
+	await _frames()
+	var d := _dialogue()
+	check(d != null, "the lantern scene opens")
+	if d == null:
+		return
+	await _finish(d)
+	var fight := _button_in(main, "Fight")
+	check(fight != null, "the panel offers Fight")
+	if fight == null:
+		return
+	var spot: Vector2 = fight.get_global_rect().get_center()
+	_tap(spot)
+	await _frames()
+	eq(game.state.get("battle", {}), {}, "a tap as the panel opens starts no battle")
+	check(_button_in(main, "Fight") != null, "the panel stays open")
+	await _wait(0.7)
+	_tap(spot)
+	await _frames()
+	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "a later tap on Fight starts the battle")
+	_kill()
+
 ## How to play holds more than one screen of text. Its scroll bar has a width,
 ## so the player sees that more lies below and can drag the bar.
 func test_a_long_panel_shows_its_scroll_bar() -> void:

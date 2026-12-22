@@ -342,6 +342,19 @@ func _confirm_guard(o: Dictionary) -> void:
 		start_battle(o["id"]), 160))
 	btns.add_child(UI.button("Not yet", func(): h["ov"].queue_free(), 160))
 	col.add_child(btns)
+	# The panel can open under the finger that closed a scene. Its buttons take
+	# a tap only after the same delay as a story choice.
+	for b in btns.get_children():
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The timer is a child of the panel, so it never fires after the panel goes.
+	var gate := Timer.new()
+	gate.one_shot = true
+	gate.wait_time = Dialogue.CHOICE_DELAY_MS / 1000.0
+	gate.autostart = true
+	gate.timeout.connect(func():
+		for b in btns.get_children():
+			b.mouse_filter = Control.MOUSE_FILTER_STOP)
+	col.add_child(gate)
 	h["ov"] = UI.overlay(UI.panel(col))
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])

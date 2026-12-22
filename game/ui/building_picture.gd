@@ -125,6 +125,8 @@ func _draw_marks() -> void:
 			_marks.draw_string(font, Vector2(30, 21), "Built", HORIZONTAL_ALIGNMENT_LEFT, w - 32, 17, Color(0.92, 1, 0.9))
 			_marks.draw_rect(area.grow(-1.5), Color(UI.GREEN, 0.9), false, 3.0)
 		"ready":
+			_marks.draw_circle(_lock_centre(), _lock_radius(), Color(0.3, 0.2, 0.05, 0.9), true, -1.0, true)
+			_marks.draw_circle(_lock_centre(), _lock_radius(), UI.GOLD, false, 2.0, true)
 			_marks.draw_rect(area.grow(-1.5), UI.GOLD, false, 3.0)
 		"locked":
 			_marks.draw_circle(_lock_centre(), _lock_radius(), Color(0.04, 0.05, 0.08, 0.85), true, -1.0, true)

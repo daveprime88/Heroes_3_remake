@@ -1441,6 +1441,14 @@ func test_building_pictures_do_not_overlap_and_are_sharp_enough() -> void:
 			var share := both.get_area() / minf(a["rect"].get_area(), b["rect"].get_area())
 			check(share <= 0.1, "%s and %s share %d%%" % [keys[i], keys[j], roundi(share * 100)])
 
+## Every icon kind has a function that draws it.
+func test_every_icon_kind_is_drawn() -> void:
+	var Icon: Script = load("res://ui/town_icon.gd")
+	for k in Icon.KINDS:
+		var icon: Control = Icon.new(k, 22)
+		check(Icon.DRAW.has(k) and icon.has_method(Icon.DRAW[k]), "%s has a drawing" % k)
+		icon.free()
+
 ## The sword and the arrow are drawn wide enough to read at 22 px.
 func test_the_attack_and_shots_icons_are_bold() -> void:
 	var Icon: Script = load("res://ui/town_icon.gd")

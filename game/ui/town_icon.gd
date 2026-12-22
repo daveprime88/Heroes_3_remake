@@ -31,22 +31,17 @@ func _init(k: String = "coin", px: float = 28.0) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
+## The function that draws each kind.
+const DRAW := {"coin": "_coin", "health": "_heart", "attack": "_sword", "melee": "_crossed",
+	"defence": "_shield", "damage": "_burst", "speed": "_chevrons", "shots": "_arrow",
+	"morale": "_banner", "sight": "_eye", "growth": "_sheaf", "lock": "_lock",
+	"hammer": "_hammer", "house": "_house"}
+
 func _draw() -> void:
 	var s := minf(size.x, size.y)
 	var o := (size - Vector2(s, s)) * 0.5
-	match kind:
-		"coin": _coin(o, s)
-		"health": _heart(o, s)
-		"attack": _sword(o, s)
-		"melee": _crossed(o, s)
-		"defence": _shield(o, s)
-		"damage": _burst(o, s)
-		"speed": _chevrons(o, s)
-		"shots": _arrow(o, s)
-		"morale": _banner(o, s)
-		"sight": _eye(o, s)
-		"growth": _sheaf(o, s)
-		"lock": _lock(o, s)
+	if DRAW.has(kind):
+		call(DRAW[kind], o, s)
 
 ## Maps a point in a 0..1 square to the control.
 func _p(o: Vector2, s: float, x: float, y: float) -> Vector2:

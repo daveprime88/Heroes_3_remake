@@ -16,6 +16,13 @@ const ICONS := {
 
 const SPELL_REACH := {"enemy": "One enemy stack.", "all_enemies": "Every enemy stack.", "ally": "One of your stacks."}
 
+## The spells without damage or healing show what they do in large type:
+## Tailwind adds HASTE_SPEED speed, as in `Battle.speed()`, and Lantern Ward
+## takes damage down by `Battle.WARD_FACTOR`. Both last EFFECT_ROUNDS rounds.
+const SPELL_EFFECTS := {"haste": "speed", "ward": "less damage"}
+const HASTE_SPEED := 3
+const EFFECT_ROUNDS := 2
+
 ## The picture for upgrade `key`, `px` tall, or null for an unknown key.
 static func picture(key: String, px: float) -> Control:
 	if key.begins_with("spell:"):
@@ -32,7 +39,8 @@ static func picture(key: String, px: float) -> Control:
 
 ## The number that choosing `key` changes, as text for the card:
 ## {"from": "2", "to": "3", "unit": "Attack"}. A new spell has no "from". It
-## shows its damage or healing at the hero's Power, or else its mana cost.
+## shows its damage or healing at the hero's Power, or else what it does,
+## such as "+3 speed". The mana cost is on the line under it.
 static func figure(state: Dictionary, key: String) -> Dictionary:
 	var before := Progression.stats(state)
 	if key.begins_with("spell:"):
@@ -40,6 +48,10 @@ static func figure(state: Dictionary, key: String) -> Dictionary:
 		var amount := Creatures.spell_amount(spell, int(before["power"]))
 		if amount > 0:
 			return {"from": "", "to": str(amount), "unit": "health" if spell == "mend" else "damage"}
+		if spell == "ward":
+			return {"from": "", "to": "%d%%" % roundi((1.0 - Battle.WARD_FACTOR) * 100.0), "unit": SPELL_EFFECTS[spell]}
+		if spell == "haste":
+			return {"from": "", "to": "+%d" % HASTE_SPEED, "unit": SPELL_EFFECTS[spell]}
 		return {"from": "", "to": str(int(Creatures.SPELLS[spell]["cost"])), "unit": "mana"}
 	var sim: Dictionary = state.duplicate(true)
 	sim["hero"]["picks"].append({"level": 0, "offers": [key, key], "pick": key})
@@ -56,6 +68,9 @@ static func short_line(state: Dictionary, key: String) -> String:
 		var info: Dictionary = Creatures.SPELLS[key.substr(6)]
 		if Creatures.spell_amount(key.substr(6), 0) > 0:
 			return "%s Costs %d mana." % [SPELL_REACH.get(info["target"], ""), int(info["cost"])]
+		if SPELL_EFFECTS.has(key.substr(6)):
+			return "%s, for %d rounds. Costs %d mana." % [String(SPELL_REACH.get(info["target"], "")).trim_suffix("."),
+				EFFECT_ROUNDS, int(info["cost"])]
 		return String(info["text"]).get_slice(". ", 0).trim_suffix(".") + "."
 	var text := Progression.upgrade_preview(state, key)
 	var cut := text.find(". ")
@@ -63,6 +78,17 @@ static func short_line(state: Dictionary, key: String) -> String:
 
 static func _num(v, signed: bool) -> String:
 	return ("+%d" % int(v)) if signed and int(v) > 0 else str(int(v))
+
+## The town building that also teaches the spell of upgrade `key`, as a
+## short line, or "" for an upgrade that is not such a spell or once the
+## adventure is complete.
+static func town_line(state: Dictionary, key: String) -> String:
+	if not key.begins_with("spell:") or state.get("ending", "") != "":
+		return ""
+	for b in Town.BUILDINGS:
+		if key.substr(6) in Town.BUILDINGS[b].get("spells", []):
+			return "The %s in town teaches it too." % Town.BUILDINGS[b]["name"]
+	return ""
 
 ## The whole card. `on_choose` runs when the player taps Choose.
 static func build(state: Dictionary, key: String, on_choose: Callable) -> PanelContainer:
@@ -91,5 +117,10 @@ static func build(state: Dictionary, key: String, on_choose: Callable) -> PanelC
 	line.name = "Line"
 	line.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.add_child(line)
+	var town := town_line(state, key)
+	if town != "":
+		var also := UI.label(town, 16, UI.DIM, true)
+		also.name = "Town"
+		card.add_child(also)
 	card.add_child(UI.large_button("Choose", on_choose))
 	return UI.panel(card)

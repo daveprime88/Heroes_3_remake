@@ -228,3 +228,47 @@ func test_the_compass_toast_waits_for_the_level_up() -> void:
 	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast after the choice")
 	check(main.adventure._toast_t > 3.0, "the toast has its full time")
 	_kill()
+
+# --- Upgrade cards --------------------------------------------------------------
+
+var UpgradeCard: Script = load("res://ui/upgrade_card.gd")
+
+## The large number on each card is the number that the choice gives. Each
+## hero strength on offer is chosen on a copy of the save, and the copy's
+## stats must show the card's figure.
+func test_each_card_shows_the_number_the_choice_gives() -> void:
+	var covered := {}
+	for cls in ["guardian", "spellcaster"]:
+		for seed_value in range(1, 13):
+			_new_save(cls, seed_value)
+			game.state["hero"]["xp"] = Progression.LEVEL_XP[-1]
+			while Progression.pending_levels(game.state) > 0:
+				var level: int = game.state["hero"]["picks"].size() + 2
+				var offers := Progression.offers(game.state, level)
+				for key in offers:
+					if String(key).begins_with("spell:"):
+						continue
+					var copy: Dictionary = game.state.duplicate(true)
+					check(Progression.choose(copy, key), "%s can be chosen at level %d" % [key, level])
+					var stat: String = Progression.SHOWN_AS[key]
+					var v := int(Progression.stats(copy)[stat])
+					var shown := ("+%d" % v) if stat in ["morale", "luck"] and v > 0 else str(v)
+					eq(UpgradeCard.figure(game.state, key)["to"], shown, "%s %s at level %d: the card's figure" % [cls, key, level])
+					covered[key] = true
+				Progression.choose(game.state, offers[0])
+	var missing := Progression.SHOWN_AS.keys().filter(func(k): return not covered.has(k))
+	eq(missing, [], "hero strengths never offered in the sweep")
+
+## A spell without damage or healing shows what it does in large type, and
+## its mana cost on the line under it. A spell that a town building teaches
+## names the building, until the adventure is complete.
+func test_spell_cards_show_the_effect_and_the_building() -> void:
+	_new_save("guardian", 90)
+	eq(UpgradeCard.figure(game.state, "spell:haste"), {"from": "", "to": "+3", "unit": "speed"}, "Tailwind")
+	eq(UpgradeCard.figure(game.state, "spell:ward"), {"from": "", "to": "40%", "unit": "less damage"}, "Lantern Ward")
+	eq(UpgradeCard.short_line(game.state, "spell:haste"), "One of your stacks, for 2 rounds. Costs 3 mana.", "Tailwind's line")
+	eq(UpgradeCard.town_line(game.state, "spell:mend"), "The Lamp Study in town teaches it too.", "Mend's building")
+	eq(UpgradeCard.town_line(game.state, "spell:haste"), "The Star Library in town teaches it too.", "Tailwind's building")
+	eq(UpgradeCard.town_line(game.state, "attack"), "", "a hero strength names no building")
+	game.state["ending"] = "beacon"
+	eq(UpgradeCard.town_line(game.state, "spell:mend"), "", "no building once the adventure is complete")

@@ -554,3 +554,21 @@ func test_lantern_scene_then_fight_or_not_yet() -> void:
 	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "Fight starts the battle")
 	check(main.screen != null and main.screen.has_method("_toggle_log"), "the battle screen is open")
 	_kill()
+
+## How to play holds more than one screen of text. Its scroll bar has a width,
+## so the player sees that more lies below and can drag the bar.
+func test_a_long_panel_shows_its_scroll_bar() -> void:
+	_new_save("guardian", 5)
+	game.save()
+	await _continue_game()
+	main.show_help()
+	await _frames(4)
+	var ov: Node = main.get_child(main.get_child_count() - 1)
+	var scrolls := ov.find_children("*", "ScrollContainer", true, false)
+	check(not scrolls.is_empty(), "How to play scrolls")
+	if scrolls.is_empty():
+		return
+	var bar: VScrollBar = scrolls[0].get_v_scroll_bar()
+	check(bar.max_value > bar.page + 1, "How to play needs more than one screen: %d of %d" % [bar.page, bar.max_value])
+	check(bar.visible and bar.size.x >= 8, "the scroll bar is %.1f wide" % bar.size.x)
+	_kill()

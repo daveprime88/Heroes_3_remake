@@ -130,10 +130,16 @@ static func theme() -> Theme:
 	t.set_stylebox("tab_hovered", "TabContainer", tab_sel)
 	t.set_stylebox("panel", "TabContainer", _box(Color(0.08, 0.1, 0.17, 0.9), Color(0.82, 0.64, 0.33, 0.5), 8, 1))
 	t.set_font_size("font_size", "TabContainer", 20)
+	# The margins give the bar its width, so a panel with more below shows it.
 	var grab := _box(GOLD, GOLD, 8, 0)
+	var track := _box(Color(0, 0, 0, 0.3), Color(0, 0, 0, 0), 8, 0)
+	for s in [grab, track]:
+		s.content_margin_left = 5
+		s.content_margin_right = 5
 	t.set_stylebox("grabber", "VScrollBar", grab)
 	t.set_stylebox("grabber_highlight", "VScrollBar", grab)
-	t.set_stylebox("scroll", "VScrollBar", _box(Color(0, 0, 0, 0.3), Color(0, 0, 0, 0), 8, 0))
+	t.set_stylebox("grabber_pressed", "VScrollBar", grab)
+	t.set_stylebox("scroll", "VScrollBar", track)
 	# HSlider takes its rail height from the style's vertical margins.
 	# With zero content margins a phone can show just the thumb.
 	for part in ["slider", "grabber_area", "grabber_area_highlight"]:

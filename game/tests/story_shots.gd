@@ -111,4 +111,4 @@ func _run() -> void:
 	main.show_ending()
 	await shot("ending_screen")
 	print("story shots done")
-	get_tree().quit()
+	Sound.release_and_quit()

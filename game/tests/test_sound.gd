@@ -1,0 +1,418 @@
+extends "res://tests/test_case.gd"
+## The music and effects mix. Each test makes its own Sound node with a test
+## settings file, so the player's real settings.json is never read or written.
+## Most tests step the fades by hand with _advance(). The tests that read the
+## Master peak meter wait for real frames, because the audio server mixes in
+## real time, also with the Dummy driver.
+
+const SoundScript := preload("res://autoload/sound.gd")
+const TEST_SETTINGS := "user://test_sound_settings.json"
+const STEP := 1.0 / 60.0
+const SILENT := -150.0
+
+func _sound() -> Node:
+	var s: Node = SoundScript.new()
+	s.settings_path = TEST_SETTINGS
+	game.get_tree().root.add_child(s)
+	return s
+
+## Frees the node only after its playbacks are gone, so the test run itself
+## exits clean. Then the real Sound node sets the shared buses back.
+func _done(s: Node) -> void:
+	check(await s.release(), "release() frees every playback")
+	s.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SETTINGS))
+	var real: Node = game.get_tree().root.get_node_or_null("Sound")
+	if real:
+		real._apply_buses()
+
+func _clean_settings() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SETTINGS))
+
+func _run_for(s: Node, seconds: float, each := Callable()) -> void:
+	var t := 0.0
+	while t < seconds:
+		s._advance(STEP)
+		t += STEP
+		if each.is_valid():
+			each.call()
+
+func _voice(s: Node, name: String):
+	for v in s._music + s._stings:
+		if v.name == name:
+			return v
+	return null
+
+func _playing_music(s: Node) -> Array:
+	var out := []
+	for v in s._music:
+		if v.player.playing:
+			out.append(v.name)
+	return out
+
+func _music_gain_sum(s: Node) -> float:
+	var sum := 0.0
+	for v in s._music:
+		sum += v.gain
+	return sum
+
+func _peak() -> float:
+	return maxf(AudioServer.get_bus_peak_volume_left_db(0, 0), AudioServer.get_bus_peak_volume_right_db(0, 0))
+
+## The loudest Master peak over `seconds` of real frames.
+func _max_peak(seconds: float) -> float:
+	var tree := game.get_tree()
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	var top := -200.0
+	while Time.get_ticks_msec() < until:
+		await tree.process_frame
+		top = maxf(top, _peak())
+	return top
+
+func _wait(seconds: float) -> void:
+	await game.get_tree().create_timer(seconds).timeout
+
+## Starting a battle swaps the map tune for the battle tune within 0.8 s. The
+## map player lets go of its stream, so the map tune cannot play on beneath
+## the fight.
+func test_battle_start_fades_map_out_and_battle_in() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music("map")
+	_run_for(s, 1.0)
+	eq(_voice(s, "map").gain, 1.0, "map level after its fade-in")
+	s.music("battle")
+	_run_for(s, 0.3)
+	check(absf(_voice(s, "map").gain - 0.5) < 0.03, "map is half way out after 0.3 s")
+	_run_for(s, 0.7)
+	eq(_voice(s, "map"), null, "map voice after the crossfade")
+	eq(_playing_music(s), ["battle"], "music players still playing")
+	var b = _voice(s, "battle")
+	eq(b.gain, 1.0, "battle level")
+	check(absf(b.player.volume_db - SoundScript.MUSIC_TRIM_DB["battle"]) < 0.01, "battle plays at its loudness trim")
+	for v in s._music:
+		if v != b:
+			eq(v.player.stream, null, "an idle music player holds no stream")
+	await _done(s)
+
+## Tapping through five screens in half a second never stacks tunes: the
+## summed music level stays at or below one track, and the last screen's tune
+## is the only one left.
+func test_quick_scene_changes_never_stack_tracks() -> void:
+	_clean_settings()
+	var s := _sound()
+	var worst := {"sum": 0.0, "playing": 0}
+	var watch := func():
+		worst["sum"] = maxf(worst["sum"], _music_gain_sum(s))
+		worst["playing"] = maxi(worst["playing"], _playing_music(s).size())
+	for name in ["title", "map", "town", "battle", "map"]:
+		s.music(name)
+		_run_for(s, 0.1, watch)
+	_run_for(s, 2.0, watch)
+	check(worst["sum"] <= 1.0001, "summed music level stays at one track (got %.3f)" % worst["sum"])
+	check(worst["playing"] <= 3, "at most three music players run at once")
+	eq(_playing_music(s), ["map"], "music players after the changes settle")
+	eq(_voice(s, "map").gain, 1.0, "map level after the changes settle")
+	await _done(s)
+
+## Leaving town and coming straight back fades the town tune back up from
+## its current level and position. It does not restart from bar one.
+func test_back_and_forth_resumes_the_same_tune() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music("town")
+	_run_for(s, 1.0)
+	var town = _voice(s, "town")
+	s.music("map")
+	_run_for(s, 0.2)
+	var level: float = town.gain
+	s.music("town")
+	check(_voice(s, "town") == town, "the same player carries the town tune")
+	_run_for(s, STEP)
+	check(town.gain > level, "the town tune rises from %.2f, not from silence" % level)
+	_run_for(s, 1.0)
+	eq(town.gain, 1.0, "town level after it returns")
+	await _done(s)
+
+## Screens can call Sound before the autoload is ready, as the main test
+## runner does. Those calls do nothing, and they do not raise a script error.
+func test_calls_before_ready_do_nothing() -> void:
+	var s: Node = SoundScript.new()
+	s.music("map")
+	s.sfx("tap")
+	eq(s._current, "", "current track before ready")
+	s.free()
+
+## A player who drags the Music slider during a scene change keeps the level
+## they chose. The fade moves only the player's own level, never the slider's
+## bus volume.
+func test_volume_change_during_fade_is_kept() -> void:
+	_clean_settings()
+	var s := _sound()
+	var bus := AudioServer.get_bus_index(SoundScript.MUSIC_BUS)
+	s.music("title")
+	_run_for(s, 0.4)
+	s.set_music_volume(0.3)
+	_run_for(s, 1.0)
+	check(absf(AudioServer.get_bus_volume_db(bus) - linear_to_db(0.3)) < 0.01, "Music bus keeps the 0.3 setting after the fade")
+	check(absf(_voice(s, "title").player.volume_db - SoundScript.MUSIC_TRIM_DB["title"]) < 0.01, "the fade ends at the track trim")
+	s.music("map")
+	_run_for(s, 0.3)
+	s.set_music_volume(0.9)
+	_run_for(s, 1.0)
+	check(absf(AudioServer.get_bus_volume_db(bus) - linear_to_db(0.9)) < 0.01, "Music bus keeps the 0.9 setting after a crossfade")
+	eq(s.music_volume, 0.9, "music_volume")
+	await _done(s)
+
+## With Music at zero, nothing reaches the speaker, even while one tune fades
+## into another. Turning Music up again brings the tune back.
+func test_muted_music_is_silent_through_a_transition() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.set_music_volume(0.0)
+	check(AudioServer.is_bus_mute(AudioServer.get_bus_index(SoundScript.MUSIC_BUS)), "Music bus is muted")
+	s.music("title")
+	await _wait(0.3)
+	s.music("battle")
+	var top: float = await _max_peak(0.8)
+	check(top <= SILENT, "Master peak while muted and crossfading: %.1f dB" % top)
+	s.set_music_volume(0.7)
+	top = await _max_peak(1.0)
+	check(top > -60.0, "Master peak after unmute shows the tune plays: %.1f dB" % top)
+	await _done(s)
+
+## With Effects at zero, no effect or sting plays. Muting during a fanfare
+## silences it at once.
+func test_muted_effects_are_silent() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.set_sfx_volume(0.0)
+	s.sfx("melee")
+	s.sfx("victory")
+	check(s._sfx.all(func(p): return not p.playing), "no effect player starts while muted")
+	eq(_voice(s, "victory"), null, "no sting starts while muted")
+	var top: float = await _max_peak(0.3)
+	check(top <= SILENT, "Master peak with effects muted: %.1f dB" % top)
+	s.set_sfx_volume(0.8)
+	s.sfx("victory")
+	top = await _max_peak(0.4)
+	check(top > -60.0, "Master peak during the fanfare: %.1f dB" % top)
+	s.set_sfx_volume(0.0)
+	await _wait(0.15)
+	top = await _max_peak(0.3)
+	check(top <= SILENT, "Master peak after muting mid-fanfare: %.1f dB" % top)
+	await _done(s)
+
+## The victory and defeat fanfares play alone, as the score requires: the
+## battle tune fades out in 0.3 s. Retry still brings the battle tune back.
+func test_result_sting_fades_battle_music_out() -> void:
+	_clean_settings()
+	var s := _sound()
+	for sting in ["victory", "defeat"]:
+		s.music("battle")
+		_run_for(s, 1.0)
+		s.sfx(sting)
+		check(_voice(s, sting) != null, "%s sting plays" % sting)
+		_run_for(s, SoundScript.STING_STOP_FADE + 0.05)
+		eq(_voice(s, "battle"), null, "battle tune after the %s sting starts" % sting)
+		eq(s._current, "", "no current track after %s" % sting)
+		s.music("battle")
+		check(_voice(s, "battle") != null, "retry after %s starts the battle tune again" % sting)
+		_run_for(s, 1.0)
+	await _done(s)
+
+## Tapping past the result panel starts the map tune at once. The fanfare
+## steps aside in 0.35 s, the fanfare and the map tune never sum above one
+## track's level, and the battle tune still ends 0.3 s after the fanfare starts.
+func test_quick_dismiss_hands_over_to_the_map() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music("battle")
+	_run_for(s, 1.0)
+	var battle = _voice(s, "battle")
+	s.sfx("victory")
+	_run_for(s, 0.1)
+	s.music("map")
+	var sting = _voice(s, "victory")
+	var map = _voice(s, "map")
+	eq(sting.target, 0.0, "the fanfare fades when the map tune is asked for")
+	var worst := [0.0]
+	_run_for(s, 0.2 + 0.01)
+	eq(battle.name, "", "battle tune 0.3 s after the fanfare starts")
+	_run_for(s, 1.0, func():
+		var g: float = sting.gain if sting.name == "victory" else 0.0
+		worst[0] = maxf(worst[0], g + map.gain))
+	eq(_voice(s, "victory"), null, "fanfare after the hand-over")
+	eq(_voice(s, "map").gain, 1.0, "map level after the hand-over")
+	check(worst[0] <= 1.0001, "fanfare plus music stays at one track's level (got %.3f)" % worst[0])
+	await _done(s)
+
+## The level-up and lantern stings duck the tune by about 9 dB while they
+## ring, and the tune comes back to full level after them. The call order in
+## main._after_battle, music("map") then sfx("lantern"), ducks as well.
+func test_level_sting_ducks_and_restores() -> void:
+	_clean_settings()
+	var s := _sound()
+	var trim: float = SoundScript.MUSIC_TRIM_DB["map"]
+	for sting in ["level", "lantern"]:
+		s.music("map")
+		_run_for(s, 1.0)
+		s.sfx(sting)
+		_run_for(s, SoundScript.DUCK_ATTACK + 0.02)
+		var map = _voice(s, "map")
+		eq(s._duck, SoundScript.DUCK_GAIN, "duck under %s" % sting)
+		check(absf(map.player.volume_db - (trim + linear_to_db(SoundScript.DUCK_GAIN))) < 0.05, "map is about 9 dB down under %s" % sting)
+		eq(map.gain, 1.0, "the map tune keeps playing under %s" % sting)
+		_voice(s, sting).player.stop() # the sting ends
+		_run_for(s, SoundScript.DUCK_RELEASE + 0.02)
+		eq(s._duck, 1.0, "duck after %s ends" % sting)
+		check(absf(map.player.volume_db - trim) < 0.01, "map is back at its trim after %s" % sting)
+	await _done(s)
+
+## When Android puts the app in the background, the tune holds its place and
+## goes quiet. On return it plays on at the same level, and a fade that was
+## under way neither jumps nor restarts.
+func test_pause_and_resume_keep_level_and_place() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music("town")
+	_run_for(s, 1.0)
+	await _wait(0.4)
+	var town = _voice(s, "town")
+	var db: float = town.player.volume_db
+	s.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	await _wait(0.1)
+	var pos: float = town.player.get_playback_position()
+	check(town.player.stream_paused, "the town player is paused")
+	var top: float = await _max_peak(0.4)
+	check(top <= SILENT, "Master peak while paused: %.1f dB" % top)
+	check(absf(town.player.get_playback_position() - pos) < 0.02, "the tune holds its place while paused")
+	s.sfx("tap")
+	check(s._sfx.all(func(p): return not p.playing), "no effect starts while paused")
+	s.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await _wait(0.4)
+	check(not town.player.stream_paused, "the town player resumes")
+	eq(town.player.volume_db, db, "level after resume")
+	check(town.player.get_playback_position() > pos + 0.1, "the tune plays on from %.2f s" % pos)
+	# A fade under way holds still while paused.
+	s.music("battle")
+	_run_for(s, 0.3)
+	var b = _voice(s, "battle")
+	var g: float = b.gain
+	s.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_run_for(s, 1.0)
+	eq(b.gain, g, "a fade does not move while paused")
+	s.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	_run_for(s, 1.0)
+	eq(b.gain, 1.0, "the fade finishes after resume")
+	await _done(s)
+
+func _with_settings(text: String) -> Node:
+	var f := FileAccess.open(TEST_SETTINGS, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+	return _sound()
+
+## A hand-edited or damaged settings file never gives a volume above full,
+## below zero, or not a number. Each bad value falls back to its default, so
+## the game always starts with working sound.
+func test_invalid_preferences_fall_back_or_clamp() -> void:
+	var s := _with_settings('{"music": 7, "sfx": -2, "reduced_motion": true, "fast_battles": 1}')
+	eq(s.music_volume, 1.0, "music 7 clamps to")
+	eq(s.sfx_volume, 0.0, "sfx -2 clamps to")
+	check(AudioServer.is_bus_mute(AudioServer.get_bus_index(SoundScript.EFFECTS_BUS)), "Effects bus is muted at 0")
+	eq(s.reduced_motion, true, "reduced_motion true")
+	eq(s.fast_battles, true, "fast_battles 1")
+	await _done(s)
+	s = _with_settings('{"music": "loud", "sfx": null, "reduced_motion": "yes", "fast_battles": [1]}')
+	eq(s.music_volume, 0.7, "music \"loud\" falls back to")
+	eq(s.sfx_volume, 0.8, "sfx null falls back to")
+	eq(s.reduced_motion, false, "reduced_motion \"yes\" falls back to")
+	eq(s.fast_battles, false, "fast_battles [1] falls back to")
+	await _done(s)
+	for text in ["not json {", "[0.2, 0.3]", '{"music": {"level": 1}}', ""]:
+		s = _with_settings(text)
+		eq(s.music_volume, 0.7, "music from %s" % text)
+		eq(s.sfx_volume, 0.8, "sfx from %s" % text)
+		await _done(s)
+	_clean_settings()
+	s = _sound()
+	s.set_music_volume(NAN)
+	eq(s.music_volume, 0.7, "set_music_volume(NAN) keeps")
+	s.set_music_volume(INF)
+	eq(s.music_volume, 0.7, "set_music_volume(INF) keeps")
+	s.set_sfx_volume(1.5)
+	eq(s.sfx_volume, 1.0, "set_sfx_volume(1.5) clamps to")
+	s.set_music_volume(0.25)
+	s.reduced_motion = true
+	s.save_settings()
+	s.free()
+	s = _sound()
+	eq(s.music_volume, 0.25, "music after save and load")
+	eq(s.sfx_volume, 1.0, "sfx after save and load")
+	eq(s.reduced_motion, true, "reduced_motion after save and load")
+	check(not FileAccess.file_exists(TEST_SETTINGS + ".tmp"), "no temporary settings file is left")
+	await _done(s)
+
+## In a busy fight the newest hit always sounds, because it takes the player
+## that started first. A double call within 35 ms plays once, so hits do not
+## stack into a louder sound.
+func test_busy_effects_take_the_oldest_player() -> void:
+	_clean_settings()
+	var s := _sound()
+	for name in ["build", "pickup", "turn", "spell", "melee", "arrow"]:
+		s.sfx(name)
+	s.sfx("defend")
+	eq(s._sfx[0].stream, load("res://assets/audio/defend.wav"), "the seventh effect takes the first player")
+	check(s._sfx.all(func(p): return p.playing), "all six effect players play")
+	for p in s._sfx:
+		p.stop()
+	s.sfx("tap")
+	s.sfx("tap")
+	eq(s._sfx.filter(func(p): return p.playing).size(), 1, "players for two taps within 35 ms")
+	await _done(s)
+
+## Every sound at full volume at once stays under the Master limiter's
+## -1 dBFS ceiling, so the phone speaker never gets a clipped peak.
+func test_full_volume_burst_stays_under_the_ceiling() -> void:
+	_clean_settings()
+	var s := _sound()
+	check(AudioServer.get_bus_effect(0, 0) is AudioEffectHardLimiter, "Master ends in a hard limiter")
+	s.set_music_volume(1.0)
+	s.set_sfx_volume(1.0)
+	s.music("battle")
+	_run_for(s, 1.0)
+	for name in ["melee", "arrow", "spell", "defend", "pickup", "build", "victory"]:
+		s.sfx(name)
+	var top: float = await _max_peak(1.2)
+	check(top <= SoundScript.LIMITER_CEILING_DB + 0.1, "Master peak at full volume: %.2f dBFS" % top)
+	check(top > -30.0, "the burst was measured: %.2f dBFS" % top)
+	await _done(s)
+
+## The game can call release() just before quit() and exit without the
+## engine's leaked-playback report. The wait stays under half a second, and
+## no sound can start again afterwards.
+func test_release_frees_every_playback_quickly() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music("battle")
+	s.sfx("melee")
+	s.sfx("tap")
+	s.sfx("victory")
+	await _wait(0.2)
+	var refs := []
+	for p in s._all_players():
+		if p.has_stream_playback():
+			refs.append(weakref(p.get_stream_playback()))
+	check(refs.size() >= 3, "playbacks exist before release (%d)" % refs.size())
+	var t0 := Time.get_ticks_msec()
+	var ok: bool = await s.release()
+	var ms := Time.get_ticks_msec() - t0
+	check(ok, "release() reports success")
+	check(ms < SoundScript.RELEASE_TIMEOUT_MS, "release() took %d ms" % ms)
+	check(refs.all(func(r): return r.get_ref() == null), "every playback is freed")
+	s.music("map")
+	s.sfx("tap")
+	check(s._all_players().all(func(p): return not p.playing), "no sound starts after release()")
+	print("       release() freed %d playbacks in %d ms" % [refs.size(), ms])
+	await _done(s)

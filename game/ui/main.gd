@@ -26,7 +26,7 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		Game.save()
-		get_tree().quit()
+		Sound.release_and_quit()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_on_back()
 	elif what == NOTIFICATION_APPLICATION_PAUSED:
@@ -51,7 +51,7 @@ func _on_back() -> void:
 		show_menu()
 	elif screen != null and screen.has_meta("title"):
 		Game.save()
-		get_tree().quit()
+		Sound.release_and_quit()
 	elif screen != null and screen.has_method("_toggle_log"):
 		screen._info.text = "The battle saves after every order. Use Quick combat to finish it faster."
 

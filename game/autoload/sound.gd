@@ -6,31 +6,115 @@ extends Node
 ## Music: title, map, town, battle (.ogg, looped).
 ## Effects: step, pickup, turn, build, lantern, melee, arrow, spell, defend,
 ## victory, defeat, level, tap (.wav).
+##
+## The volume sliders set the "Music" and "Effects" buses. Fades and ducking
+## set each player's own level, so a slider change never fights a fade. A
+## volume below 0.01 mutes its bus, which outputs true silence.
+## Victory and defeat fade the music out. Level and lantern duck it while they
+## ring. A music change fades out any sting that still rings.
+## Before the app quits, call `await Sound.release()` or
+## `Sound.release_and_quit()`, or the engine reports leaked playbacks.
 
 const SETTINGS_PATH := "user://settings.json"
 const DIR := "res://assets/audio/"
+const MUSIC_BUS := "Music"
+const EFFECTS_BUS := "Effects"
 
-var music_volume := 0.7
-var sfx_volume := 0.8
+# Trims from the measured masters (tools/score/analyse.py). Each track lands
+# near -20 LUFS before the slider. Battle stays 0.5 dB hotter.
+const MUSIC_TRIM_DB := {"title": -2.0, "map": -1.5, "town": -1.0, "battle": -2.5}
+# Effects sit 3 dB under their masters, to leave headroom over the score.
+const EFFECT_TRIM_DB := -3.0
+# Stings land near -20 LUFS, level with the music they replace or duck.
+const STING_TRIM_DB := {"victory": -4.5, "defeat": -2.0, "level": -3.0, "lantern": -2.5}
+# true: the sting ends the scene and stops the music. false: it ducks the music.
+const STING_STOPS_MUSIC := {"victory": true, "defeat": true, "level": false, "lantern": false}
+
+const FADE_IN := 0.8
+const FADE_OUT := 0.6
+const STING_STOP_FADE := 0.3
+const STING_DISMISS := 0.35
+const DUCK_GAIN := 0.35 # about -9 dB
+const DUCK_ATTACK := 0.25
+const DUCK_RELEASE := 0.8
+const MUTE_BELOW := 0.01
+const SILENT_DB := -80.0
+const SFX_VOICES := 6
+# The same effect twice within this time plays once, so hits do not stack.
+const REPEAT_MS := 35
+const RELEASE_TIMEOUT_MS := 500
+const LIMITER_CEILING_DB := -1.0
+
+## One player and the level that its fade or duck has reached.
+class Voice:
+	var player: AudioStreamPlayer
+	var name := ""
+	var gain := 0.0
+	var target := 0.0
+	var rate := 1.0 # gain change per second
+	var trim_db := 0.0
+
+var settings_path := SETTINGS_PATH
+
+var music_volume := 0.7:
+	set(v):
+		music_volume = _unit(v, music_volume)
+		_apply_buses()
+var sfx_volume := 0.8:
+	set(v):
+		sfx_volume = _unit(v, sfx_volume)
+		_apply_buses()
 var reduced_motion := false
 var fast_battles := false
 
-var _music: AudioStreamPlayer
-var _fade: Tween
-var _current := ""
+var _music: Array[Voice] = []
+var _stings: Array[Voice] = []
 var _sfx: Array[AudioStreamPlayer] = []
+var _sfx_started: Array[int] = []
+var _last_sfx := {}
 var _cache := {}
+var _current := ""
+var _duck := 1.0
+var _app_paused := false
+var _released := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_music = AudioStreamPlayer.new()
-	_music.bus = "Master"
-	add_child(_music)
-	for i in range(6):
+	_setup_buses()
+	# Three music players, so a third quick scene change still crossfades.
+	for i in range(3):
+		_music.append(_voice(MUSIC_BUS))
+	for i in range(2):
+		_stings.append(_voice(EFFECTS_BUS))
+	for i in range(SFX_VOICES):
 		var p := AudioStreamPlayer.new()
+		p.bus = EFFECTS_BUS
 		add_child(p)
 		_sfx.append(p)
+		_sfx_started.append(0)
 	load_settings()
+	_apply_buses()
+
+func _voice(bus: String) -> Voice:
+	var v := Voice.new()
+	v.player = AudioStreamPlayer.new()
+	v.player.bus = bus
+	v.player.volume_db = SILENT_DB
+	add_child(v.player)
+	return v
+
+func _setup_buses() -> void:
+	for bus in [MUSIC_BUS, EFFECTS_BUS]:
+		if AudioServer.get_bus_index(bus) == -1:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, bus)
+			AudioServer.set_bus_send(i, "Master")
+	# A safety net for loud moments. The trims above keep normal play below it.
+	if AudioServer.get_bus_effect_count(0) == 0:
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = LIMITER_CEILING_DB
+		AudioServer.add_bus_effect(0, lim)
 
 func _stream(name: String, ext: String) -> AudioStream:
 	var path := DIR + name + "." + ext
@@ -39,72 +123,259 @@ func _stream(name: String, ext: String) -> AudioStream:
 	var s: AudioStream = null
 	if ResourceLoader.exists(path):
 		s = load(path)
+	if s is AudioStreamOggVorbis:
+		s.loop = true
 	_cache[path] = s
 	return s
 
 ## Crossfades to a music track. Calling it with the track already playing does nothing.
 func music(name: String) -> void:
-	if name == _current:
+	# The main test runner calls into screens before this node is ready.
+	if _released or not is_node_ready() or name == _current:
 		return
 	_current = name
-	var s := _stream(name, "ogg")
-	if _fade:
-		_fade.kill()
-	_fade = create_tween()
-	if _music.playing:
-		_fade.tween_property(_music, "volume_db", -40.0, 0.6)
-	_fade.tween_callback(func():
-		_music.stop()
-		if s == null:
-			return
-		if s is AudioStreamOggVorbis:
-			s.loop = true
-		_music.stream = s
-		_music.volume_db = -40.0
-		_music.play()
-		var t := create_tween()
-		t.tween_property(_music, "volume_db", _db(music_volume), 0.8))
+	# A new scene: stings that still ring bow out quickly.
+	for v in _stings:
+		_fade_out(v, STING_DISMISS)
+	var incoming: Voice = null
+	for v in _music:
+		if v.name == name and v.player.playing:
+			incoming = v # still fading out, so it fades back in from its level
+	if incoming == null:
+		var s := _stream(name, "ogg")
+		if s != null:
+			incoming = _quietest(_music)
+			_start(incoming, name, s, MUSIC_TRIM_DB.get(name, 0.0))
+	for v in _music:
+		if v == incoming:
+			_fade(v, 1.0, FADE_IN)
+		else:
+			_fade_out(v, FADE_OUT)
+	_apply_voices()
 
 func sfx(name: String, pitch_jitter := 0.0) -> void:
-	if sfx_volume <= 0.01:
+	if _released or _app_paused or not is_node_ready() or sfx_volume < MUTE_BELOW:
 		return
 	var s := _stream(name, "wav")
 	if s == null:
 		return
-	for p in _sfx:
-		if not p.playing:
-			p.stream = s
-			p.volume_db = _db(sfx_volume)
-			p.pitch_scale = 1.0 + randf_range(-pitch_jitter, pitch_jitter)
-			p.play()
-			return
+	var now := Time.get_ticks_msec()
+	if _last_sfx.has(name) and now - int(_last_sfx[name]) < REPEAT_MS:
+		return
+	_last_sfx[name] = now
+	if STING_STOPS_MUSIC.has(name):
+		_sting(name, s)
+		return
+	# A free player, or else the one that started first.
+	var best := 0
+	for i in range(_sfx.size()):
+		if not _sfx[i].playing:
+			best = i
+			break
+		if _sfx_started[i] < _sfx_started[best]:
+			best = i
+	var p := _sfx[best]
+	p.stop()
+	p.stream = s
+	p.volume_db = EFFECT_TRIM_DB
+	var j := clampf(pitch_jitter, 0.0, 0.5)
+	p.pitch_scale = 1.0 + randf_range(-j, j)
+	p.play()
+	_sfx_started[best] = now
 
-func _db(v: float) -> float:
-	return linear_to_db(maxf(v, 0.0001))
+func _sting(name: String, s: AudioStream) -> void:
+	var v := _quietest(_stings)
+	_start(v, name, s, STING_TRIM_DB[name])
+	v.gain = 1.0
+	v.target = 1.0
+	if STING_STOPS_MUSIC[name]:
+		# The scene is over. The next music() call starts its track fresh,
+		# even the same track after a retry.
+		_current = ""
+		for m in _music:
+			_fade_out(m, STING_STOP_FADE)
+	_apply_voices()
+
+func _quietest(voices: Array[Voice]) -> Voice:
+	var best: Voice = voices[0]
+	for v in voices:
+		if v.name == "":
+			return v
+		if v.gain < best.gain:
+			best = v
+	return best
+
+func _start(v: Voice, name: String, s: AudioStream, trim_db: float) -> void:
+	v.player.stop()
+	v.player.stream = s
+	v.name = name
+	v.gain = 0.0
+	v.target = 0.0
+	v.trim_db = trim_db
+	v.player.volume_db = SILENT_DB
+	v.player.play()
+	v.player.stream_paused = _app_paused
+
+func _stop(v: Voice) -> void:
+	v.player.stop()
+	# Dropping the stream lets the engine free the playback now.
+	v.player.stream = null
+	v.name = ""
+	v.gain = 0.0
+	v.target = 0.0
+
+func _fade(v: Voice, target: float, seconds: float) -> void:
+	v.target = target
+	v.rate = 1.0 / maxf(seconds, 0.001)
+
+## Fades a playing voice out, but never slows a faster fade-out already under way.
+func _fade_out(v: Voice, seconds: float) -> void:
+	if v.name == "" or (v.target <= 0.0 and v.rate >= 1.0 / seconds):
+		return
+	_fade(v, 0.0, seconds)
+
+func _process(delta: float) -> void:
+	_advance(delta)
+
+## Moves fades and ducking on by `delta` seconds. Tests call it directly.
+func _advance(delta: float) -> void:
+	if _app_paused or _released:
+		return
+	for v in _music + _stings:
+		if v.name == "":
+			continue
+		v.gain = move_toward(v.gain, v.target, v.rate * delta)
+		if (v.gain <= 0.0 and v.target <= 0.0) or not v.player.playing:
+			_stop(v)
+	var duck_to := 1.0
+	for v in _stings:
+		if v.name != "" and v.target > 0.0 and not STING_STOPS_MUSIC[v.name]:
+			duck_to = DUCK_GAIN
+	var speed := (1.0 - DUCK_GAIN) / (DUCK_ATTACK if duck_to < _duck else DUCK_RELEASE)
+	_duck = move_toward(_duck, duck_to, speed * delta)
+	_apply_voices()
+
+func _apply_voices() -> void:
+	for v in _music:
+		v.player.volume_db = _level_db(v.gain * _duck, v.trim_db)
+	for v in _stings:
+		v.player.volume_db = _level_db(v.gain, v.trim_db)
+
+func _level_db(gain: float, trim_db: float) -> float:
+	if gain <= 0.0001:
+		return SILENT_DB
+	return maxf(linear_to_db(gain) + trim_db, SILENT_DB)
+
+func _apply_buses() -> void:
+	for pair in [[MUSIC_BUS, music_volume], [EFFECTS_BUS, sfx_volume]]:
+		var i := AudioServer.get_bus_index(pair[0])
+		if i == -1:
+			continue
+		var vol: float = pair[1]
+		AudioServer.set_bus_mute(i, vol < MUTE_BELOW)
+		AudioServer.set_bus_volume_db(i, SILENT_DB if vol < MUTE_BELOW else linear_to_db(vol))
+
+## A volume in 0..1. Anything else keeps the old value.
+static func _unit(v, fallback: float) -> float:
+	if typeof(v) != TYPE_FLOAT and typeof(v) != TYPE_INT:
+		return fallback
+	var f := float(v)
+	if not is_finite(f):
+		return fallback
+	return clampf(f, 0.0, 1.0)
+
+static func _flag(v, fallback: bool) -> bool:
+	if typeof(v) == TYPE_BOOL:
+		return v
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return v != 0
+	return fallback
 
 func set_music_volume(v: float) -> void:
-	music_volume = clampf(v, 0.0, 1.0)
-	if _music.playing:
-		_music.volume_db = _db(music_volume)
+	music_volume = v
 	save_settings()
 
 func set_sfx_volume(v: float) -> void:
-	sfx_volume = clampf(v, 0.0, 1.0)
+	sfx_volume = v
 	save_settings()
 
-func save_settings() -> void:
-	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({"music": music_volume, "sfx": sfx_volume,
-			"reduced_motion": reduced_motion, "fast_battles": fast_battles}))
+func _notification(what: int) -> void:
+	# Android sends these when the app goes to the background and comes back.
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_set_app_paused(true)
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_set_app_paused(false)
 
-func load_settings() -> void:
-	if not FileAccess.file_exists(SETTINGS_PATH):
+## Holds every sound where it is. Levels and fades resume unchanged.
+func _set_app_paused(paused: bool) -> void:
+	_app_paused = paused
+	for v in _music + _stings:
+		v.player.stream_paused = paused and v.name != ""
+	for p in _sfx:
+		p.stream_paused = paused and p.playing
+
+## Stops all sound and waits until the engine frees every playback, for at
+## most RELEASE_TIMEOUT_MS. Returns false on timeout. After this call, music()
+## and sfx() do nothing. The engine reports leaked playbacks at exit if the
+## app quits while a sound still plays.
+func release() -> bool:
+	_released = true
+	var refs := []
+	for p in _all_players():
+		if p.has_stream_playback():
+			refs.append(weakref(p.get_stream_playback()))
+		p.stop()
+		p.stream = null
+	for v in _music + _stings:
+		v.name = ""
+		v.gain = 0.0
+		v.target = 0.0
+	_cache.clear()
+	if not is_inside_tree():
+		return refs.is_empty()
+	var until := Time.get_ticks_msec() + RELEASE_TIMEOUT_MS
+	while refs.any(func(r): return r.get_ref() != null):
+		if Time.get_ticks_msec() > until:
+			push_warning("Sound.release(): playbacks still held after %d ms." % RELEASE_TIMEOUT_MS)
+			return false
+		await get_tree().process_frame
+	return true
+
+## Releases all sound, then quits the app.
+func release_and_quit(exit_code := 0) -> void:
+	await release()
+	get_tree().quit(exit_code)
+
+func _all_players() -> Array[AudioStreamPlayer]:
+	var out: Array[AudioStreamPlayer] = []
+	for v in _music + _stings:
+		out.append(v.player)
+	out.append_array(_sfx)
+	return out
+
+func save_settings() -> void:
+	# Write a temporary file first, so a killed app never leaves half a file.
+	var tmp := settings_path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
 		return
-	var d = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
+	f.store_string(JSON.stringify({"music": music_volume, "sfx": sfx_volume,
+		"reduced_motion": reduced_motion, "fast_battles": fast_battles}))
+	f.close()
+	DirAccess.rename_absolute(tmp, settings_path)
+
+## Reads the saved settings. A missing, broken or out-of-range value keeps its default.
+func load_settings() -> void:
+	if not FileAccess.file_exists(settings_path):
+		return
+	# An instance parse returns an error code. JSON.parse_string() would log one.
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(settings_path)) != OK:
+		return
+	var d = json.data
 	if typeof(d) != TYPE_DICTIONARY:
 		return
-	music_volume = float(d.get("music", music_volume))
-	sfx_volume = float(d.get("sfx", sfx_volume))
-	reduced_motion = bool(d.get("reduced_motion", false))
-	fast_battles = bool(d.get("fast_battles", false))
+	music_volume = _unit(d.get("music"), music_volume)
+	sfx_volume = _unit(d.get("sfx"), sfx_volume)
+	reduced_motion = _flag(d.get("reduced_motion"), false)
+	fast_battles = _flag(d.get("fast_battles"), false)

@@ -151,4 +151,4 @@ func _run() -> void:
 		draw_total += adv.map.draw_usec
 		frames += 1
 	print("mean frame: %.2f ms over %d frames, map _draw() %.2f ms" % [(Time.get_ticks_usec() - t1) / 1000.0 / frames, frames, draw_total / 1000.0 / frames])
-	get_tree().quit()
+	Sound.release_and_quit()

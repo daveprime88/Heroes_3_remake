@@ -36,4 +36,5 @@ func _run() -> void:
 					print("       " + f)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://story_test_save.json"))
 	print("%d passed, %d failed" % [passed, failed])
+	await root.get_node("Sound").release()
 	quit(1 if failed > 0 else 0)

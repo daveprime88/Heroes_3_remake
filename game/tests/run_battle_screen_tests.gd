@@ -32,4 +32,5 @@ func _run() -> void:
 			for f in suite.failures:
 				print("       " + f)
 	print("%d passed, %d failed" % [passed, failed])
+	await root.get_node("Sound").release()
 	quit(1 if failed > 0 else 0)

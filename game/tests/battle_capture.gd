@@ -225,4 +225,5 @@ func _run() -> void:
 	await _wait(0.6)
 	await shot("17_result")
 	print("capture done: outcome=%s rounds=%d" % [bs.battle.outcome, bs.battle.round_no])
+	await root.get_node("Sound").release()
 	quit()

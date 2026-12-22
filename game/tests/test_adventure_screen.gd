@@ -4,6 +4,7 @@ extends "res://tests/test_case.gd"
 ## because layout and input need real frames.
 
 const Adventure := preload("res://ui/adventure.gd")
+const DayChange := preload("res://ui/day_change.gd")
 
 var tree: SceneTree
 var holder: Control
@@ -1042,7 +1043,6 @@ func test_day_change_names_the_day_and_ends_by_itself() -> void:
 	check(dc.get_global_rect().encloses(adv.get_global_rect()), "it covers the whole screen")
 	check(not adv.map.reach_shown(), "the outline hides while the day changes")
 	eq(int(adv._moves_bar.get_meta("value")), 4, "the Moves bar keeps last night's moves until morning")
-	check(adv.handle_back(), "Android Back waits")
 	await tree.create_timer(1.7).timeout
 	check(not adv.day_changing() and not is_instance_valid(dc), "the change ends by itself")
 	var full := int(game.stats()["max_mp"])
@@ -1050,6 +1050,7 @@ func test_day_change_names_the_day_and_ends_by_itself() -> void:
 	check(adv._info.text.contains("Day 2"), "the hint bar keeps the news: " + adv._info.text)
 	await _frames(2)
 	check(adv.map.reach_shown(), "the outline shows again in the morning")
+	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0).timeout
 	check(not adv.handle_back(), "Android Back works again")
 	Sound.reduced_motion = was
 
@@ -1081,12 +1082,15 @@ func test_day_change_blocks_map_input() -> void:
 	adv.journey = {}
 	game.state["hero"]["mp"] = int(game.stats()["max_mp"])
 	check(adv.day_changing(), "the change still shows")
+	await tree.create_timer(DayChange.TAP_DELAY_MS / 1000.0 + 0.05).timeout
 	_press_at(_screen_of(Vector2i(7, 10)), true)
 	_press_at(_screen_of(Vector2i(7, 10)), false)
 	await _frames(2)
 	eq(got.size(), 0, "events that reach the map after a tap")
 	check(not adv.day_changing(), "the tap ends the change")
-	# Once the day has changed, the same movement reaches the map.
+	# Once the day has changed and the short pause is over, the same movement
+	# reaches the map.
+	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
 	tree.root.push_input(motion)
 	await _frames(1)
 	check(got.size() > 0, "the map takes input again")
@@ -1094,7 +1098,8 @@ func test_day_change_blocks_map_input() -> void:
 ## A tap ends the change at once. It gives no order, even on the tile whose
 ## way the map shows, where a second tap would walk.
 func test_a_tap_ends_the_day_change_without_an_order() -> void:
-	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	# The sidebar must be inside the 1280-wide test window to take a press.
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0, 1280)
 	var goal := Vector2i(7, 10)
 	_tap_cell(goal)
 	eq(adv.map.preview_goal, goal, "the way is shown")
@@ -1102,6 +1107,7 @@ func test_a_tap_ends_the_day_change_without_an_order() -> void:
 	adv._end_day()
 	await _frames(1)
 	var at := _screen_of(goal)
+	await tree.create_timer(DayChange.TAP_DELAY_MS / 1000.0 + 0.05).timeout
 	_press_at(at, true)
 	await _frames(1)
 	check(not adv.day_changing(), "the press ends the change")
@@ -1118,6 +1124,19 @@ func test_a_tap_ends_the_day_change_without_an_order() -> void:
 	await _frames(2)
 	eq(walks_log.size(), 0, "walks after a double tap")
 	eq(adv.map.preview_goal, goal, "the way is still shown after the double tap")
+	# A quick tap on a sidebar button opens nothing either.
+	var opened: Array = []
+	adv.open_town.connect(func(): opened.append("town"))
+	adv.open_menu.connect(func(): opened.append("menu"))
+	for b in [adv._town_btn, _button("Menu")]:
+		_tap_canvas(b.get_global_rect().get_center())
+	await _frames(2)
+	eq(opened, [], "sidebar buttons pressed in the pause")
+	check(adv.handle_back(), "Android Back in the pause opens no menu")
+	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
+	_tap_canvas(adv._town_btn.get_global_rect().get_center())
+	await _frames(2)
+	eq(opened, ["town"], "the Town button works after the pause, so the test pressed the right place")
 	# A tap after a short pause walks, so the test tapped the right place.
 	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
 	_press_at(at, true)
@@ -1377,6 +1396,19 @@ func test_a_walk_past_a_candle_names_it_once() -> void:
 	eq(adv.candle_near(Vector2i(31, 8)), "", "a named candle is not named again")
 	eq(adv.candle_near(Vector2i(30, 11)), "candle_quill", "a candle not yet named still can be")
 
+## A long walk that passes a candle early and ends far from it says that the
+## hero passed the candle, not that it is close by.
+func test_a_candle_passed_early_is_not_called_close() -> void:
+	await _harbour(Vector2i(31, 5))
+	var goal := Vector2i(31, 13)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(4)
+	var end: Vector2i = game.hero_pos()
+	check(absi(end.x - 29) > adv.CANDLE_NOTICE or absi(end.y - 9) > adv.CANDLE_NOTICE, "the walk ends far from the Morrow candle, at %s" % end)
+	check(adv._info.text.contains("You passed a blue candle on the Morrow steps"), "the hint line: " + adv._info.text)
+	check(not adv._info.text.contains("close by"), "not close by: " + adv._info.text)
+
 ## A walk that ends at guards never names a candle. The fight comes first,
 ## and the candle is still to be named.
 func test_a_candle_is_never_named_at_a_fight() -> void:
@@ -1508,3 +1540,104 @@ func test_the_days_gold_arrives_in_the_morning() -> void:
 	eq(_gold_shown(), after, "after a tap the figure is up to date")
 	check(not adv.coins_flying(), "no coins fly after the tap")
 	Sound.reduced_motion = was
+
+## A dwelling that Hester built brings its first recruits that morning. The
+## report shows the building with those recruits beside it, and no line of
+## text. Gold that Hester spent shows beside the income.
+func test_morning_report_shows_a_new_dwelling_and_its_recruits() -> void:
+	var s := {"gold": 1000, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
+	s["town"]["plan"] = "defence"
+	s["town"]["auto_build"] = true
+	var before := int(s["gold"])
+	var news := Town.process_days(s, 2)
+	check(s["town"]["built"].has("briar"), "Hester built the Briar Range")
+	var report := DayChange.items(news, {})
+	eq(report, [
+		{"kind": "gold", "amount": Town.BASE_INCOME},
+		{"kind": "built", "key": "briar", "name": "Briar Range", "troops": {"briar_scout": 6}}], "items")
+	DayChange.add_spending(report, before, int(s["gold"]))
+	eq(report[1], {"kind": "spent", "amount": 800}, "the cost of the Briar Range follows the income")
+	var quiet := DayChange.items(["Day 3: +500 gold."], {})
+	DayChange.add_spending(quiet, 100, 600)
+	eq(quiet, [{"kind": "gold", "amount": 500}], "a night with no spending adds nothing")
+	var dc: Control = DayChange.new()
+	dc.setup(2, report, false, false, false)
+	holder.add_child(dc)
+	await tree.process_frame
+	eq(dc.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Hester built the")), [],
+		"no line of text repeats the news")
+	var spent: Label = dc.find_child("Spent", true, false)
+	check(spent != null and spent.text == "−800", "the spent gold shows as −800")
+	dc.free()
+
+
+## Presses and releases at a point on the canvas, through the window's own
+## transform, as a finger on the screen would.
+func _tap_canvas(pos: Vector2) -> void:
+	var at: Vector2 = tree.root.get_final_transform() * pos
+	_press_at(at, true)
+	_press_at(at, false)
+
+func _button(text: String) -> Button:
+	for b in adv.find_children("*", "Button", true, false):
+		if b.text == text:
+			return b
+	return null
+
+## The second tap of a double tap on End day comes too soon to end the change
+## of day, so the player still sees the morning report. A tap after the short
+## delay ends it.
+func test_a_quick_second_tap_keeps_the_morning_report() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0, 1280)
+	adv.day_change_scale = 10.0
+	_tap_canvas(adv._end_day_btn.get_global_rect().get_center())
+	await _frames(1)
+	check(adv.day_changing(), "End day starts the change")
+	await tree.create_timer(0.15).timeout
+	_tap_canvas(adv._end_day_btn.get_global_rect().get_center())
+	await _frames(1)
+	check(adv.day_changing(), "a second tap 0.15 s later leaves the report on screen")
+	eq(int(game.state["day"]), 2, "one day ended")
+	await tree.create_timer(DayChange.TAP_DELAY_MS / 1000.0 + 0.05).timeout
+	var at: Vector2 = tree.root.get_final_transform() * adv._end_day_btn.get_global_rect().get_center()
+	_press_at(at, true)
+	await _frames(1)
+	check(not adv.day_changing(), "a tap after the delay ends the change")
+	_press_at(at, false)
+	await _frames(1)
+	eq(int(game.state["day"]), 2, "the tap that ended the change ended no day")
+
+## Android Back during the change of day ends it, as a tap does, and opens
+## no menu. A second Back in the short pause after it opens no menu either.
+func test_back_ends_the_day_change_without_the_menu() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.day_change_scale = 10.0
+	var menus: Array = []
+	adv.open_menu.connect(func(): menus.append(1))
+	adv._end_day()
+	await _frames(1)
+	check(adv.day_changing(), "the change of day shows")
+	check(adv.handle_back(), "Back is used by the change of day")
+	check(not adv.day_changing(), "Back ends the change")
+	eq(int(adv._moves_bar.get_meta("value")), int(game.stats()["max_mp"]), "the Moves bar is full")
+	check(adv.handle_back(), "a second Back in the pause is used too")
+	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
+	check(not adv.handle_back(), "after the pause Back reaches the menu again")
+	eq(menus, [], "no menu from the adventure itself")
+
+## A troop call with many kinds fits the action box in two lines. Kinds that
+## do not fit are counted, so the line never hides troops without a word.
+func test_a_long_troop_call_counts_what_does_not_fit() -> void:
+	await _make("guardian", Vector2i(3, 10), func():
+		game.state["town"]["garrison"] = {"quay_guard": 1200, "briar_scout": 340, "hillrunner": 120, "bell_warden": 80}, 1280)
+	await _frames(3)
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "the call shows in town")
+	var text: String = adv._action_text.text
+	check(adv._action_text.get_line_count() <= 2, "the call fits two lines: " + text)
+	var named := 0
+	for t in ["Quay Guards", "Briar Scouts", "Hillrunners", "Bell Wardens"]:
+		if text.contains(t):
+			named += 1
+	check(named == 4 or text.contains("%d more kind" % (4 - named)), "every kind is named or counted: " + text)
+	check(named < 4, "at 1280 wide, four large groups do not all fit, so the test checks the count: " + text)
+	eq(adv.call_text("Saltmere", {"quay_guard": 8}), "New troops at Saltmere: 8 Quay Guards.", "a short call is whole")

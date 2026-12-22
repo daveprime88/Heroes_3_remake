@@ -304,16 +304,6 @@ func test_leaving_a_guard_zone_starts_no_fight() -> void:
 	eq(game.step_to(Vector2i(8, 4), game.step_cost(Vector2i(8, 3), Vector2i(8, 4))), "moved", "stepping out of the zone")
 	eq(game.step_to(Vector2i(8, 5), game.step_cost(Vector2i(8, 4), Vector2i(8, 5))), "moved", "walking on")
 
-## The morning report adds up the gold, names the new recruits when a week
-## starts, and keeps what Hester built or hired in one short sentence each.
-func test_morning_report_lists_the_night() -> void:
-	const DayChange := preload("res://ui/day_change.gd")
-	var news := ["The salt mine sent 200 gold.", "Day 8: +750 gold.", "A new week. Fresh recruits wait at the dwellings.",
-		"Hester built the Town Hall. +250 gold each day.", "Hester hired 4 Quay Guards for the garrison."]
-	eq(DayChange.report(news, {"quay_guard": 8}), ["You earned 950 gold.", "New recruits wait in Saltmere: 8 Quay Guards.",
-		"Hester built the Town Hall.", "Hester hired 4 Quay Guards for the garrison."], "report")
-	eq(DayChange.report(["Day 3: +500 gold."], {}), ["You earned 500 gold."], "a quiet night")
-
 ## The morning report as pictures: the gold adds up, the new recruits and
 ## Hester's hires each become one group of troops, and a building becomes its
 ## key and name. News with no picture stays a line.

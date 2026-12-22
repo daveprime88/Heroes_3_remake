@@ -311,7 +311,7 @@ func test_steward_dwelling_brings_its_first_recruits_once() -> void:
 	eq(t["pool"], {"quay_guard": 8, "briar_scout": 6}, "six scouts wait to be hired")
 	eq(news, ["Day 2: +500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived. +6 Briar Scouts each week."],
 		"the morning news")
-	eq(DayChange.report(news, {}), ["You earned 500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived."],
+	eq(DayChange.items(news, {})[1], {"kind": "built", "key": "briar", "name": "Briar Range", "troops": {"briar_scout": 6}},
 		"the morning report keeps the recruits")
 	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
 	var snap := JSON.stringify(loaded)

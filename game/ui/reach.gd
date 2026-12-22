@@ -173,7 +173,12 @@ static func has_step(game: Node, reach: PackedByteArray) -> bool:
 ## Tiles under the fog count by the same rule as the reach does, so a house
 ## at the fog's edge with open ground behind it is a hole too. The line is
 ## drawn only between explored tiles, so it still shows nothing of the fog.
-static func filled(_game: Node, reach: PackedByteArray) -> PackedByteArray:
+##
+## An enclosed tile is a hole only if the hero could never stand on it today:
+## a house, trees, an object or a tile in a seen guard's zone. Explored open
+## ground that costs more than the moves left is not a hole, so the line goes
+## round it and never puts a tile that needs another day inside.
+static func filled(game: Node, reach: PackedByteArray) -> PackedByteArray:
 	var w := World.WIDTH
 	var h := World.HEIGHT
 	var outside := PackedByteArray()
@@ -200,9 +205,20 @@ static func filled(_game: Node, reach: PackedByteArray) -> PackedByteArray:
 				todo.append(ni)
 	var out := PackedByteArray()
 	out.resize(w * h)
+	var guards := PackedInt64Array()
 	for i in range(w * h):
-		out[i] = 1 if reach[i] == 1 or outside[i] == 0 else 0
+		if reach[i] == 1:
+			out[i] = 1
+		elif outside[i] == 0:
+			if guards.is_empty():
+				guards = _guard_masks(game)
+			out[i] = 0 if _open_ground(game, Vector2i(i % w, i / w), guards) else 1
 	return out
+
+## True if `p` is explored ground that the hero can stand on, with no object
+## and outside every seen guard's zone.
+static func _open_ground(game: Node, p: Vector2i, guards: PackedInt64Array) -> bool:
+	return game.is_explored(p) and guards[p.y * World.WIDTH + p.x] == 0 and game.passable(p)
 
 ## One bit for each guard that the player has seen, set on every tile of
 ## that guard's zone. A step enters a zone when the new tile has a bit that

@@ -271,7 +271,7 @@ func _update_objective() -> void:
 			start += int(s["start_count"])
 			ward = maxi(ward, int(disp[s["id"]]["ward"]))
 	var shield: String = "Ward: %d %s" % [ward, "round" if ward == 1 else "rounds"] if ward > 0 else "No ward"
-	var txt := "Keep moths alive: %d/%d · %s" % [count, start, shield]
+	var txt := "Lantern Moths: %d/%d · %s" % [count, start, shield]
 	if _objective.text != txt:
 		_objective.text = txt
 		_objective.add_theme_color_override("font_color", UI.INK if ward > 0 else Color(1.0, 0.7, 0.45))

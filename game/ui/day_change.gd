@@ -11,8 +11,10 @@ extends Control
 ## walk of several days stays quick. A night that brings more than gold holds
 ## the report for HOLD seconds more, so the player can read it. With reduced
 ## motion the dark, the title and the report show at once and leave with one
-## short fade. A tap ends it at once. The tap goes no further, so it never
-## gives the map an order. The screen under it takes no input until it ends.
+## short fade. A tap ends it at once, but only TAP_DELAY_MS after it starts,
+## so the second tap of a double tap on End day cannot skip the report. The
+## tap goes no further, so it never gives the map an order. The screen under
+## it takes no input until it ends.
 
 ## Morning starts: the adventure screen fills the Moves bar in `seconds`.
 signal morning(seconds: float)
@@ -38,6 +40,10 @@ const STILL_FADE := 0.25
 ## The size of a troop tile and a building picture in the report.
 const TILE_PX := 84.0
 const BUILDING := Vector2(132, 88)
+## A press this soon after the change starts does not end it.
+const TAP_DELAY_MS := 400
+## The colour of the gold that Hester spent.
+const SPENT := Color(0.94, 0.62, 0.5)
 
 var day := 0
 ## The report: one dictionary for each entry, from `items()`.
@@ -50,6 +56,7 @@ var base := FULL
 var hold := 0.0
 var total := FULL
 var t := 0.0
+var _opened_ms := 0
 var _morning_sent := false
 var _ended := false
 var _veil := 0.0
@@ -80,41 +87,17 @@ static func has_news(report_items: Array) -> bool:
 			return true
 	return false
 
-## The morning report from the news of `Game.end_day()`: the gold that came
-## in, the new recruits when a week starts, and what Hester built or hired.
-## `growth` is the weekly growth of the dwellings before the night, which is
-## the growth the night added.
-static func report(news: Array, growth: Dictionary) -> Array:
-	var gold := 0
-	var out: Array = []
-	var income := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
-	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
-	for n in news:
-		var line := String(n)
-		var m := income.search(line)
-		if m == null:
-			m = mine.search(line)
-		if m:
-			gold += int(m.get_string(1))
-		elif line.begins_with("A new week"):
-			var parts: Array = []
-			for k in growth:
-				parts.append(Creatures.group_text(k, int(growth[k])))
-			out.append(("New recruits wait in Saltmere: %s." % ", ".join(parts)) if not parts.is_empty() else "New recruits wait in Saltmere.")
-		elif line.begins_with("Hester built"):
-			out.append(line.split(". ")[0] + ".")
-		else:
-			out.append(line)
-	if gold > 0:
-		out.push_front("You earned %d gold." % gold)
-	return out
-
-## The morning report as entries for pictures, in this order:
+## The morning report from the news of `Game.end_day()` as entries for
+## pictures, in this order:
 ## {"kind": "gold", "amount": n}
 ## {"kind": "recruits", "troops": {type: count}}, new recruits in Saltmere
-## {"kind": "built", "key": building key, "name": name}, one for each building
+## {"kind": "built", "key": building key, "name": name}, one for each
+##   building. A dwelling also has "troops": {type: count}, its first recruits.
 ## {"kind": "hired", "troops": {type: count}}, all that Hester hired
 ## {"kind": "text", "text": line}, news that has no picture
+## `add_spending()` can add {"kind": "spent", "amount": n} after the gold.
+## `growth` is the weekly growth of the dwellings before the night, which is
+## the growth the night added.
 static func items(news: Array, growth: Dictionary) -> Array:
 	var gold := 0
 	var recruits := {}
@@ -124,6 +107,9 @@ static func items(news: Array, growth: Dictionary) -> Array:
 	var income := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
 	var hire := RegEx.create_from_string("^Hester hired (\\d+) (.+) for the garrison\\.$")
+	# "Hester built the Town Hall. ..." or, for a dwelling, "Hester built the
+	# Briar Range, and 6 Briar Scouts arrived. ..." (see `Town.process_days()`).
+	var building := RegEx.create_from_string("^Hester built the (.+?)(?:, and (\\d+) (.+) arrived)?\\.(?: |$)")
 	for n in news:
 		var line := String(n)
 		var m := income.search(line)
@@ -137,22 +123,30 @@ static func items(news: Array, growth: Dictionary) -> Array:
 				if int(growth[k]) > 0:
 					recruits[k] = int(recruits.get(k, 0)) + int(growth[k])
 			continue
-		if line.begins_with("Hester built the "):
-			var name := line.trim_prefix("Hester built the ").split(". ")[0].trim_suffix(".")
+		m = building.search(line)
+		if m:
+			var name := m.get_string(1)
 			var key := ""
 			for b in Town.BUILDINGS:
 				if Town.BUILDINGS[b]["name"] == name:
 					key = b
+			var first := {}
+			if m.get_string(2) != "":
+				var kind := _troop_kind(int(m.get_string(2)), m.get_string(3))
+				if kind != "":
+					first[kind] = int(m.get_string(2))
+				else:
+					key = ""
 			if key != "":
-				built.append({"kind": "built", "key": key, "name": name})
+				var entry := {"kind": "built", "key": key, "name": name}
+				if not first.is_empty():
+					entry["troops"] = first
+				built.append(entry)
 				continue
 		m = hire.search(line)
 		if m:
 			var count := int(m.get_string(1))
-			var kind := ""
-			for k in Creatures.TYPES:
-				if Creatures.group_text(k, count) == "%d %s" % [count, m.get_string(2)]:
-					kind = k
+			var kind := _troop_kind(count, m.get_string(2))
 			if kind != "":
 				hired[kind] = int(hired.get(kind, 0)) + count
 				continue
@@ -169,7 +163,40 @@ static func items(news: Array, growth: Dictionary) -> Array:
 		out.append({"kind": "text", "text": line})
 	return out
 
+## Adds {"kind": "spent", "amount": n} after the gold entry when Hester
+## spent gold in the night, so the report says why the counter rises less
+## than the income, or goes down. `before` and `after` are the gold before
+## and after the night.
+static func add_spending(report: Array, before: int, after: int) -> void:
+	var came := 0
+	var at := 0
+	for i in report.size():
+		if report[i]["kind"] == "gold":
+			came = int(report[i]["amount"])
+			at = i + 1
+	var spent := before + came - after
+	if spent > 0:
+		report.insert(at, {"kind": "spent", "amount": spent})
+
+## `n` with commas between groups of three digits, as the gold counter shows it.
+static func _grouped(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return s + out
+
+## The creature type that `Creatures.group_text()` names as `count` and
+## `name`, such as 6 and "Briar Scouts", or "" if none does.
+static func _troop_kind(count: int, name: String) -> String:
+	for k in Creatures.TYPES:
+		if Creatures.group_text(k, count) == "%d %s" % [count, name]:
+			return k
+	return ""
+
 func _ready() -> void:
+	_opened_ms = Time.get_ticks_msec()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var centre := CenterContainer.new()
@@ -212,17 +239,36 @@ func _build_report() -> VBoxContainer:
 	groups.alignment = FlowContainer.ALIGNMENT_CENTER
 	groups.add_theme_constant_override("h_separation", 34)
 	groups.add_theme_constant_override("v_separation", 12)
+	var gold_row: HBoxContainer
 	for e in entries:
 		match e["kind"]:
 			"gold":
-				var row := UI.hbox(12)
-				row.alignment = BoxContainer.ALIGNMENT_CENTER
+				gold_row = UI.hbox(12)
+				gold_row.alignment = BoxContainer.ALIGNMENT_CENTER
 				_coin = Icon.new("coin", 46.0)
-				row.add_child(_coin)
-				var amount := UI.label("+%d" % int(e["amount"]), 36, UI.GOLD)
+				gold_row.add_child(_coin)
+				var amount := UI.label("+%s" % _grouped(int(e["amount"])), 36, UI.GOLD)
 				amount.add_theme_font_override("font", UI.typeface(UI.DISPLAY, 700))
-				row.add_child(amount)
-				box.add_child(row)
+				gold_row.add_child(amount)
+				box.add_child(gold_row)
+			"spent":
+				# What Hester spent sits beside the income, as a coin with a minus.
+				if gold_row == null:
+					gold_row = UI.hbox(12)
+					gold_row.alignment = BoxContainer.ALIGNMENT_CENTER
+					box.add_child(gold_row)
+				var gap := Control.new()
+				gap.custom_minimum_size.x = 22
+				gold_row.add_child(gap)
+				var spent_coin := Icon.new("coin", 34.0)
+				spent_coin.modulate = Color(1, 1, 1, 0.75)
+				spent_coin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				gold_row.add_child(spent_coin)
+				var minus := UI.label("−%s" % _grouped(int(e["amount"])), 30, SPENT)
+				minus.name = "Spent"
+				minus.add_theme_font_override("font", UI.typeface(UI.DISPLAY, 700))
+				minus.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				gold_row.add_child(minus)
 			"recruits":
 				groups.add_child(_group("New recruits", _tiles(e["troops"])))
 			"hired":
@@ -234,7 +280,15 @@ func _build_report() -> VBoxContainer:
 				var name := UI.label(String(e["name"]), 18, UI.INK)
 				name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				col.add_child(name)
-				groups.add_child(_group("Hester built", col))
+				var content: Control = col
+				# A new dwelling's first recruits stand beside it.
+				if not e.get("troops", {}).is_empty():
+					content = UI.hbox(12)
+					content.add_child(col)
+					var tiles := _tiles(e["troops"])
+					tiles.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+					content.add_child(tiles)
+				groups.add_child(_group("Hester built", content))
 	if groups.get_child_count() > 0:
 		box.add_child(groups)
 	else:
@@ -319,7 +373,7 @@ func progress() -> float:
 
 func _gui_input(event: InputEvent) -> void:
 	accept_event()
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.pressed and Time.get_ticks_msec() - _opened_ms >= TAP_DELAY_MS:
 		finish()
 
 ## How visible the title and the report are, from 0 to 1.

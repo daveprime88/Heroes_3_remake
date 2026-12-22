@@ -38,8 +38,12 @@ const FRAME_DARK := Color(0.3, 0.19, 0.08)
 ## A walk that passes this close to a candle with an unseen memory names the
 ## candle once on the hint line, in tiles each way.
 const CANDLE_NOTICE := 2
-## Map taps wait this long after the change of day ends, in milliseconds.
+## Taps on the map and the sidebar wait this long after the change of day
+## ends, in milliseconds. `_tap_shield` takes them meanwhile.
 const TAP_GRACE_MS := 350
+var _tap_shield: Control
+## The lanterns that the map showed lit when the sidebar last refreshed.
+var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
 const COIN_FLIGHT := 0.6
 const COIN_GAP := 0.07
@@ -330,6 +334,9 @@ func _build_sidebar() -> void:
 	_action_text = UI.label("", 16, UI.INK, true)
 	_action_text.custom_minimum_size.x = 0
 	_action_text.max_lines_visible = 2
+	# A line cut at two lines ends with an ellipsis, so nothing looks complete
+	# that is not.
+	_action_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	acol.add_child(_action_text)
 	var arow := UI.hbox(6)
 	_action_btn = UI.button("", _on_action)
@@ -493,6 +500,10 @@ func _process(delta: float) -> void:
 	# checks the treasury itself.
 	if not Game.state.is_empty() and _gold_last >= 0 and int(Game.state["gold"]) != _gold_last and not day_changing():
 		_refresh()
+	# The sidebar follows the lanterns that the map shows lit.
+	if not Game.state.is_empty() and map.lanterns_shown() != _lanterns_seen:
+		_lanterns_seen = map.lanterns_shown()
+		_refresh()
 	_since_side += delta
 	_glow_town(_since_side >= 0.033)
 	if _since_side < 0.033:
@@ -544,6 +555,10 @@ func _refresh() -> void:
 	var day := int(Game.state["day"])
 	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
 	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200
+	# The market lantern reopens the market. Its gold shows once the map shows
+	# the lantern lit, so the sidebar does not give the lantern moment away.
+	if map.lanterns_shown() < 1 and Game.state["town"]["built"].has("market"):
+		income -= int(Town.BUILDINGS["market"].get("income", 0))
 	_refresh_gold()
 	var to_week := 7 - ((day - 1) % 7)
 	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
@@ -760,6 +775,7 @@ func _rest(short: bool = false) -> String:
 	Sound.sfx("turn")
 	var mp_before := int(Game.state["hero"]["mp"])
 	var growth := Town.weekly_growth(Game.state["town"])
+	var gold_before := int(Game.state["gold"])
 	if day_change_scale > 0.0:
 		_moves_shown = mp_before
 		_night = true
@@ -768,7 +784,7 @@ func _rest(short: bool = false) -> String:
 		_gold_from = _screen_at(World.TOWN)
 	var news := Game.end_day()
 	day_ended.emit(news)
-	_show_day_change(news, growth, short)
+	_show_day_change(news, growth, short, gold_before)
 	return Journey.news_summary(news, int(Game.state["day"]))
 
 # --- Change of day -------------------------------------------------------------
@@ -777,16 +793,23 @@ func _rest(short: bool = false) -> String:
 func day_changing() -> bool:
 	return _day_change != null and is_instance_valid(_day_change) and not _day_change.is_over()
 
-## Android Back waits while the day changes, so it cannot open the menu over it.
+## Android Back ends the change of day, as a tap does. It opens no menu
+## during the change or the short pause after it, so a Back that Android
+## delivers twice cannot open the menu either.
 func handle_back() -> bool:
-	return day_changing()
+	if day_changing():
+		_day_change.finish()
+		return true
+	return _tap_shield != null and is_instance_valid(_tap_shield) and not _tap_shield.is_queued_for_deletion()
 
-func _show_day_change(news: Array, growth: Dictionary, short: bool) -> void:
+func _show_day_change(news: Array, growth: Dictionary, short: bool, gold_before: int) -> void:
 	if day_change_scale <= 0.0:
 		return
 	var day := int(Game.state["day"])
 	var dc: Control = DayChange.new()
-	dc.setup(day, DayChange.items(news, growth), (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
+	var report := DayChange.items(news, growth)
+	DayChange.add_spending(report, gold_before, int(Game.state["gold"]))
+	dc.setup(day, report, (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
 	dc.morning.connect(_fill_moves)
 	dc.morning.connect(_morning_gold)
 	dc.finished.connect(_on_day_changed)
@@ -829,9 +852,28 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
-	# A double tap that skips the night must not walk with its second tap.
+	# A double tap that skips the night must not walk with its second tap, or
+	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
+	_shield_taps()
 	_refresh()
+
+## Covers the screen with a clear panel that takes every press for
+## TAP_GRACE_MS, and then goes.
+func _shield_taps() -> void:
+	if _tap_shield != null and is_instance_valid(_tap_shield):
+		_tap_shield.queue_free()
+	_tap_shield = Control.new()
+	_tap_shield.name = "TapShield"
+	_tap_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tap_shield.mouse_filter = Control.MOUSE_FILTER_STOP
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.autostart = true
+	timer.wait_time = TAP_GRACE_MS / 1000.0
+	timer.timeout.connect(_tap_shield.queue_free)
+	_tap_shield.add_child(timer)
+	add_child(_tap_shield)
 
 ## Returns once the change of day has ended, or at once when none shows.
 func _day_changed() -> void:
@@ -894,11 +936,31 @@ func _update_action() -> void:
 			var troops := Journey.callable_troops(Game.state)
 			if not troops.is_empty():
 				show = true
-				_action_text.text = "New troops at %s: %s." % [here, Journey.troops_text(troops)]
+				_action_text.text = call_text(here, troops)
 				_action_btn.text = "Call them to the army"
 				_action_btn.set_meta("kind", "call")
 				_cancel_btn.visible = false
 	_action.visible = show
+
+## The troop call for the action box, in at most two lines: every kind with
+## its count, or as many kinds as fit and "and N more kinds".
+func call_text(place: String, troops: Dictionary) -> String:
+	var parts: Array = Journey.troops_text(troops).split(", ")
+	var font := _action_text.get_theme_font("font")
+	var px := _action_text.get_theme_font_size("font_size")
+	var width := _action_text.size.x
+	for k in range(parts.size(), 0, -1):
+		var rest := parts.size() - k
+		var text := "New troops at %s: %s" % [place, ", ".join(parts.slice(0, k))]
+		if rest > 0:
+			text += " and %d more %s" % [rest, "kind" if rest == 1 else "kinds"]
+		text += "."
+		if width <= 0.0 or k == 1:
+			return text
+		var h := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, width, px).y
+		if h <= font.get_height(px) * 2.0 + 1.0:
+			return text
+	return ""
 
 ## The hero's spells by name, or their number when the names do not fit. The
 ## hero sheet lists them all.
@@ -1343,15 +1405,21 @@ func candle_near(cell: Vector2i) -> String:
 			return o["id"]
 	return ""
 
-## Names the candle `id` on the hint line once. Returns false when there is
-## no candle to name.
+## Names the candle `id` on the hint line once. A candle that the walk
+## passed early, and that is now far from the hero, is one the hero passed.
+## Returns false when there is no candle to name.
 func _name_candle(summary: String, id: String) -> bool:
 	if id == "" or Game.hint_shown("near_" + id):
 		return false
 	Game.mark_hint("near_" + id)
 	var house: String = World.FAMILIES.get(id, {}).get("house", "")
 	var where := (" on the %s steps" % house) if house != "" else ""
-	_say(summary, "A blue candle burns%s, close by. Tap it to see a memory." % where)
+	var p: Vector2i = World.object_by_id(id)["pos"]
+	var hero := Game.hero_pos()
+	if absi(p.x - hero.x) <= CANDLE_NOTICE and absi(p.y - hero.y) <= CANDLE_NOTICE:
+		_say(summary, "A blue candle burns%s, close by. Tap it to see a memory." % where)
+	else:
+		_say(summary, "You passed a blue candle%s. Tap it to see a memory." % where)
 	return true
 
 ## The number of candle memories seen, of all the candles on the map.
@@ -1371,13 +1439,18 @@ func memories_seen() -> Vector2i:
 ## the rest.
 const TRACKER_SPLIT := 0.48
 
+## The lanterns that the tracker shows lit: those that the map shows lit, so
+## a lantern moment lights the new lantern on the map first.
+func tracker_lit() -> int:
+	return map.lanterns_shown()
+
 func _draw_tracker() -> void:
 	if Game.state.is_empty():
 		return
 	var w := _tracker.size.x
 	var h := _tracker.size.y
 	var split := w * TRACKER_SPLIT
-	var lit := int(Game.state["lanterns"])
+	var lit := tracker_lit()
 	var lw := split / 3.0
 	for i in range(3):
 		_draw_lantern_icon(Vector2(lw * (i + 0.5), h / 2.0), h, i < lit)

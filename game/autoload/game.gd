@@ -890,7 +890,7 @@ func objective() -> Dictionary:
 		return {"text": "Reach the mill in the north-east and light the second lantern.", "pos": Vector2i(21, 2)}
 	if not flag("ferryman"):
 		return {"text": "Cross the tide road to the harbour. Find Old Callum at his boat.", "pos": Vector2i(32, 15)}
-	return {"text": "Defend the moths at the end of the breakwater. Light the last lantern.", "pos": Vector2i(35, 6)}
+	return {"text": "Defend the Lantern Moths at the end of the breakwater. Light the last lantern.", "pos": Vector2i(35, 6)}
 
 # --- Interactions --------------------------------------------------------
 

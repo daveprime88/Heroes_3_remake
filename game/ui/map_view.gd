@@ -516,6 +516,11 @@ func _in_view(r: Rect2) -> bool:
 func _lanterns() -> int:
 	return moment_lit if moment_lit >= 0 else int(Game.state["lanterns"])
 
+## The number of lanterns the map shows lit. While a lantern moment shows the
+## new lantern dark, it is one less than the save holds.
+func lanterns_shown() -> int:
+	return _lanterns()
+
 ## Objects on explored tiles in view, back to front. Objects under the fog
 ## are never drawn, so the map does not reveal unknown enemies.
 func _objects_to_draw(v: Rect2i) -> Array:
@@ -533,10 +538,12 @@ var draw_usec := 0
 func _draw() -> void:
 	var t0 := Time.get_ticks_usec()
 	var v := _view_tiles()
-	_draw_reach()
-	_draw_starfog(v)
 	_draw_bridge()
 	_draw_causeway()
+	# The reach line shows on the bridge and the causeway, where a walk can
+	# end, and stays under the starry fog.
+	_draw_reach()
+	_draw_starfog(v)
 	_draw_market()
 	_draw_buildings()
 	_draw_harbour_boats()

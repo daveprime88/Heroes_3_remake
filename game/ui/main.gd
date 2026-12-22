@@ -183,6 +183,14 @@ func _continue() -> void:
 			show_ending()
 		return
 	show_adventure()
+	# A victory scene that was pending plays its lantern moment again first,
+	# so a stop on the result or during the moment still shows the lighting.
+	if pending.begins_with("lantern") and pending.ends_with("_after"):
+		var key := pending
+		if key == "lantern1_after" or key == "lantern2_after":
+			Sound.sfx("lantern")
+		_lantern_moment(key, func(): story(key, _follow_up(key)))
+		return
 	# All three lanterns are lit, but no ending was chosen: ask again.
 	if pending == "" and int(Game.state["lanterns"]) >= 3:
 		pending = "lantern3_after"
@@ -331,10 +339,8 @@ func _confirm_guard(o: Dictionary) -> void:
 	for a in o["army"]:
 		row.add_child(UI.troop_icon(a["type"], 72))
 	col.add_child(row)
-	var lead: Dictionary = o["army"][0]
-	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
-		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
+		UI.strength_word(o["army"]).to_lower(), _kinds_text(o["army"])], 20, UI.INK, true))
 	# The first panel says what Not yet does, where the player is looking.
 	if not Game.hint_shown("guard"):
 		Game.mark_hint("guard")
@@ -365,6 +371,19 @@ func _confirm_guard(o: Dictionary) -> void:
 	h["ov"] = UI.overlay(UI.panel(col))
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## Every kind of creature in `army`, such as "reed drakes, coal sprites and
+## dusk moths", so the size word covers the whole army and not the first kind.
+static func _kinds_text(army: Array) -> String:
+	var names: Array[String] = []
+	for a in army:
+		var n := Creatures.group_name(a["type"], int(a["count"])).to_lower()
+		if not n in names:
+			names.append(n)
+	if names.size() == 1:
+		return names[0]
+	var last: String = names.pop_back()
+	return ", ".join(names) + " and " + last
 
 func _candle(id: String) -> void:
 	var o := World.object_by_id(id)
@@ -419,8 +438,9 @@ func story(key: String, after: Callable = Callable()) -> void:
 			if effect.begins_with("home:"):
 				_home_result(effect.substr(5))
 		if World.SCENE_FINDS.has(key) and is_instance_valid(adventure):
+			# The find shows once no level-up covers the map.
 			var a: Dictionary = Progression.ARTIFACTS[World.SCENE_FINDS[key]]
-			adventure.toast("Found the %s: %s" % [a["name"], a["text"]])
+			_find_toast = "Found the %s: %s" % [a["name"], a["text"]]
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())
@@ -442,11 +462,12 @@ func _pages(pages: Array, cb: Callable) -> void:
 	add_child(d)
 
 func _check_level() -> void:
-	if Game.state.is_empty() or Progression.pending_levels(Game.state) <= 0:
+	if Game.state.is_empty():
 		return
 	# The last victory can award more than one level. Leave the homecoming
 	# visible and let the player claim each upgrade from the ending.
-	if int(Game.state["lanterns"]) >= 3 or Game.state["ending"] != "":
+	if Progression.pending_levels(Game.state) <= 0 or int(Game.state["lanterns"]) >= 3 or Game.state["ending"] != "":
+		_show_find()
 		return
 	# A dialogue that just finished is still a child until the end of the frame.
 	for c in get_children():
@@ -455,6 +476,15 @@ func _check_level() -> void:
 		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
 			return
 	show_levelup()
+
+## Shows what the last scene found, such as the Tide Compass, as a toast.
+## It waits until the level-ups are chosen, so the player can read it.
+var _find_toast := ""
+
+func _show_find() -> void:
+	if _find_toast != "" and adventure != null and is_instance_valid(adventure):
+		adventure.toast(_find_toast)
+	_find_toast = ""
 
 func show_levelup() -> void:
 	var home: bool = Game.state["ending"] != ""
@@ -489,6 +519,21 @@ func show_levelup() -> void:
 	if home:
 		h["ov"].set_meta("closable", true)
 		col.add_child(UI.button("Decide later", h["ov"].queue_free))
+	# The cards can open under the finger that closed a scene. Their buttons
+	# take a tap only after the same delay as a story choice.
+	var buttons := col.find_children("*", "Button", true, false)
+	for b in buttons:
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The timer is a child of the overlay, so it never fires after it goes.
+	var gate := Timer.new()
+	gate.one_shot = true
+	gate.wait_time = Dialogue.CHOICE_DELAY_MS / 1000.0
+	gate.autostart = true
+	gate.timeout.connect(func():
+		for b in buttons:
+			if is_instance_valid(b):
+				b.mouse_filter = Control.MOUSE_FILTER_STOP)
+	col.add_child(gate)
 	add_child(h["ov"])
 	Sound.sfx("level")
 

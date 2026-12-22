@@ -511,3 +511,31 @@ func test_settings_switches_share_one_on_style() -> void:
 		check(b.get_theme_stylebox("hover_pressed") == b.get_theme_stylebox("pressed"), "%s: on looks the same under the finger" % b.text)
 	game.get_tree().root.remove_child(holder)
 	holder.free()
+
+## A hint counts as shown only when the save says true. A damaged value, such
+## as null or "yes", loads and shows the hint again, without a script error.
+func test_a_damaged_hint_value_counts_as_not_shown() -> void:
+	game.new_game("guardian", 50)
+	for bad in [null, "yes", 1, {}]:
+		game.state["hints"] = {"town": bad}
+		eq(game._check_state(game.state), "", "a save with the hint value %s loads" % [bad])
+		check(not game.hint_shown("town"), "the hint value %s counts as not shown" % [bad])
+	game.state["hints"] = {"town": true}
+	check(game.hint_shown("town"), "true counts as shown")
+	game.state["hints"] = {"town": null}
+	game.mark_hint("town")
+	check(game.hint_shown("town"), "marking a damaged hint records it")
+
+## A save from before hints existed has no hint state. On the first day with
+## no lantern lit, every hint is still to come. Later, every hint counts as
+## shown, so the player is not taught the map again.
+func test_old_saves_without_hints_skip_hints_after_the_first_day() -> void:
+	for c in [[1, 0, false], [2, 0, true], [1, 1, true], [5, 2, true]]:
+		game.new_game("spellcaster", 51)
+		game.state.erase("hints")
+		game.state["day"] = c[0]
+		game.state["lanterns"] = c[1]
+		for k in ["move", "town", "town_opened", "end_day", "guard"]:
+			eq(game.hint_shown(k), c[2], "the %s hint on day %d with %d lanterns" % [k, c[0], c[1]])
+		game.mark_hint("town")
+		eq(game.state.has("hints"), not c[2], "a hint is recorded on day %d with %d lanterns" % [c[0], c[1]])

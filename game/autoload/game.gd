@@ -437,10 +437,17 @@ func set_flag(name: String) -> void:
 
 # --- Hints ---------------------------------------------------------------
 
-## True if the map has given the hint `key`. Saves from before hints existed
-## have no "hints" key, so every hint is still to come.
+## True if the map has given the hint `key`. Only the value true counts, so a
+## damaged hint value shows the hint again. Saves from before hints existed
+## have no "hints" key. In such a save, a player who has ended a day or lit a
+## lantern knows the map, so every hint counts as shown. Otherwise every hint
+## is still to come.
 func hint_shown(key: String) -> bool:
-	return state.get("hints", {}).get(key, false)
+	var hints = state.get("hints")
+	if not hints is Dictionary:
+		return not state.is_empty() and (int(state.get("day", 1)) > 1 or int(state.get("lanterns", 0)) > 0)
+	var v = hints.get(key, false)
+	return v is bool and v
 
 ## Records that the map gave the hint `key`, so it never shows again.
 func mark_hint(key: String) -> void:

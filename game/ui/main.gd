@@ -332,6 +332,10 @@ func _confirm_guard(o: Dictionary) -> void:
 	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
 		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
+	# The first panel says what Not yet does, where the player is looking.
+	if not Game.hint_shown("guard"):
+		Game.mark_hint("guard")
+		col.add_child(UI.label(Adventure.HINTS["guard"], 20, UI.GOLD, true))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -497,8 +501,10 @@ func show_levelup() -> void:
 # --- Town ----------------------------------------------------------------
 
 func show_town(at_town: bool, at_post: bool = false) -> void:
-	# The Town button stops glowing once the player has seen the town.
-	Game.mark_hint("town_opened")
+	# The Town button stops glowing once the player has seen the town. A signal
+	# post opens on the troops, so it does not count.
+	if at_town or not at_post:
+		Game.mark_hint("town_opened")
 	if at_town:
 		# Resting in town restores mana.
 		Game.state["hero"]["mana"] = Game.stats()["max_mana"]

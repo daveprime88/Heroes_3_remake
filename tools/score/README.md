@@ -36,7 +36,7 @@ Each asset has a Godot `.import` file. The music imports with `loop=true`. The t
 
 ## The town tracks
 
-The town has three tracks, and the number of lit lanterns chooses one. `town.ogg` plays while no lantern is lit. `town_2.ogg` plays when one lantern is lit and the market is open again. `town_3.ogg` plays when two or three lanterns are lit. All three are in F major and 3/4 and start their tunes with the motif as F C D. The flutter returns as C B C A in `town_2` and as D C B C A over a G/F chord in `town_3`. They are mastered to the same -19 LUFS, so one level trim fits all three. The two new tracks import with `loop=true` and `loop_offset=0.0`, like the other scene tracks.
+The town has three tracks, and the day chooses one. `town.ogg` plays on days 1, 4 and 7, `town_2.ogg` on days 2 and 5, and `town_3.ogg` on days 3 and 6. A game lasts about seven days, so each track gets two or three days. All three are in F major and 3/4 and start their tunes with the motif as F C D. The flutter returns as C B C A in `town_2` and as D C B C A over a G/F chord in `town_3`. They are mastered to the same -19 LUFS, so one level trim fits all three. The two new tracks import with `loop=true` and `loop_offset=0.0`, like the other scene tracks.
 
 In both new tracks the strings carry the tune from start to end. The woodwinds and horns double the strings, fill the harmony or answer for one or two beats at the ends of phrases, and the harp only plays one sweep in `town_2` and soft arpeggios and one sweep in `town_3`. The first violins use a solo layer 4 dB quieter than `SECTION_LAYERS` and a low-pass at 5 kHz, which keeps the top soft on a phone speaker. A few held notes in the last bar of each track last past the end of the score. The loop folding then sounds them on into bar 1, which does not start them again, so the level stays even across the loop point.
 
@@ -48,7 +48,7 @@ The opening and the loop are mixed separately, and `engine.join_opening` joins t
 
 ## The map tracks
 
-Each map track belongs to one part of the map, and the game's music code chooses the track for the area that the hero is in. All three tracks are in 6/8 and use the lantern motif, so they sound like one family. Each is normalised to -18.5 LUFS, so one level trim in `game/autoload/sound.gd` fits all three. Like the other scene tracks, both new tracks loop from `loop_offset=0.0`.
+Each map track belongs to one part of the map, and the game's music code chooses the track for the area that the hero is in. When the hero crosses into a new area, the two tracks crossfade over 2.5 s at equal power. A map or town track that comes back after a town visit or a battle plays on from where it stopped, so the player does not hear its opening again and again. All three tracks are in 6/8 and use the lantern motif, so they sound like one family. Each is normalised to -18.5 LUFS, so one level trim in `game/autoload/sound.gd` fits all three. Like the other scene tracks, both new tracks loop from `loop_offset=0.0`.
 
 | Track | Where it plays | Character |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ In the two new tracks, woodwinds and horns only double the strings or answer for
 
 ## The battle tracks
 
-The battle music follows the battlefield. `battle.ogg`, "Storm at the Breakwater", plays on the shore. `battle_2.ogg` plays in the forest glade, where the first and easiest fights happen. `battle_3.ogg` plays in the market square.
+The battle music follows the battlefield, which `game/ui/battle_screen.gd` chooses from the fight. `battle.ogg`, "Storm at the Breakwater", plays on the shore: the breakwater lantern and the squall in the harbour. `battle_2.ogg` plays in the forest glade, where the first and easiest fight happens, and on the meadows: the bridge sentries, the drakes on the mill road, the dusk moths and the mill lantern. `battle_3.ogg` plays in the market square, at the market lantern.
 
 The three tracks share the battle key and metre: D minor, or D dorian for the glade, in 4/4. Each one plays the lantern motif. The glade uses the motif as first written, D A B, so its major sixth sounds alert and not grim. The square uses the minor form, D A B flat, in a dotted rhythm, and adds E flat over a D pedal for tension. Each track is mastered to -17 LUFS, like the storm, so one level trim in `sound.gd` fits all three.
 

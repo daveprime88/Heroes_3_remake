@@ -57,6 +57,8 @@ LOOPS = MUSIC + ENDINGS
 # game/autoload/sound.gd with the mode's first track.
 FAMILIES = {
     "map": ["map_2", "map_3"],
+    "town": ["town_2", "town_3"],
+    "battle": ["battle_2", "battle_3"],
 }
 
 

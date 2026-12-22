@@ -4,7 +4,7 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ## Resume here
 
-**22 December 2026, Brisbane.** The fifth backup branch, `backup/05-harbour-and-journey`, preserves the integrated campaign at `b2d37b6`. Continue on `agent/three-lanterns-build`. The next milestone is to finish both stories on the emulator, check the new controls with simulated cutouts and package a tested release.
+**22 December 2026, Brisbane.** Version 0.3.1 (Android version code 4) is on `agent/three-lanterns-build` at `f4517e6`. The backup branch `backup/08-orchestral-score-and-fixes` preserves it. `backup/07-help-after-defeat` preserves `f374ef1`, the last commit of version 0.2.0. Claude took over coordination from Codex on this date. The next milestone is a test on a real phone and David's verdict on the new sound.
 
 1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
 2. Check which work below still has an active owner before editing.
@@ -17,17 +17,34 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 | --- | --- | --- |
 | 1. Reference review | Complete | The [offline comparison viewer](tools/reference.html) passed checks for 16 images and 19 video bookmarks. See the capture index below. |
 | 2. Campaign design | Agreed direction | David confirmed the device, story, controls and rules below. The title, character names and encounters are working designs. |
-| 3. Game rules | Playable | All 139 tests passed, including story recovery, battle orders, the garrison and sound. Run `game/tests/run.sh` from the repository root. |
-| 4. Android packaging | Verified on emulator | The signed APK passed 14 checks and opened in airplane mode. The Pixel 6a profile uses OpenGL ES. Vulkan produced a black screen. See [Android builds](tools/android-README.md). |
-| 5. Art and controls | Playable | The town shows lit houses, buildings and Hester’s spending forecast. The new minimap, hero sheet and Camp and walk on control work together. Check cutouts next. |
-| 6. First adventure | In playtest | Thea travelled with Odile and won the mill battle on day five. Continue recovered an interrupted lantern scene. Check the last victory and both endings. |
-| 7. Desktop | Packages verified | Both Mac architectures passed the headless startup and shutdown check. The Windows archive passed static checks. A Windows playtest is outstanding. See [Desktop builds](tools/desktop-README.md). |
+| 3. Game rules | Playable | All 295 tests passed at `f4517e6`. Run `game/tests/run.sh` from the repository root. A code review found 32 confirmed defects. 28 are fixed, each with a test. A second review of those fixes found 3 regressions, all fixed. |
+| 4. Android packaging | Verified on emulator | `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-4.apk` and all 14 checks passed. It installed over version code 3, drew the title and opened the save with Continue. The emulator needs `-no-window -gpu swangle`. No real phone has run the game. See [Android builds](tools/android-README.md). |
+| 5. Art and controls | Playable | Both landscape directions keep every control clear of a simulated hole or tall cutout. |
+| 6. First adventure | Played to both endings on the emulator | Wren with Bram reached the beacon ending on version 0.2.0 in 8 days and 7 battles. Thea with Odile reached the flotilla ending on version 0.3.0 in 6 days and 4 battles with no defeat. See [the playtest record](docs/PLAYTEST.md). |
+| 7. Desktop | Packages verified | `tools/desktop-build.sh --ref HEAD` built the 0.3.1 archives in `build/desktop/` and all 17 checks passed. The Mac app passed its start-up check on Apple Silicon and under Rosetta. Nobody has run the Windows build. See [Desktop builds](tools/desktop-README.md). |
+| 8. Sound | Awaiting David | David asked for a more orchestral score and for quieter, softer effects. Both are in version 0.3.1. No agent can hear audio. David compares the old and new sound in `build/feedback/Sounds.html` and in the clips `build/feedback/*-0.3.mp4`. |
 
 ### Work in progress
 
-The original campaign thread finished. Its story and resume changes are in commit 9f1ba87. The follow-up work on the score, town and travel is in Git too. No temporary patch from that thread is needed to recover the game.
+Nobody owns uncommitted work. Two finished worktree branches, `agent/audio-music` and `agent/audio-effects`, are already cherry-picked onto the build branch.
 
-The next integration covers clearer attack feedback, map routing and save recovery. Keep the private build key outside Git. The coordinator is testing the new homecoming art, typography and touch controls on the emulator. See [the playtest record](docs/PLAYTEST.md).
+Open defects and limits:
+
+- The game closes when the Android font size or a display cutout overlay changes while it runs. Continue restores the progress. Godot cannot survive the activity restart, and the export template's manifest omits `fontScale` from `configChanges`. A fix needs a Gradle build or a patched manifest, so it waits until after Christmas.
+- A planned journey on the map is forgotten when the app restarts. The hero and the goal are kept. A fix needs a new save key.
+- Android Back does nothing on the defeat panel. The panel's own buttons work. This follows the rule that Back never makes or skips a decision.
+- On the emulator, the map appears 4 to 6 seconds after Continue on a battle result. The button reads "Returning to the map…" at once. The emulator renders in software, so time this on a phone before changing code.
+- Tap and footstep now sit about 21 dB under the music in a capture from the emulator. They may be inaudible on a phone speaker while the music is loud. The Effects slider raises them.
+- A battle saved mid-fight by version 0.3.0 replays under the older Glimmer rule in 0.3.1. Version 0.3.0 ran only on the emulator.
+- A player who never visits the town and declines help after each defeat can stall at the mill or the breakwater. Of 96 such simulated runs, 18 gave up. Every simulated style that hires, uses the steward or accepts help reached the ending.
+
+Decisions that David has not seen yet:
+
+- A counter-strike no longer uses up the Glimmer mark (`f018bf4`). This matches the spell text.
+- A lantern scene now ends on Fight or Not yet (`4b146cf`). Both buttons wait 0.6 s before they take a tap (`b2c1ac5`).
+- A second tap on Goal walks to the goal while the view still shows it (`e3c50a3`, `b8b48cd`).
+- Story choices ignore taps for 0.6 s after they appear, so a double tap on "Tap to continue" cannot pick one (`dfbc125`).
+- I assumed that the "dunking noises" are the tap, footstep, building and defend sounds. David has not confirmed this.
 
 ### Local recovery
 
@@ -167,7 +184,7 @@ The viewer passed a local Chrome test on macOS with all 19 video bookmarks, all 
 
 ## Coordination
 
-Use Claude Opus 5.5 for implementation and Claude Fable 5.2 on high effort for design decisions. Give each agent the relevant capture times and the latest decisions. Review the results against the actual media. The full-resolution battle opening resolves a thumbnail miscount and the audio confirms the importance of morale and luck.
+Use Claude Opus 5.5 for implementation, review and playtests. Claude Fable 5.2 coordinates and makes design decisions. OpenAI models were out of quota on 22 December. Give each agent the relevant capture times and the latest decisions. Review the results against the actual media. The full-resolution battle opening resolves a thumbnail miscount and the audio confirms the importance of morale and luck.
 
 Use short signed commits on a dedicated branch. Read the user's agent identity instructions before committing. Verify each signature and create local backup branches while remote access is unavailable. Keep source recordings, private keys and local transcripts out of Git.
 

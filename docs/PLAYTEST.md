@@ -67,3 +67,58 @@ I stopped the app in the mill dialogue. Continue replayed Odile's lines and open
 A manual purchase at the Briar Range showed the correct warning. It would use 680 gold from the reserve and leave 320. I backed out. A plan may use fewer troops by choice, but Saltmere has no sieges, so new games now send all spare troops by default. Repeat calls preserve any share the player sets aside.
 
 The desktop packager started the Mac app on Apple Silicon and under Rosetta with a silent audio driver. Both reported a ready title and closed with no leaked players. The Windows package passed static checks. I have yet to run it on Windows.
+
+## Wren to the beacon, and a code review
+
+An Opus agent played commit `f374ef1` (version 0.2.0) on the emulator with `-no-window` and a software renderer. It drove the game with Android Debug Bridge taps and read each screen from a screenshot. Its screenshots are outside Git.
+
+Wren travelled with Bram over the bridge and chose the permanent beacon. She reached the final painting on day 8 at level 6, after 7 battles. The agent lost the breakwater on purpose to see the help offer. The offer named 6 Briar Scouts and 8 Quay Guards for 1,020 gold and left 4,100. A double tap on "Hire and send" charged once. The retry won.
+
+| Check | What happened | Change |
+| --- | --- | --- |
+| Update | Installing over the earlier build kept the save. Continue opened the finished adventure. | None. |
+| Town defaults | Auto-build, Auto-hire and Auto-send all started off. Each switch changed the forecast by itself. | The Auto-hire switch jumped 56 units when turned on. The switches now stay in place. |
+| Story choices | A double tap on "Tap to continue" picked the bottom choice, "Not now", for a hearth. | Choices ignore taps for 0.6 s after they appear, and each choice applies once. |
+| Goal button | Its hint said "Tap it again to go", but a second tap did nothing. | A second tap walks the drawn way. |
+| Town scrolling | A swipe that started on a card did not scroll the page. | Cards pass the press to the scroll area. Nobody has tested the swipe on a touchscreen. |
+| After a battle | Continue took 4 to 6 seconds to show the map, with no sign of progress. | The button now reads "Returning to the map…" at once. The wait itself may come from the emulator's software renderer. Time it on a phone. |
+| Cutouts | With a hole or a tall cutout, in both landscape directions, a black band covered the cutout side and no control sat under it. | None. The corner overlay is untested. |
+| Interruptions | A force-stop in the middle of an attack and in the middle of a dialogue resumed at the same point. The attack resolved once. | None. |
+| System settings | Changing the Android font size, or the cutout overlay, closed the game. Continue restored day 6. | Open. See the handoff. |
+
+The agent estimated 25 to 35 minutes for a first playthrough. This is an estimate from 8 days, 7 battles and about 60 dialogue pages, not a measurement. It is above the 15 to 25 minute target.
+
+Pressing only Defend still won the mill, so a beginner may first meet the help offer at the breakwater.
+
+Five reviewers read the battle, saved state, town, map and screen code. A second agent tried to refute each finding with a script. 32 findings were confirmed and 28 are fixed, each with a test that failed first. The fixes with the most effect on play:
+
+- A save that names an unknown companion, ending, spell or skill is rejected instead of crashing the game.
+- A counter-strike no longer uses up the Glimmer mark, which the spell text reserves for the player's next attack.
+- New adventure asks before it replaces a finished adventure.
+- A lantern scene ends on Fight or Not yet, so a dialogue tap cannot start the battle.
+- The turn-order bar shows the next round at the end of a round.
+- Help after a defeat no longer buys troops that the "Keep in town" share would hold back.
+
+## Sound in version 0.3.0
+
+David asked for a more orchestral score, for effects about 20% quieter, and for softer "dunking noises". No agent can hear audio, so all of this was judged from notation and measurements.
+
+The six music tracks keep their themes, keys, lengths and loudness. Each now has between 16 and 21 parts, where it had 12 to 15: full string sections with a quiet solo layer under each, trumpets, trombones and tuba for the climaxes, bassoon, timpani rolls and cymbal swells. The map track has no heavy brass, because it plays longest. A reviewer agent measured the stems of the first version and found melodies covered by cellos, horns and percussion in 11 places. The revision gives each melody a margin of 2.5 to 4 dB over its accompaniment.
+
+Every effect and sting plays 1.94 dB lower, which is 0.8 times the amplitude. The tap, footstep, building and defend sounds lost their pitched body and now use soft filtered noise with a rounded attack. They fall a further 4 to 5 dB in the range a phone speaker plays. A walk on the map plays about 3 footsteps a second, where it played 10.
+
+David compares the two versions in `build/feedback/Sounds.html`, which `build/` keeps outside Git. Ask him whether tap and footstep are still audible on the phone, and whether they were the sounds he meant.
+
+## Thea to the flotilla on version 0.3.0
+
+A second Opus agent installed version code 3 over version code 2 on the emulator. The save survived, and New adventure asked before it replaced the finished adventure. Thea then travelled with Odile through the marsh and reached the flotilla ending on day 6 at level 5. She fought 4 battles and lost none.
+
+Eleven of the twelve fixes from the first playtest worked on the device. Double taps 12, 250 and 500 ms apart picked no story choice, and a tap one second after the choices appeared did pick one. The twelfth, the wait after a battle, changed only its label. The map still appeared 4.3 to 6.5 seconds after the tap. The emulator renders in software, so a phone may be faster.
+
+The agent captured the device audio to a file. The title, map, town and battle music each started and looped with no gap. With the music muted, 12 button taps had a median level of -47.9 dBFS and a peak of -25.8 dBFS. The music measured -26 to -30 dBFS. A walk of 10 tiles played 2 footsteps. Nobody has listened on a phone speaker.
+
+One new defect appeared. A double tap near the top edge of the dialogue box pressed Fight on the panel that the first tap opened. Version 0.3.1 makes both buttons wait 0.6 s.
+
+Two reviewers then checked the fix commits for side effects. One built 4,040 saves from four earlier builds, 2,704 of them in the middle of a battle. Every save loaded in version 0.3.0. The changed Glimmer rule made 467 of the mid-battle saves replay differently, and 8 changed their outcome. A battle now records its mark rule, and a battle saved by an earlier build replays under the rule it was played with. The other two regressions were on the map: Goal could walk after the player had looked elsewhere, and a hint named a hidden button. All three are fixed with tests.
+
+Version 0.3.1 installed over 0.3.0 on the emulator, drew the title and opened the save with Continue.

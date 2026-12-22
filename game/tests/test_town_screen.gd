@@ -214,6 +214,42 @@ func test_hero_swap_shows_its_effect_and_retrains_free() -> void:
 	eq(int(game.state["gold"]), gold, "free")
 	_close()
 
+## When the Lamp Study teaches a spell that Wren took at a level, the hero
+## page says where else the spell comes from and offers the other card as a
+## upgrade that loses nothing. The swap keeps the spell and costs no gold.
+func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_chosen_spell() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 60
+	game.state["hero"]["picks"] = [{"level": 2, "offers": ["defense", "spell:mend"], "pick": "spell:mend"}]
+	Town.restore(game.state["town"], "study")
+	var ts := _screen()
+	ts.show_page("hero")
+	var text := _all_text(ts)
+	check(text.contains("A spell you chose is now taught elsewhere too"), "the page points out the upgrade")
+	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
+	check(text.contains("You also know Mend from the Lamp Study, so you keep it. Swapping gains +1 Defence and loses nothing."), "the other card explains the swap")
+	check(text.contains("Army") and text.contains("Magic"), "each card names its kind")
+	var gold := int(game.state["gold"])
+	_button(ts, "Swap to this").pressed.emit()
+	eq(game.state["hero"]["picks"][0]["pick"], "defense", "pick swapped")
+	check("mend" in game.stats()["spells"], "Mend is still in the spellbook")
+	eq(int(game.state["gold"]), gold, "free")
+	check(not _all_text(ts).contains("A spell you chose is now taught elsewhere too"), "the hint goes once the swap is made")
+	_close()
+
+## A swap to a spell the hero already knows from a building gains nothing, so
+## the hero page explains why and shows no swap button for it.
+func test_hero_page_hides_a_swap_that_gains_nothing() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 60
+	game.state["hero"]["picks"] = [{"level": 2, "offers": ["attack", "spell:mend"], "pick": "attack"}]
+	Town.restore(game.state["town"], "study")
+	var ts := _screen()
+	ts.show_page("hero")
+	check(_all_text(ts).contains("You already know Mend from the Lamp Study. This swap would gain nothing."), "the card says why")
+	check(_button(ts, "Swap to this") == null, "no swap button")
+	_close()
+
 ## The painting stays the main view on both phones and the desktop: the steward
 ## panel covers about a third of the screen at most and leaves the sky clear,
 ## and the larger pages stay under half the width.

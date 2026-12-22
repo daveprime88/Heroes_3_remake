@@ -809,7 +809,9 @@ func _fill_hero(v: VBoxContainer) -> void:
 	var picks: Array = h["picks"]
 	v.add_child(_caption("Level-up choices · swap any time, for free"))
 	if picks.is_empty():
-		v.add_child(_text("Each new level offers two upgrades. Your choices appear here, and you can swap each one for the other option.", 17, UI.DIM))
+		v.add_child(_text("Each new level offers one magic upgrade and one army or travel upgrade. Your choices appear here, and you can swap each one for the other option.", 17, UI.DIM))
+	if not Progression.lossless_swaps(st).is_empty():
+		v.add_child(_text("A spell you chose is now taught elsewhere too. Swap that choice to gain an upgrade and keep the spell.", 17, UI.GOLD))
 	for i in range(picks.size()):
 		v.add_child(_pick_row(i, picks[i]))
 
@@ -856,6 +858,7 @@ func _spell_card(sp: String, power: int, known: bool) -> PanelContainer:
 func _pick_row(index: int, p: Dictionary) -> Control:
 	var box := UI.vbox(6)
 	box.add_child(UI.label("Level %d" % int(p["level"]), 17, UI.DIM))
+	var swap := Progression.swap_preview(Game.state, index)
 	var row := UI.hbox(8)
 	for o in p["offers"]:
 		var key: String = o
@@ -863,16 +866,18 @@ func _pick_row(index: int, p: Dictionary) -> Control:
 		var chosen: bool = p["pick"] == key
 		var col := UI.vbox(4)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_child(UI.label(Progression.lane_label(key), 16, UI.DIM))
 		col.add_child(_text(up["name"], 19, UI.GOLD if chosen else UI.INK))
 		col.add_child(_text(up["text"], 16, UI.INK if chosen else UI.DIM))
 		if chosen:
 			col.add_child(UI.label("Chosen", 16, UI.GREEN))
+			if not swap["pick_also_from"].is_empty():
+				col.add_child(_text("Also from %s." % " and ".join(swap["pick_also_from"]), 16, UI.BLUE))
+		elif swap["worth_it"]:
+			col.add_child(_text(swap["text"], 16, UI.GOLD if swap["no_loss"] else UI.BLUE))
+			col.add_child(UI.button("Swap to this", func(): retrain(index)))
 		else:
-			var changes := Forecast.retrain_changes(Game.state, index)
-			if not changes.is_empty():
-				col.add_child(_text("Swapping: " + ", ".join(changes), 16, UI.BLUE))
-			var b := UI.button("Swap to this", func(): retrain(index))
-			col.add_child(b)
+			col.add_child(_text(swap["text"], 16, UI.DIM))
 		var card := UI.panel(col, Color(0.16, 0.14, 0.1, 0.94) if chosen else Color(0.1, 0.12, 0.2, 0.92))
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if chosen:

@@ -93,31 +93,10 @@ static func hire_preview(state: Dictionary, respect_reserve: bool) -> Dictionary
 	var bought := Town.recruit_all(sim, respect_reserve)
 	return {"bought": bought, "cost": int(state["gold"]) - int(sim["gold"])}
 
-const STAT_NAMES := {
-	"attack": "Attack", "defense": "Defence", "power": "Power", "knowledge": "Knowledge",
-	"morale": "Morale", "luck": "Luck", "archery": "Archery", "max_mana": "Mana", "max_mp": "Movement",
-}
-
 ## What swapping the pick at level index `index` would change, as short
 ## phrases such as "+1 Morale" or "Learn Tailwind". Uses the real retrain.
 static func retrain_changes(state: Dictionary, index: int) -> Array:
-	var sim: Dictionary = state.duplicate(true)
-	var before := Progression.stats(sim)
-	if not Progression.retrain(sim, index):
-		return []
-	var after := Progression.stats(sim)
-	var out := []
-	for k in STAT_NAMES:
-		var d := int(after[k]) - int(before[k])
-		if d != 0:
-			out.append("%s%d %s" % ["+" if d > 0 else "", d, STAT_NAMES[k]])
-	for sp in after["spells"]:
-		if not sp in before["spells"]:
-			out.append("Learn " + Creatures.SPELLS[sp]["name"])
-	for sp in before["spells"]:
-		if not sp in after["spells"]:
-			out.append("Lose " + Creatures.SPELLS[sp]["name"])
-	return out
+	return Progression.swap_preview(state, index).get("changes", [])
 
 ## True when a family home is ready. The story writes `state["homes"]` with
 ## candle ids as keys. Any truthy value counts as ready.

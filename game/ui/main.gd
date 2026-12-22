@@ -136,7 +136,7 @@ func show_title() -> void:
 	lower.add_theme_color_override("font_color", Color("ffe3a0"))
 	logo.add_child(lower)
 	col.add_child(logo)
-	var sub := UI.prose("Saltmere’s harbour lights have gone dark. Each morning, a blue candle burns on a different doorstep.", 24)
+	var sub := UI.prose("Saltmere’s harbour lights have gone dark, and blue candles burn on empty doorsteps.", 24)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_color_override("font_shadow_color", Color.BLACK)
 	col.add_child(sub)
@@ -364,9 +364,7 @@ func _candle(id: String) -> void:
 	if Game.flag("memory_" + id):
 		story(o["memory"])
 		return
-	var page := {"who": "narrator", "text": "A blue candle burns on the empty steps. Its flame flickers, as if it remembers something.",
-		"choices": [{"text": "Cast Glimmer on the flame (free outside battle)", "effect": "glimmer"}, {"text": "Leave it", "effect": ""}]}
-	_pages([page], func(e):
+	_pages(World.pages("candle", Game.state), func(e):
 		if e == "glimmer":
 			Sound.sfx("spell")
 			var key := Game.glimmer_candle(id)
@@ -413,6 +411,9 @@ func story(key: String, after: Callable = Callable()) -> void:
 				Sound.sfx("pickup")
 			if effect.begins_with("home:"):
 				_home_result(effect.substr(5))
+		if World.SCENE_FINDS.has(key) and is_instance_valid(adventure):
+			var a: Dictionary = Progression.ARTIFACTS[World.SCENE_FINDS[key]]
+			adventure.toast("Found the %s: %s" % [a["name"], a["text"]])
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())

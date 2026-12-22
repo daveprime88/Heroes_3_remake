@@ -458,3 +458,69 @@ func test_a_quick_second_tap_picks_no_choice() -> void:
 	await _frames()
 	eq(picked[0], "ending_flotilla", "a tap after the choice is in view picks it")
 	_kill()
+
+func _fresh_main() -> void:
+	_kill()
+	main = Main.new()
+	main.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(main)
+	await _frames()
+
+func _labels_with(text: String) -> int:
+	var n := 0
+	for l in main.find_children("*", "Label", true, false):
+		if not l.is_queued_for_deletion() and l.text.contains(text):
+			n += 1
+	return n
+
+## New adventure after the ending asks first. It names the finished adventure
+## and any upgrades that were left for later, and Keep my game keeps them.
+func test_new_adventure_after_the_ending_asks_first() -> void:
+	_new_save("spellcaster", 33)
+	game.state["ending"] = "flotilla"
+	game.state["lanterns"] = 3
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.save()
+	var before := FileAccess.get_file_as_string(game.save_path)
+	await _fresh_main()
+	main._confirm_new()
+	await _frames()
+	var keep := _button_in(main, "Keep my game")
+	check(keep != null, "a finished adventure gets the confirmation")
+	check(_button_in(main, "Begin as") == null, "no hero choice before the player answers")
+	eq(_labels_with("This replaces your finished adventure: Thea, level 3, the flotilla ending. The 2 upgrades you have not chosen go too."), 1, "the summary")
+	if keep != null:
+		keep.pressed.emit()
+		await _frames()
+	eq(FileAccess.get_file_as_string(game.save_path), before, "the finished save after Keep my game")
+	_kill()
+
+## A damaged latest save with a good backup: New adventure reads the summary
+## without loading the game, so no recovery notice covers the question and
+## the files stay as they are. Continue then reports the damage once.
+func test_new_adventure_reads_a_damaged_save_without_a_notice() -> void:
+	_new_save("guardian", 34)
+	game.save()
+	game.state["day"] = 2
+	game.save()
+	var path := ProjectSettings.globalize_path(game.save_path)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("{\"version\": 1, \"se")
+	f.close()
+	game.state = {}
+	await _fresh_main()
+	main._confirm_new()
+	await _frames()
+	check(_button_in(main, "Keep my game") != null, "the question is shown")
+	eq(_labels_with("day 1,"), 1, "the summary comes from the backup")
+	eq(_labels_with(game.MSG_RECOVERED), 0, "recovery notices after New adventure")
+	check(not FileAccess.file_exists(path + ".corrupt"), "New adventure renames no file")
+	eq(game.state, {}, "New adventure loads no game")
+	_button_in(main, "Keep my game").pressed.emit()
+	await _frames()
+	main._continue()
+	await _frames()
+	eq(_labels_with(game.MSG_RECOVERED), 1, "recovery notices after Continue")
+	eq(int(game.state["day"]), 1, "Continue loads the backup")
+	_kill()
+	game.delete_save()

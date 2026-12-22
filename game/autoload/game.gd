@@ -203,6 +203,20 @@ func load_game() -> bool:
 		save_problem.emit(MSG_UNREADABLE)
 	return false
 
+## The game that `load_game` would load, or null if none would load. It reads
+## the files in the same order, but renames no file, emits no signal and
+## leaves `state` as it is.
+func peek_state():
+	if _unsaved_slot == save_path and _check_state(state) == "":
+		return state
+	var path := _slot_file()
+	for suffix in ["", TMP, BACKUP]:
+		if FileAccess.file_exists(path + suffix):
+			var data = _read_state(path + suffix)
+			if data != null:
+				return data
+	return null
+
 ## Deletes the save, its backup, any unfinished write and any damaged copies.
 func delete_save() -> void:
 	var path := _slot_file()

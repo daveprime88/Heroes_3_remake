@@ -195,16 +195,33 @@ func _follow_up(key: String) -> Callable:
 			return func(_e): start_battle(id)
 	return Callable()
 
-## A new adventure replaces the save, so the player confirms when one exists.
+## A new adventure replaces the save, so the player confirms when one exists,
+## a finished adventure included. The summary reads the save without loading
+## it, so a damaged latest save shows no recovery notice here.
 func _confirm_new() -> void:
-	if not Game.has_save() or not Game.load_game() or Game.state.get("ending", "") != "":
+	var saved = Game.peek_state() if Game.has_save() else null
+	if saved == null:
+		if Game.has_save():
+			# Reports the damage, as Continue would.
+			Game.load_game()
 		_choose_hero()
 		return
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(560, 0)
 	col.add_child(UI.label("Start a new adventure?", 28, UI.GOLD))
-	col.add_child(UI.label("This replaces your saved game: %s, level %d, day %d, %d of 3 lanterns lit." % [
-		Game.state["hero"]["name"], Game.level(), int(Game.state["day"]), int(Game.state["lanterns"])], 19, UI.INK, true))
+	var level := Progression.level_for_xp(int(saved["hero"]["xp"]))
+	var summary: String
+	if saved["ending"] != "":
+		summary = "This replaces your finished adventure: %s, level %d, the %s ending." % [
+			saved["hero"]["name"], level, saved["ending"]]
+		var unchosen := Progression.pending_levels(saved)
+		if unchosen > 0:
+			summary += " The %s you have not chosen %s too." % [
+				"upgrade" if unchosen == 1 else "%d upgrades" % unchosen, "goes" if unchosen == 1 else "go"]
+	else:
+		summary = "This replaces your saved game: %s, level %d, day %d, %d of 3 lanterns lit." % [
+			saved["hero"]["name"], level, int(saved["day"]), int(saved["lanterns"])]
+	col.add_child(UI.label(summary, 19, UI.INK, true))
 	var ov := UI.overlay(UI.panel(col))
 	ov.set_meta("closable", true)
 	var row := UI.hbox(12)

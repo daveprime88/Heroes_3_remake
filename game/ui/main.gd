@@ -2,6 +2,7 @@ extends Control
 ## Screen flow: title, hero choice, adventure, town, battle, story and ending.
 ## Screens are built in code and swapped under one root. Overlays sit on top.
 
+const Margins := preload("res://ui/screen_margins.gd")
 const UIArt := preload("res://assets/art/art.gd")
 const Adventure := preload("res://ui/adventure.gd")
 const BattleScreen := preload("res://ui/battle_screen.gd")
@@ -15,6 +16,15 @@ func _ready() -> void:
 	theme = UI.theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().set_auto_accept_quit(false)
+	if OS.get_name() == "Android":
+		_fit_phone()
+		get_viewport().size_changed.connect(_fit_phone)
+		# A half turn swaps the camera side without changing the viewport size.
+		var timer := Timer.new()
+		timer.wait_time = 0.4
+		timer.timeout.connect(_fit_phone)
+		add_child(timer)
+		timer.start()
 	show_title()
 	# The desktop packager checks the exported app in a private home. Exiting
 	# through the close handler gives the audio driver time to release streams.
@@ -27,6 +37,25 @@ func _ready() -> void:
 			var pt: Node = load("res://tests/playtest.gd").new()
 			get_tree().root.add_child.call_deferred(pt)
 			pt.start.call_deferred(self, arg.substr(11))
+
+func _fit_phone() -> void:
+	var canvas := get_viewport().get_visible_rect().size
+	var area := Margins.usable(canvas, DisplayServer.window_get_size(), DisplayServer.get_display_safe_area(), DisplayServer.get_display_cutouts())
+	if area.size.x <= 0 or area.size.y <= 0:
+		return
+	var factor := minf(1.0, minf(area.size.x / 1280.0, area.size.y / 720.0))
+	var logical := area.size / factor
+	if position.is_equal_approx(area.position) and size.is_equal_approx(logical) and is_equal_approx(scale.x, factor):
+		return
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	position = area.position
+	size = logical
+	scale = Vector2.ONE * factor
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and OS.get_name() != "Android":
+		get_viewport().set_input_as_handled()
+		_on_back()
 
 func _check_startup() -> void:
 	await get_tree().create_timer(0.5).timeout
@@ -53,6 +82,9 @@ func _on_back() -> void:
 	var top := get_child(get_child_count() - 1) as Control
 	if top == null:
 		return
+	if top == screen and top.has_meta("ending"):
+		show_title()
+		return
 	if top.has_meta("closable"):
 		top.queue_free()
 		return
@@ -73,7 +105,8 @@ func _on_back() -> void:
 
 func _set_screen(c: Control) -> void:
 	for ch in get_children():
-		ch.queue_free()
+		if ch is Control:
+			ch.queue_free()
 	screen = c
 	add_child(c)
 	if c != adventure:
@@ -559,6 +592,7 @@ func _ending_sequence() -> void:
 
 func show_ending() -> void:
 	var root := Control.new()
+	root.set_meta("ending", true)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := TextureRect.new()
 	bg.texture = UIArt.HARBOUR

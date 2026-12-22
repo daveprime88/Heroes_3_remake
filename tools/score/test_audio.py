@@ -45,6 +45,8 @@ RANGES = {
     "pizz": ("C1", "C7"), "timpani": ("D2", "A3"), "choir": ("E3", "A5"),
     "bells": ("C4", "F5"), "bells_far": ("C4", "F5"), "piccolo": ("D5", "C8"), "tuba": ("D1", "F4"),
 }
+# Short bowed notes for the upper strings, from the violas' low C to the violins.
+RANGES["spiccato"] = ("C3", "C7")
 # Unpitched parts that play on a melodic channel, so ``Part.drum`` is false.
 UNPITCHED = {"bass_drum"}
 

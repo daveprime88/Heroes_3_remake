@@ -36,6 +36,19 @@ func _button(root: Node, text_start: String) -> Button:
 			return b
 	return null
 
+## The visible button whose text is exactly `text`.
+func _exact(root: Node, text: String) -> Button:
+	for n in root.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.is_visible_in_tree() and b.text == text:
+			return b
+	return null
+
+## Turns on Hester's daily building and hiring, as the player would.
+func _opt_in() -> void:
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["auto_recruit"] = true
+
 func _all_text(root: Node) -> String:
 	var parts := []
 	for n in root.find_children("*", "Label", true, false):
@@ -46,8 +59,10 @@ func _all_text(root: Node) -> String:
 ## The steward forecast must say exactly what ending the day will do, or the
 ## player plans around a promise the game breaks. This runs Game.end_day()
 ## after the forecast, with a salt mine, and compares gold, buildings and troops.
+## The player has turned on Auto-build and Auto-hire.
 func test_forecast_matches_the_real_next_day() -> void:
 	_fresh(2600)
+	_opt_in()
 	game.state["mines"] = 1
 	var fc: Dictionary = Forecast.days(game.state, 1)[0]
 	var garrison_before: Dictionary = game.state["town"]["garrison"].duplicate()
@@ -120,28 +135,34 @@ func test_build_above_the_reserve_needs_no_question() -> void:
 	_close()
 
 ## Every steward setting stays one tap away on the first panel: the plan,
-## daily building, daily recruiting and the reserve.
+## Auto-build, Auto-hire and the reserve. Each tap saves and redraws the
+## panel. The plan and the reserve never turn on Auto-build or Auto-hire.
 func test_steward_settings_change_with_one_tap() -> void:
 	_fresh()
 	var ts := _screen()
 	var town: Dictionary = game.state["town"]
+	var changes := [0]
+	game.changed.connect(func(): changes[0] += 1)
 	_button(ts, "Defence").pressed.emit()
 	eq(town["plan"], "defence", "plan")
-	_button(ts, "Build: On").pressed.emit()
-	eq(town["auto_build"], false, "building paused")
-	_button(ts, "Recruit: On").pressed.emit()
-	eq(town["auto_recruit"], false, "recruiting paused")
-	check(ts.steward_line(Forecast.outlook(game.state)).contains("paused"), "Hester says she is paused")
-	_button(ts, "Build: Paused").pressed.emit()
-	eq(town["auto_build"], true, "building on again")
-	_button(ts, "1000").pressed.emit()
+	_exact(ts, "1000").pressed.emit()
 	eq(int(town["reserve"]), 1000, "reserve")
+	eq([town["auto_build"], town["auto_recruit"]], [false, false], "plan and reserve leave automation off")
+	_exact(ts, "Auto-build: Off").pressed.emit()
+	eq(town["auto_build"], true, "Auto-build on")
+	check(_exact(ts, "Auto-build: On") != null, "the panel shows Auto-build: On")
+	_exact(ts, "Auto-hire: Off").pressed.emit()
+	eq(town["auto_recruit"], true, "Auto-hire on")
+	_exact(ts, "Auto-build: On").pressed.emit()
+	eq(town["auto_build"], false, "Auto-build off again")
+	eq(changes[0], 5, "every tap announces a change")
 	_close()
 
 ## Hester tells the player when she will spend nothing tomorrow and on which
 ## day the next building becomes affordable, and when tomorrow's gold covers it.
 func test_steward_says_whether_tomorrow_covers_the_plan() -> void:
 	_fresh(0)
+	_opt_in()
 	game.state["town"]["pool"] = {}
 	var ts := _screen()
 	var line: String = ts.steward_line(Forecast.outlook(game.state))
@@ -185,14 +206,14 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	game.state["town"]["keep"] = "quarter"
 	var ts := _screen()
 	ts.show_page("troops")
-	check(_button(ts, "Call troops").disabled, "disabled away from town")
+	check(_button(ts, "Send troops to the hero").disabled, "disabled away from town")
 	ts.call_troops()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 8, "nobody left from afar")
 	_close()
 	ts = _screen(false, true)
 	eq(ts.page, "troops", "a signal post opens on the troops")
 	check(_all_text(ts).contains("Joins the army: 6 Quay Guards"), "the preview names who joins")
-	_button(ts, "Call troops").pressed.emit()
+	_button(ts, "Send troops to the hero").pressed.emit()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "a quarter stays")
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
 	_close()
@@ -351,3 +372,172 @@ func test_buttons_are_touch_sized_and_text_is_readable() -> void:
 			if l.is_visible_in_tree():
 				check(l.get_theme_font_size("font_size") >= 16, "%s: label '%s' size %d" % [pg, l.text, l.get_theme_font_size("font_size")])
 	_close()
+
+## A new town buys nothing for the player. The steward panel says so in
+## plain words, both switches read Off, the painting suggests rather than
+## promises the next building, and ending the day spends no gold.
+func test_a_new_town_is_manual_and_says_so() -> void:
+	_fresh()
+	var ts := _screen()
+	check(_exact(ts, "Auto-build: Off") != null, "Auto-build: Off is shown")
+	check(_exact(ts, "Auto-hire: Off") != null, "Auto-hire: Off is shown")
+	var text := _all_text(ts)
+	check(text.contains("Manual: you buy everything"), text)
+	check(text.contains("Manual mode. Nothing in the next 14 days."), text)
+	check(ts.steward_line(Forecast.outlook(game.state)).contains("You manage the town"), "Hester says the player manages the town")
+	check(ts._pin.text.begins_with("Plan suggests: "), "pin: " + ts._pin.text)
+	_close()
+	var garrison: Dictionary = game.state["town"]["garrison"].duplicate()
+	game.end_day()
+	eq(game.state["town"]["garrison"], garrison, "nobody hired overnight")
+	eq(game.state["town"]["built"].keys(), ["barracks"], "nothing built overnight")
+
+## With Auto-hire on, the steward panel names the next purchase and its day,
+## so the player sees what Hester spends before it happens.
+func test_auto_hire_shows_the_next_expected_purchase() -> void:
+	_fresh()
+	var ts := _screen()
+	_exact(ts, "Auto-hire: Off").pressed.emit()
+	var text := _all_text(ts)
+	check(text.contains("Next: hire 8 Quay Guards · 480 gold"), text)
+	check(text.contains("Tomorrow, into the garrison."), text)
+	_exact(ts, "Auto-build: Off").pressed.emit()
+	text = _all_text(ts)
+	check(text.contains("Next: Town Hall · 1500 gold"), text)
+	# The tag over the painting moves with the deferred layout.
+	await game.get_tree().process_frame
+	check(ts._pin.text == "Next: Town Hall", "pin: " + ts._pin.text)
+	_close()
+
+## The recorded flow: hire four of eight Quay Guards with Half, then send
+## them to the hero. The picker shows the price and the gold left. The hire
+## saves at once but moves nobody. The send button waits at the top.
+func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var army := int(game.state["army"][0]["count"])
+	var changes := [0]
+	game.changed.connect(func(): changes[0] += 1)
+	_exact(ts, "Hire Quay Guards").pressed.emit()
+	check(ts._dialog != null, "the picker opens")
+	check(_all_text(ts._dialog).contains("Price: 60 gold  ·  Gold left: 1440"), _all_text(ts._dialog))
+	_exact(ts._dialog, "Half").pressed.emit()
+	eq(ts.picker_count, 4, "half of eight")
+	var body := _all_text(ts._dialog)
+	check(body.contains("Price: 240 gold  ·  Gold left: 1260") and body.contains("Your 500 reserve stays whole."), body)
+	_exact(ts._dialog, "Hire 4 for 240 gold").pressed.emit()
+	check(ts._dialog == null, "no reserve question above the reserve")
+	eq(int(game.state["town"]["garrison"].get("quay_guard", 0)), 4, "four in the garrison")
+	eq(int(game.state["town"]["pool"]["quay_guard"]), 4, "four still to hire")
+	eq(int(game.state["gold"]), 1260, "gold after hiring")
+	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
+	eq(changes[0], 1, "the hire announces a change")
+	var text := _all_text(ts)
+	check(text.contains("You hired 4 Quay Guards. They wait in Saltmere until you send them to the hero."), text)
+	_button(ts, "Send troops to the hero").pressed.emit()
+	eq(int(game.state["army"][0]["count"]), army + 4, "four join the hero")
+	check(not _all_text(ts).contains("You hired"), "the note goes once they are sent")
+	_close()
+
+## Plus and minus stay between one and what the gold buys. Max uses all the
+## gold and warns that it reaches into the reserve. Cancel spends nothing.
+func test_picker_limits_and_cancel() -> void:
+	_fresh(300)
+	var ts := _screen()
+	ts.show_page("troops")
+	_exact(ts, "Hire Quay Guards").pressed.emit()
+	check(_exact(ts._dialog, "−").disabled, "minus stops at one")
+	_exact(ts._dialog, "Max").pressed.emit()
+	eq(ts.picker_count, 5, "300 gold buys five")
+	check(_exact(ts._dialog, "+").disabled, "plus stops at what the gold buys")
+	var body := _all_text(ts._dialog)
+	check(body.contains("Gold left: 0") and body.contains("This uses 300 gold of your 500 reserve"), body)
+	_exact(ts._dialog, "−").pressed.emit()
+	eq(ts.picker_count, 4, "minus takes one away")
+	_exact(ts._dialog, "+").pressed.emit()
+	eq(ts.picker_count, 5, "plus adds one")
+	_exact(ts._dialog, "Cancel").pressed.emit()
+	check(ts._dialog == null, "cancel closes the picker")
+	eq(int(game.state["gold"]), 300, "cancel spends nothing")
+	eq(int(game.state["town"]["pool"]["quay_guard"]), 8, "cancel hires nobody")
+	_close()
+
+## A picked number that reaches into the reserve asks once with exact
+## amounts. Keep my reserve spends nothing. Hire anyway hires that number.
+func test_picker_asks_before_it_spends_the_reserve() -> void:
+	_fresh(700)
+	var ts := _screen()
+	ts.show_page("troops")
+	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_exact(ts._dialog, "Max").pressed.emit()
+	_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
+	var body := _all_text(ts._dialog)
+	check(body.contains("Hiring 8 Quay Guards costs 480 gold") and body.contains("uses 280 gold of the reserve") and body.contains("leaves 220 gold"), body)
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(int(game.state["gold"]), 700, "nothing spent after no")
+	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_exact(ts._dialog, "Max").pressed.emit()
+	_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
+	_exact(ts._dialog, "Hire anyway").pressed.emit()
+	eq(int(game.state["gold"]), 220, "gold after yes")
+	eq(int(game.state["town"]["garrison"].get("quay_guard", 0)), 8, "eight hired")
+	_close()
+
+## Auto-send is a separate switch on the troops page. A save without the key
+## reads as Off. The text says what happens at Saltmere, at a signal post and
+## after a lost battle. Keep in town never turns it on. A manual hire with
+## Auto-send on still moves nobody until the player sends them.
+func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
+	_fresh(1500)
+	game.state["town"].erase("auto_send")
+	var ts := _screen(true)
+	ts.show_page("troops")
+	check(_exact(ts, "Auto-send: Off") != null, "a missing key reads as Off")
+	check(_all_text(ts).contains("A lost battle sends nobody."), "Off explains the loss case")
+	_exact(ts, "Half").pressed.emit()
+	eq(game.state["town"].get("auto_send", false), false, "Keep in town leaves Auto-send off")
+	_exact(ts, "Auto-send: Off").pressed.emit()
+	eq(game.state["town"]["auto_send"], true, "Auto-send on")
+	var text := _all_text(ts)
+	check(text.contains("when the hero reaches Saltmere or a signal post") and text.contains("After a lost battle they join before the retry."), text)
+	var army := int(game.state["army"][0]["count"])
+	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
+	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
+	check(_all_text(ts).contains("Auto-send also sends them"), "the note mentions Auto-send")
+	_close()
+
+## At both landscape phone sizes, no button or one-line label is cut off or
+## pushed off screen on the steward page, the troops page after a hire, or
+## the picker.
+func test_new_controls_fit_at_phone_sizes() -> void:
+	for w in [1280, 1600]:
+		_fresh(700)
+		var ts := _screen(true, false, w, 720)
+		var screen := Rect2(0, 0, w, 720)
+		for step in ["steward", "troops", "picker"]:
+			if step == "troops":
+				ts.show_page("troops")
+				ts._hire_some("quay_guard", 4, true)
+			elif step == "picker":
+				ts.open_hire_picker("quay_guard")
+				ts.set_picker_count(8)
+			for i in range(4):
+				await game.get_tree().process_frame
+			var root: Node = ts._dialog if step == "picker" else ts._panel
+			for n in root.find_children("*", "Button", true, false):
+				var b := n as Button
+				if not b.is_visible_in_tree():
+					continue
+				var r := b.get_global_rect()
+				check(b.get_combined_minimum_size().x <= b.size.x + 1, "%d %s: button '%s' clipped" % [w, step, b.text])
+				check(r.position.x >= 0 and r.end.x <= w, "%d %s: button '%s' off screen at %s" % [w, step, b.text, str(r)])
+			for n in root.find_children("*", "Label", true, false):
+				var l := n as Label
+				if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+					check(l.get_minimum_size().x <= l.size.x + 1, "%d %s: label '%s' clipped" % [w, step, l.text])
+			if step == "picker":
+				var box: Control = ts._dialog.get_child(1).get_child(0)
+				check(screen.encloses(box.get_global_rect()), "%d: picker inside the screen %s" % [w, str(box.get_global_rect())])
+		_close()

@@ -9,17 +9,44 @@ extends Node
 signal changed
 signal story(key: String)
 signal battle_requested(object_id: String)
+## The player must know something about the save: it could not be written, or
+## it was damaged and the game loaded another copy. The message says what to
+## do. A run of failed saves emits once, until a save succeeds again.
+signal save_problem(message: String)
 
 const SAVE_PATH := "user://save.json"
 ## The scripted playtest writes its own save, so it never replaces a real game.
 var save_path := SAVE_PATH
 const SAVE_VERSION := 1
 
+## Files next to `save_path`. A save is written to TMP, read back, and renamed
+## over the save, and the save it replaces becomes BACKUP. A save or backup
+## that cannot be loaded is renamed with DAMAGED added. Only delete_save
+## removes it.
+const TMP := ".tmp"
+const BACKUP := ".bak"
+const DAMAGED := ".corrupt"
+
+const MSG_WRITE_FAILED := "The game could not save. Free some storage space on this device and keep playing. The game tries again after each move. If you close the game before it saves, you lose the moves since your last save."
+const MSG_BAD_STATE := "The game could not save because of an error. Your last save is safe. Return to the title and choose Continue to go back to it."
+const MSG_RECOVERED := "Your latest save was damaged, so the game loaded the save before it. You may need to repeat your last move."
+const MSG_UNREADABLE := "Your saved game is damaged and cannot be loaded. The game kept a copy on this device. Start a new adventure to play again."
+
 var state: Dictionary = {}
 ## Set by tests and the headless playtest to skip disk writes.
 var save_enabled := true
 ## A save in progress from the title screen. The battle view reads it.
 var pending_battle: Battle = null
+
+## The slot whose last save failed. The game in memory is then newer than any
+## file, so loading that slot keeps the game in memory.
+var _unsaved_slot := ""
+## The slot of a new adventure that is not on disk yet. Its first save drops
+## the backup, so a restart can never bring back the previous adventure.
+var _fresh_slot := ""
+## The slot and text of the last write. Android can send focus-out and pause
+## together, and an unchanged game is written once.
+var _written := ["", ""]
 
 func _notification(what: int) -> void:
 	# Android sends APPLICATION_PAUSED before it may stop the process.
@@ -65,41 +92,237 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 	state["hero"]["mp"] = s["max_mp"]
 	_reveal_around(World.START)
 	add_journal("The harbour lanterns went dark a month ago. Someone leaves a blue candle on a different empty doorstep each morning.")
+	_fresh_slot = save_path
 	save()
 	changed.emit()
 
+## True if Continue has a game to resume: a file in this slot, or a game in
+## memory that could not be saved.
 func has_save() -> bool:
-	return FileAccess.file_exists(save_path)
+	var path := _slot_file()
+	for suffix in ["", TMP, BACKUP]:
+		if FileAccess.file_exists(path + suffix):
+			return true
+	return _unsaved_slot == save_path and _check_state(state) == ""
 
-## Writes to a temporary file first and then renames it, so a process killed
-## mid-write leaves the previous save intact.
-func save() -> void:
+## Writes the game and returns true if the save on disk now holds `state`.
+## Returns false when saving is off. A failed save leaves the previous save
+## and its backup unchanged.
+func save() -> bool:
 	if not save_enabled or state.is_empty():
-		return
-	var tmp := save_path + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		push_warning("Could not write save: %s" % FileAccess.get_open_error())
-		return
-	f.store_string(JSON.stringify(_to_json(state)))
-	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(save_path))
-
-func load_game() -> bool:
-	if not has_save():
 		return false
-	var text := FileAccess.get_file_as_string(save_path)
-	var data = JSON.parse_string(text)
-	if typeof(data) != TYPE_DICTIONARY:
-		return false
-	state = _from_json(data)
-	_state_replaced()
-	changed.emit()
+	var problem := _check_state(state)
+	if problem != "":
+		push_warning("Save refused, the game state is invalid at %s." % problem)
+		return _save_failed(MSG_BAD_STATE)
+	var text := JSON.stringify(_to_json(state))
+	var fresh := _fresh_slot == save_path
+	if not fresh and _written == [save_path, text] and FileAccess.file_exists(save_path):
+		return true
+	var err := _write(text, fresh)
+	if err != "":
+		push_warning("Could not write save: %s." % err)
+		return _save_failed(MSG_WRITE_FAILED)
+	_written = [save_path, text]
+	_unsaved_slot = ""
+	_fresh_slot = ""
 	return true
 
+func _save_failed(message: String) -> bool:
+	if _unsaved_slot != save_path:
+		save_problem.emit(message)
+	_unsaved_slot = save_path
+	return false
+
+## Returns "" on success, or what failed. Every step before the final rename
+## leaves the previous save in place.
+func _write(text: String, fresh: bool) -> String:
+	var path := _slot_file()
+	var f := FileAccess.open(path + TMP, FileAccess.WRITE)
+	if f == null:
+		return "open %s, error %d" % [path + TMP, FileAccess.get_open_error()]
+	var stored := f.store_string(text)
+	f.close()
+	# A full disk can cut the file short without an error from the write.
+	if not stored or FileAccess.get_file_as_string(path + TMP) != text:
+		DirAccess.remove_absolute(path + TMP)
+		return "read back %s" % (path + TMP)
+	if fresh:
+		# The backup of the previous adventure goes before the new adventure
+		# replaces the save. A kill between the two steps leaves the previous
+		# adventure as the save.
+		if FileAccess.file_exists(path + BACKUP) and DirAccess.remove_absolute(path + BACKUP) != OK:
+			return "remove %s" % (path + BACKUP)
+	elif FileAccess.file_exists(path):
+		if DirAccess.rename_absolute(path, path + BACKUP) != OK:
+			return "rename %s to %s" % [path, path + BACKUP]
+	# A kill before this rename can leave no save. load_game then takes TMP.
+	if DirAccess.rename_absolute(path + TMP, path) != OK:
+		return "rename %s to %s" % [path + TMP, path]
+	return ""
+
+## Loads the first file that passes `_check_state` and returns true. The
+## order is the save, then a write that stopped before its last rename, then
+## the backup. A save or backup that fails is renamed with DAMAGED added, and
+## an unfinished write that fails is deleted. Emits `save_problem` if the game
+## loads the backup or nothing. If the last save of this slot failed, the game
+## in memory is newer than any file, so it stays and is saved again.
+func load_game() -> bool:
+	if _unsaved_slot == save_path and _check_state(state) == "":
+		save()
+		changed.emit()
+		return true
+	var path := _slot_file()
+	var damaged := false
+	for suffix in ["", TMP, BACKUP]:
+		var file: String = path + suffix
+		if not FileAccess.file_exists(file):
+			continue
+		var data = _read_state(file)
+		if data == null:
+			damaged = true
+			if suffix == TMP:
+				DirAccess.remove_absolute(file)
+			else:
+				DirAccess.rename_absolute(file, file + DAMAGED)
+			continue
+		state = data
+		_state_replaced()
+		_unsaved_slot = ""
+		_fresh_slot = ""
+		_written = ["", ""]
+		if suffix == "":
+			_written = [save_path, JSON.stringify(_to_json(state))]
+		elif suffix == TMP:
+			DirAccess.rename_absolute(file, path)
+		else:
+			save_problem.emit(MSG_RECOVERED)
+		changed.emit()
+		return true
+	if damaged:
+		save_problem.emit(MSG_UNREADABLE)
+	return false
+
+## Deletes the save, its backup, any unfinished write and any damaged copies.
 func delete_save() -> void:
-	if has_save():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	var path := _slot_file()
+	for suffix in ["", TMP, BACKUP, DAMAGED, BACKUP + DAMAGED]:
+		if FileAccess.file_exists(path + suffix):
+			DirAccess.remove_absolute(path + suffix)
+	_written = ["", ""]
+	if _unsaved_slot == save_path:
+		_unsaved_slot = ""
+
+func _slot_file() -> String:
+	return ProjectSettings.globalize_path(save_path)
+
+## The state in a file, or null if the file is not a complete, loadable save.
+func _read_state(file: String):
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(file)) != OK or typeof(json.data) != TYPE_DICTIONARY:
+		push_warning("Save %s is not complete JSON." % file)
+		return null
+	var data: Dictionary = _from_json(json.data)
+	var problem := _check_state(data)
+	if problem != "":
+		push_warning("Save %s is invalid at %s." % [file, problem])
+		return null
+	return data
+
+## Returns "" if the rules can run on `s`, or the first key that would stop
+## them. Numbers may be ints or floats, because JSON keeps no integer type.
+## Saves from before guess and homes existed have neither key.
+static func _check_state(s, in_checkpoint := false) -> String:
+	if not s is Dictionary:
+		return "the top level"
+	for k in ["version", "seed", "day", "gold", "lanterns", "mines", "well_day", "battles_won", "battles_lost"]:
+		if not _is_number(s.get(k)):
+			return k
+	if s["version"] < 1 or s["version"] > SAVE_VERSION:
+		return "version"
+	for k in ["companion", "explored", "pending_story", "ending"]:
+		if not s.get(k) is String:
+			return k
+	for k in ["hero", "town", "done", "flags", "battle"]:
+		if not s.get(k) is Dictionary:
+			return k
+	for k in ["army", "journal"]:
+		if not s.get(k) is Array:
+			return k
+	if s.has("guess") and not s["guess"] is String:
+		return "guess"
+	if s.has("homes") and not s["homes"] is Dictionary:
+		return "homes"
+	var hero: Dictionary = s["hero"]
+	if not hero.get("class") is String or not Progression.CLASSES.has(hero["class"]) or not hero.get("name") is String:
+		return "hero.class"
+	for k in ["xp", "mana", "mp"]:
+		if not _is_number(hero.get(k)):
+			return "hero." + k
+	for k in ["picks", "artifacts", "learned"]:
+		if not hero.get(k) is Array:
+			return "hero." + k
+	if not hero.get("skills_taught") is Dictionary:
+		return "hero.skills_taught"
+	var pos = hero.get("pos")
+	if not pos is Array or pos.size() != 2 or not _is_number(pos[0]) or not _is_number(pos[1]):
+		return "hero.pos"
+	if not _whole(pos[0]) or not _whole(pos[1]) or pos[0] >= World.WIDTH or pos[1] >= World.HEIGHT:
+		return "hero.pos"
+	for unit in s["army"]:
+		if not unit is Dictionary or not Creatures.TYPES.has(unit.get("type")) or not _whole(unit.get("count")) or unit["count"] < 1:
+			return "army"
+	var town: Dictionary = s["town"]
+	for k in ["auto_build", "auto_recruit"]:
+		if not town.get(k) is bool:
+			return "town." + k
+	if not town.get("auto_send", false) is bool:
+		return "town.auto_send"
+	if not town.get("built") is Dictionary:
+		return "town.built"
+	for building in town["built"]:
+		if not Town.BUILDINGS.has(building):
+			return "town.built"
+	for k in ["pool", "garrison", "sent"]:
+		if k == "sent" and not town.has(k):
+			continue
+		if not town.get(k) is Dictionary:
+			return "town." + k
+		for unit in town[k]:
+			if not Creatures.TYPES.has(unit) or not _whole(town[k][unit]):
+				return "town." + k
+	for k in ["spells", "news"]:
+		if not town.get(k) is Array:
+			return "town." + k
+	for k in ["reserve", "last_day"]:
+		if not _is_number(town.get(k)):
+			return "town." + k
+	if not Town.PLANS.has(town.get("plan")):
+		return "town.plan"
+	if not Town.KEEP_OPTIONS.has(town.get("keep")):
+		return "town.keep"
+	if s["explored"] != "" and Marshalls.base64_to_raw(s["explored"]).size() != World.WIDTH * World.HEIGHT:
+		return "explored"
+	var battle: Dictionary = s["battle"]
+	if not battle.is_empty():
+		if not battle.get("setup") is Dictionary or not battle.get("commands") is Array \
+				or not battle.get("checkpoint") is String:
+			return "battle"
+		# A defeat restores the checkpoint, so it must load as well as the save.
+		if not in_checkpoint:
+			var json := JSON.new()
+			if json.parse(battle["checkpoint"]) != OK:
+				return "battle.checkpoint"
+			var problem := _check_state(_from_json(json.data), true)
+			if problem != "":
+				return "battle.checkpoint." + problem
+	return ""
+
+static func _whole(v) -> bool:
+	return _is_number(v) and v >= 0 and v == floor(v)
+
+static func _is_number(v) -> bool:
+	return (v is int or v is float) and is_finite(v)
 
 ## JSON has no integer or vector types. Numbers come back as floats, so loading
 ## converts whole floats back to ints for the rules, which compare with ints.
@@ -225,67 +448,180 @@ func guard_near(p: Vector2i) -> Dictionary:
 				return o
 	return {}
 
+## True if the player has seen this guard. A guard under the fog must not
+## shape a route, a label or a hint.
+func guard_seen(o: Dictionary) -> bool:
+	return o["type"] == "guard" and is_explored(o["pos"])
+
+## Every guard whose zone includes `p`, in map order. With `seen_only`, only
+## the guards the player has seen.
+func guards_near(p: Vector2i, seen_only: bool = false) -> Array:
+	var out := []
+	for o in visible_objects():
+		if o["type"] != "guard" or (seen_only and not guard_seen(o)):
+			continue
+		var d: Vector2i = o["pos"] - p
+		if absi(d.x) <= 1 and absi(d.y) <= 1:
+			out.append(o)
+	return out
+
+## Ids of the guards whose zone a walk along `path` from `from` would enter.
+## A walk that starts inside a zone does not enter that zone again. Unless
+## `seen_only` is false, only the guards the player has seen count.
+func guards_on_path(from: Vector2i, path: Array, seen_only: bool = true) -> Array:
+	var out := []
+	var inside := guards_near(from, seen_only).map(func(g): return g["id"])
+	for p in path:
+		var here := guards_near(p, seen_only).map(func(g): return g["id"])
+		for id in here:
+			if not id in inside and not id in out:
+				out.append(id)
+		inside = here
+	return out
+
+## Main-quest objects that a guard protects. The hero must beat the guard
+## before using the object, even from inside the guard's zone after a lost
+## battle or after backing away from the fight.
+const QUEST_GUARDS := {"moth": "glade_wisps"}
+
+## The guard that must be beaten before `o` can be used, or {}.
+func quest_guard(o: Dictionary) -> Dictionary:
+	var id: String = QUEST_GUARDS.get(o.get("id", ""), "")
+	if id == "":
+		return {}
+	var g := World.object_by_id(id)
+	return g if object_visible(g) else {}
+
 const DIRS8 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 
+## Packs a search entry into one int: distance, discovery order, tile index.
+## Ties go to the tile found first, so equal routes come out the same way on
+## every run. 11 bits hold any tile index or discovery order of the map.
+const _IDX_BITS := 11
+const _IDX_MASK := (1 << _IDX_BITS) - 1
+
+## Tile costs, blocking objects and guard zones for one search, by tile index.
+## A search reads them for every step it considers, so they are built once.
+func _search_grid(hide_unseen_guards: bool) -> Dictionary:
+	var n := World.WIDTH * World.HEIGHT
+	assert(n <= _IDX_MASK + 1, "The map has more tiles than a search entry can index.")
+	var cost := PackedInt32Array()
+	cost.resize(n)
+	for y in range(World.HEIGHT):
+		for x in range(World.WIDTH):
+			cost[y * World.WIDTH + x] = tile_cost(Vector2i(x, y))
+	var objs := {}
+	var zone := PackedByteArray()
+	zone.resize(n)
+	for o in visible_objects():
+		if not blocks(o):
+			continue
+		if hide_unseen_guards and o["type"] == "guard" and not guard_seen(o):
+			continue
+		var p: Vector2i = o["pos"]
+		var i := p.y * World.WIDTH + p.x
+		if not objs.has(i):
+			objs[i] = o
+		if o["type"] == "guard":
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var q := p + Vector2i(dx, dy)
+					if q.x >= 0 and q.y >= 0 and q.x < World.WIDTH and q.y < World.HEIGHT:
+						zone[q.y * World.WIDTH + q.x] = 1
+	return {"cost": cost, "objs": objs, "zone": zone}
+
+static func _on_map(p: Vector2i) -> bool:
+	return p.x >= 0 and p.y >= 0 and p.x < World.WIDTH and p.y < World.HEIGHT
+
 ## Cheapest path by movement cost, 8-directional. A diagonal costs 1.4 times as much.
 ## `goal` may be an object tile: the path then ends next to it.
+## With `hide_unseen_guards`, guards under the fog count as empty ground, so a
+## route shown to the player never bends round a guard the player has not seen.
 ## Returns {path: Array[Vector2i] without the start, costs: Array[int] cumulative}.
-func find_path(start: Vector2i, goal: Vector2i) -> Dictionary:
-	var target_obj := object_at(goal)
-	var goal_ok := passable(goal) or not target_obj.is_empty()
-	if not goal_ok or start == goal:
+func find_path(start: Vector2i, goal: Vector2i, hide_unseen_guards: bool = false) -> Dictionary:
+	if start == goal or not _on_map(start) or not _on_map(goal):
 		return {"path": [], "costs": []}
-	var dist := {start: 0}
-	var prev := {}
-	var open := [start]
-	var found := Vector2i(-1, -1)
-	while not open.is_empty():
-		var best_i := 0
-		for i in range(1, open.size()):
-			if dist[open[i]] < dist[open[best_i]]:
-				best_i = i
-		var cur: Vector2i = open[best_i]
-		open.remove_at(best_i)
-		if cur == goal:
-			found = cur
+	var grid := _search_grid(hide_unseen_guards)
+	var cost: PackedInt32Array = grid["cost"]
+	var objs: Dictionary = grid["objs"]
+	var zone: PackedByteArray = grid["zone"]
+	var w := World.WIDTH
+	var gi := goal.y * w + goal.x
+	var target_obj: Dictionary = objs.get(gi, {})
+	if cost[gi] <= 0 and target_obj.is_empty():
+		return {"path": [], "costs": []}
+	var has_target := not target_obj.is_empty()
+	var n_tiles := w * World.HEIGHT
+	var dist := PackedInt32Array()
+	dist.resize(n_tiles)
+	dist.fill(-1)
+	var order := PackedInt32Array()
+	order.resize(n_tiles)
+	order.fill(-1)
+	var prev := PackedInt32Array()
+	prev.resize(n_tiles)
+	var closed := PackedByteArray()
+	closed.resize(n_tiles)
+	var si := start.y * w + start.x
+	dist[si] = 0
+	order[si] = 0
+	var next_order := 1
+	var heap: Array[int] = [si]
+	var found := false
+	while not heap.is_empty():
+		var key := _heap_pop(heap)
+		var ci := key & _IDX_MASK
+		var cd := key >> (_IDX_BITS * 2)
+		if closed[ci] == 1 or cd != dist[ci]:
+			continue
+		closed[ci] = 1
+		if ci == gi:
+			found = true
 			break
+		var cx := ci % w
+		var cy := ci / w
 		for d in DIRS8:
-			var n: Vector2i = cur + d
-			var c := tile_cost(n)
-			var there := object_at(n)
-			if n == goal and not target_obj.is_empty():
+			var nx: int = cx + d.x
+			var ny: int = cy + d.y
+			if nx < 0 or ny < 0 or nx >= w or ny >= World.HEIGHT:
+				continue
+			var ni := ny * w + nx
+			var c := cost[ni]
+			if ni == gi and has_target:
 				c = maxi(c, 2)
 			elif c <= 0:
 				continue
-			elif not there.is_empty():
+			elif objs.has(ni):
 				# A path may lead through a guard. The walk stops when it reaches
 				# the guard's zone, and the battle decides whether the road opens.
-				if there["type"] != "guard":
+				if objs[ni]["type"] != "guard":
 					continue
 				c += 100
 			# No corner cutting between two blocked tiles.
 			if d.x != 0 and d.y != 0:
-				if tile_cost(cur + Vector2i(d.x, 0)) <= 0 and tile_cost(cur + Vector2i(0, d.y)) <= 0:
+				if _cost_at(cost, cx + d.x, cy) <= 0 and _cost_at(cost, cx, cy + d.y) <= 0:
 					continue
 				c = int(round(c * 1.4))
 			# The hero stops on entering a guard's zone, so paths avoid zones when they can.
-			if not guard_near(n).is_empty() and n != goal:
+			if zone[ni] == 1 and ni != gi:
 				c += 20
-			var nd: int = dist[cur] + c
-			if not dist.has(n) or nd < dist[n]:
-				dist[n] = nd
-				prev[n] = cur
-				if not n in open:
-					open.append(n)
-	if found.x < 0:
+			var nd: int = cd + c
+			if dist[ni] < 0 or nd < dist[ni]:
+				dist[ni] = nd
+				prev[ni] = ci
+				if order[ni] < 0:
+					order[ni] = next_order
+					next_order += 1
+				_heap_push(heap, (nd << (_IDX_BITS * 2)) | (order[ni] << _IDX_BITS) | ni)
+	if not found:
 		return {"path": [], "costs": []}
 	var path := []
-	var cur2 := found
-	while cur2 != start:
-		path.push_front(cur2)
-		cur2 = prev[cur2]
-	if not target_obj.is_empty():
+	var at := gi
+	while at != si:
+		path.push_front(Vector2i(at % w, at / w))
+		at = prev[at]
+	if has_target:
 		path.pop_back()
 	var costs := []
 	var total := 0
@@ -295,6 +631,43 @@ func find_path(start: Vector2i, goal: Vector2i) -> Dictionary:
 		costs.append(total)
 		last = p
 	return {"path": path, "costs": costs, "target": target_obj}
+
+static func _cost_at(cost: PackedInt32Array, x: int, y: int) -> int:
+	if x < 0 or y < 0 or x >= World.WIDTH or y >= World.HEIGHT:
+		return -1
+	return cost[y * World.WIDTH + x]
+
+## A binary min-heap of packed search entries.
+static func _heap_push(heap: Array[int], key: int) -> void:
+	heap.append(key)
+	var i := heap.size() - 1
+	while i > 0:
+		var parent := (i - 1) >> 1
+		if heap[parent] <= key:
+			break
+		heap[i] = heap[parent]
+		i = parent
+	heap[i] = key
+
+static func _heap_pop(heap: Array[int]) -> int:
+	var top := heap[0]
+	var last: int = heap.pop_back()
+	var n := heap.size()
+	if n == 0:
+		return top
+	var i := 0
+	while true:
+		var child := i * 2 + 1
+		if child >= n:
+			break
+		if child + 1 < n and heap[child + 1] < heap[child]:
+			child += 1
+		if heap[child] >= last:
+			break
+		heap[i] = heap[child]
+		i = child
+	heap[i] = last
+	return top
 
 ## Movement points for one step between neighbouring tiles.
 func step_cost(a: Vector2i, b: Vector2i) -> int:
@@ -411,6 +784,9 @@ func objective() -> Dictionary:
 ## Called when the hero reaches an object. Returns a story key to show, or "".
 func interact(o: Dictionary) -> String:
 	var id: String = o["id"]
+	var keeper := quest_guard(o)
+	if not keeper.is_empty():
+		return "@battle:" + String(keeper["id"])
 	match o["type"]:
 		"town":
 			return "@town"
@@ -493,9 +869,9 @@ func glimmer_candle(id: String) -> String:
 	var key: String = o["memory"]
 	var lines := {
 		"memory_arden": "Glimmer showed the Arden girl waving from a ferry rail during the great flood.",
-		"memory_pell": "The Pells promised to come home when the harbour is safe.",
-		"memory_morrow": "The Morrow sisters counted the three lanterns from a deck.",
-		"memory_quill": "Young Quill wrote: 'We sail home at midwinter. Leave the lights on.'",
+		"memory_pell": "Glimmer showed old Pell packing his nets into a crate on the flood night.",
+		"memory_morrow": "Glimmer showed the Morrow sisters counting the three lanterns from a deck.",
+		"memory_quill": "Glimmer showed young Quill writing a letter to Saltmere: 'Leave the lights on.'",
 	}
 	add_journal(lines[key])
 	save()
@@ -505,12 +881,17 @@ func apply_effect(effect: String) -> void:
 	match effect:
 		"chest_gold":
 			state["done"]["chest_crossroads"] = true
-			Town.restore(state["town"], "inn")
-			state["gold"] = int(state["gold"]) + 300
-			add_journal("You spent the chest's gold on the Seaside Inn. The army's morale rose.")
+			# World.chest_choices() promises the same split for the same save.
+			if state["town"]["built"].has("inn"):
+				state["gold"] = int(state["gold"]) + World.CHEST_GOLD + int(Town.BUILDINGS["inn"]["cost"])
+				add_journal("The Seaside Inn already stood, so the chest's whole purse went to Saltmere.")
+			else:
+				Town.restore(state["town"], "inn")
+				state["gold"] = int(state["gold"]) + World.CHEST_GOLD
+				add_journal("You spent the chest's gold on the Seaside Inn. The army's morale rose.")
 		"chest_xp":
 			state["done"]["chest_crossroads"] = true
-			add_xp(120)
+			add_xp(World.CHEST_XP)
 			add_journal("You studied the lamplighter's star charts.")
 		"recruit_bram":
 			state["companion"] = "bram"
@@ -524,30 +905,63 @@ func apply_effect(effect: String) -> void:
 			state["ending"] = effect.substr(7)
 		"guess_callum", "guess_hester", "guess_families":
 			state["guess"] = effect.substr(6)
+		"hearths_later":
+			set_flag(World.HEARTHS_FLAG)
 		_:
 			if effect.begins_with("home:"):
-				ready_home(effect.substr(5))
+				_ready_home(effect.substr(5))
+			elif effect.begins_with("hearths:"):
+				_light_hearths(effect.substr(8).split(",", false))
 	save()
 	changed.emit()
 
-## Pays Hester to ready a family's house before the homecoming. Returns true if
-## the house is ready. A house is paid for once, and never without the gold.
-## The town reads `state.get("homes", {})`, keyed by candle id.
+## Pays Hester to light a family's hearth. Returns true if the hearth is lit.
+## A hearth is paid for once, and never without the gold. The town reads
+## `state.get("homes", {})`, keyed by candle id.
 func ready_home(candle_id: String) -> bool:
+	var lit := _ready_home(candle_id)
+	save()
+	changed.emit()
+	return lit
+
+## ready_home() without the save, so a story effect writes its whole result,
+## and the cleared pending story, in one save.
+func _ready_home(candle_id: String) -> bool:
 	if not World.FAMILIES.has(candle_id):
 		return false
-	var homes: Dictionary = state.get("homes", {})
-	if homes.get(candle_id, false):
+	if state.get("homes", {}).get(candle_id, false):
 		return true
+	if not _pay_hearth(candle_id):
+		return false
+	var house: String = World.FAMILIES[candle_id]["house"]
+	if flag("ferryman"):
+		add_journal("Hester's people are readying the %s house for the family coming home." % house)
+	else:
+		add_journal("Hester's people lit a hearth in the empty %s house, in case anyone ever comes back." % house)
+	return true
+
+func _pay_hearth(candle_id: String) -> bool:
 	if int(state["gold"]) < World.HOME_COST:
 		return false
+	var homes: Dictionary = state.get("homes", {})
 	state["gold"] = int(state["gold"]) - World.HOME_COST
 	homes[candle_id] = true
 	state["homes"] = homes
-	add_journal("Hester's people are readying the %s house for the homecoming." % World.FAMILIES[candle_id]["house"])
-	save()
-	changed.emit()
 	return true
+
+## Answers Hester's list of cold hearths by paying for the hearths that her
+## offer named, in that order. A hearth already lit, or one the gold no longer
+## covers, costs nothing. The answer is recorded even if nothing was paid.
+func _light_hearths(candle_ids: PackedStringArray) -> void:
+	set_flag(World.HEARTHS_FLAG)
+	var lit := []
+	for id in candle_ids:
+		if World.FAMILIES.has(id) and not state.get("homes", {}).get(id, false) and _pay_hearth(id):
+			lit.append(World.FAMILIES[id]["house"])
+	if lit.size() == 1:
+		add_journal("Hester's people lit the %s hearth for the family coming home." % lit[0])
+	elif lit.size() > 1:
+		add_journal("Hester's people lit the %s and %s hearths for the families coming home." % [", ".join(lit.slice(0, -1)), lit[-1]])
 
 func learn_skill(scholar_id: String, skill: String) -> void:
 	state["done"][scholar_id] = true
@@ -638,8 +1052,8 @@ func finish_battle(b: Battle) -> Dictionary:
 		state = _from_json(JSON.parse_string(cp))
 		_state_replaced()
 		state["battles_lost"] = lost_count
-		# Use only spare troops. A retry respects the garrison share the player chose.
-		result["reinforced"] = Town.call_reinforcements(state)
+		# Older saves have no transfer preference. Leave their garrison intact.
+		result["reinforced"] = Town.call_reinforcements(state) if state["town"].get("auto_send", false) else {}
 		state["battle"] = {}
 		result["story"] = "defeat_hint_" + id if World.STORY.has("defeat_hint_" + id) else "defeat_hint_default"
 	save()

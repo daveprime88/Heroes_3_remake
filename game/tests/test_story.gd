@@ -152,7 +152,30 @@ func test_story_text_rules() -> void:
 			for ch in p.get("choices", []):
 				check(String(ch["text"]).length() <= 100, "%s choice fits: %s" % [key, ch["text"]])
 	for id in World.FAMILIES:
-		all += World.FAMILIES[id]["ready"] + World.FAMILIES[id]["seen"]
+		for kind in ["arrive", "seen", "ready"]:
+			var line: String = World.FAMILIES[id][kind]
+			all += line + "\n"
+			check(line.length() <= 200, "%s %s line fits: %s" % [id, kind, line])
+	# The pages built from the save, at their longest.
+	game.new_game("guardian", 8)
+	game.set_flag("ferryman")
+	game.state["gold"] = 99999
+	game.state["town"]["reserve"] = 99999
+	game.state["hero"]["xp"] = 0
+	var built := [World.hearths_page(game.state), World.home_page("candle_morrow", game.state)]
+	game.state["gold"] = 650
+	built.append(World.hearths_page(game.state))
+	built.append({"text": "", "choices": World.chest_choices(game.state)})
+	game.state["hero"]["xp"] = 500
+	game.state["town"]["built"]["inn"] = true
+	built.append({"text": "", "choices": World.chest_choices(game.state)})
+	game.state["flags"].erase("ferryman")
+	game.state["gold"] = 10
+	built.append(World.home_page("candle_morrow", game.state))
+	for p in built:
+		check(String(p["text"]).length() <= 200, "built page fits: %s" % p["text"])
+		for ch in p.get("choices", []):
+			check(String(ch["text"]).length() <= 100, "built choice fits: %s" % ch["text"])
 	for banned in ["fog keeper", "three days ago", "tonight", "In your next fight"]:
 		check(not all.contains(banned), "no '%s'" % banned)
 
@@ -165,3 +188,128 @@ func test_win_saves_the_victory_scene() -> void:
 	game.state["pending_story"] = ""
 	_win("glade_wisps")
 	eq(game.state["pending_story"], "", "nothing pending after a guard")
+
+## A player who follows only the objective sees one memory and lights no
+## hearth. Every family still gets its own homecoming line, and no line repeats.
+func test_every_family_comes_home_without_optional_visits() -> void:
+	game.new_game("guardian", 12)
+	game.state["ending"] = "beacon"
+	var ending := _texts(World.ending_pages(game.state))
+	for id in World.FAMILIES:
+		check(ending.contains(World.FAMILIES[id]["arrive"]), "%s arrives" % World.FAMILIES[id]["house"])
+	var lines := {}
+	for id in World.FAMILIES:
+		for kind in ["arrive", "seen", "ready"]:
+			check(not lines.has(World.FAMILIES[id][kind]), "%s %s line is its own" % [id, kind])
+			lines[World.FAMILIES[id][kind]] = true
+	eq(World.homecoming_pages(game.state).size(), 4, "one line for each family")
+
+## A memory the hero saw, or a hearth Hester lit, replaces that family's plain
+## arrival. A lit hearth wins over a memory. The other families are unchanged.
+func test_what_the_hero_did_changes_each_family_line() -> void:
+	game.new_game("spellcaster", 13)
+	game.state["gold"] = 1000
+	game.glimmer_candle("candle_steps")
+	game.glimmer_candle("candle_morrow")
+	game.ready_home("candle_morrow")
+	var lines := []
+	for p in World.homecoming_pages(game.state):
+		lines.append(String(p["text"]))
+	eq(lines, [World.FAMILIES["candle_steps"]["seen"], World.FAMILIES["candle_pell"]["arrive"],
+		World.FAMILIES["candle_morrow"]["ready"], World.FAMILIES["candle_quill"]["arrive"]], "the family lines in order")
+	check(lines[0].contains("waves back"), "the hero answers Maisie's wave")
+
+## Before Callum's story, nothing tells the player that the families are coming
+## home: not the first candle, its offer, the journal, or the lit hearth.
+func test_hearths_keep_the_mystery_until_callum() -> void:
+	game.new_game("guardian", 14)
+	game.state["gold"] = 1500
+	game.glimmer_candle("candle_steps")
+	var early := _texts(World.pages("intro", game.state)) + _texts(World.pages("memory_arden", game.state))
+	check(early.contains("in case anyone ever comes back"), "the offer is only in case")
+	check(World.pages("ferryman", game.state).back()["who"] != "hester", "no list of hearths before the reveal")
+	game.apply_effect("home:candle_steps")
+	for id in ["candle_pell", "candle_morrow", "candle_quill"]:
+		game.glimmer_candle(id)
+	var told := early + _texts(World.pages("memory_arden", game.state)) + "\n".join(game.state["journal"])
+	for spoiler in ["homecoming", "coming home", "comes home", "come home", "sail home", "return"]:
+		check(not told.contains(spoiler), "no '%s' before Callum" % spoiler)
+	game.set_flag("ferryman")
+	check(World.home_page("candle_pell", game.state)["text"].contains("before the family comes home"), "the offer names the homecoming after Callum")
+
+## With 700 gold, the 500 reserve and four cold hearths, Hester's list offers
+## Arden and Pell for 600 gold and says that 100 gold is left. One tap pays
+## once, records the answer and leaves the other candles' own offers.
+func test_hester_lights_what_the_gold_covers() -> void:
+	game.new_game("guardian", 15)
+	game.set_flag("ferryman")
+	game.state["gold"] = 700
+	var page: Dictionary = World.pages("ferryman", game.state).back()
+	eq(page["who"], "hester", "Hester's list ends Callum's story")
+	check(String(page["text"]).contains("Arden, Pell, Morrow and Quill"), "names every cold hearth")
+	check(String(page["text"]).contains("covers two"), "says how many the gold covers")
+	eq(page["choices"][0]["effect"], "hearths:candle_steps,candle_pell", "the first two in order")
+	check(String(page["choices"][0]["text"]).contains("600 gold, leaves 100 gold, below your 500 reserve"), "price and what is left: " + String(page["choices"][0]["text"]))
+	eq(page["choices"][1]["effect"], "hearths_later", "a free answer")
+	game.apply_effect(page["choices"][0]["effect"])
+	eq(int(game.state["gold"]), 100, "600 gold paid")
+	eq(game.state["homes"], {"candle_steps": true, "candle_pell": true}, "Arden and Pell lit")
+	check(World.hearths_page(game.state).is_empty(), "no second list")
+	game.apply_effect(page["choices"][0]["effect"])
+	eq(int(game.state["gold"]), 100, "a repeated answer charges nothing")
+	check("\n".join(game.state["journal"]).contains("lit the Arden and Pell hearths"), "one journal line")
+	game.state["gold"] = 400
+	eq(World.home_page("candle_morrow", game.state)["choices"][0]["effect"], "home:candle_morrow", "the Morrow candle still offers")
+	check(not World.home_page("candle_pell", game.state).has("choices"), "the Pell candle shows its lit hearth")
+
+## Declining costs nothing and the list never returns. Hester offers nothing
+## when the gold covers no hearth or every hearth is lit.
+func test_hester_offers_only_what_spends_gold() -> void:
+	game.new_game("guardian", 16)
+	game.set_flag("ferryman")
+	game.state["gold"] = 1500
+	var page := World.hearths_page(game.state)
+	check(String(page["choices"][0]["text"]).begins_with("Light all four hearths (1200 gold, leaves 300 gold"), "all four: " + String(page["choices"][0]["text"]))
+	game.apply_effect("hearths_later")
+	eq(int(game.state["gold"]), 1500, "declining is free")
+	eq(game.state["homes"], {}, "nothing lit")
+	check(World.hearths_page(game.state).is_empty(), "no list after an answer")
+	game.state["flags"].erase(World.HEARTHS_FLAG)
+	game.state["gold"] = 299
+	check(World.hearths_page(game.state).is_empty(), "no list without gold for one hearth")
+	game.state["gold"] = 5000
+	game.state["homes"] = {"candle_steps": true, "candle_pell": true, "candle_morrow": true, "candle_quill": true}
+	check(World.hearths_page(game.state).is_empty(), "no list when every hearth is lit")
+	game.state["homes"] = {"candle_steps": true, "candle_pell": true, "candle_morrow": true}
+	page = World.hearths_page(game.state)
+	check(String(page["text"]).contains("Quill hearth is still cold"), "one hearth: " + String(page["text"]))
+	check(String(page["choices"][0]["text"]).begins_with("Light the Quill hearth (300 gold"), "one hearth choice")
+
+## The chest says what each choice gives in this save, also when it is found
+## late: after the inn stands, or with too little experience for a level.
+func test_chest_promise_fits_a_late_find() -> void:
+	game.new_game("guardian", 17)
+	var c := World.chest_choices(game.state)
+	check(String(c[0]["text"]).contains("repairs the Seaside Inn"), "early gold repairs the inn")
+	check(String(c[1]["text"]).contains("enough for a level now"), "early journal gives a level")
+	check(World.pages("chest", game.state).back().get("choices", []).size() == 2, "the chest page has the choices")
+	game.state["hero"]["xp"] = 500
+	game.state["town"]["built"]["inn"] = true
+	c = World.chest_choices(game.state)
+	check(String(c[1]["text"]).contains("needs 100 more"), "late journal: " + String(c[1]["text"]))
+	check(String(c[0]["text"]).contains("keep all 1300 gold"), "late gold: " + String(c[0]["text"]))
+	var gold := int(game.state["gold"])
+	game.apply_effect("chest_gold")
+	eq(int(game.state["gold"]), gold + 1300, "the whole purse")
+	check(not "\n".join(game.state["journal"]).contains("spent the chest's gold on the Seaside Inn"), "the journal matches")
+	game.state["hero"]["xp"] = 1400
+	check(String(World.chest_choices(game.state)[1]["text"]).ends_with("+120 experience."), "no level promise at the top level")
+
+## Odile's line before the mill fight is about the marsh crossing, not the
+## drakes the hero is about to fight.
+func test_odile_promise_is_about_the_crossing() -> void:
+	game.new_game("spellcaster", 18)
+	game.state["companion"] = "odile"
+	var txt := _texts(World.pages("lantern2_before", game.state))
+	check(txt.contains("marsh crossing"), "names the crossing")
+	check(not txt.contains("No drakes"), "no promise about the mill")

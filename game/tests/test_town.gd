@@ -3,12 +3,74 @@ extends "res://tests/test_case.gd"
 func _state(gold: int) -> Dictionary:
 	return {"gold": gold, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
 
-## The steward builds and recruits by default, with a protected reserve.
-func test_defaults_build_and_recruit_with_a_reserve() -> void:
-	var t := Town.new_town()
-	check(t["auto_build"], "auto build is on by default")
-	check(t["auto_recruit"], "auto recruit is on by default")
-	check(int(t["reserve"]) > 0, "a reserve is set by default")
+## Even after the first weekly refill, a new town has spent no gold and
+## has left every available recruit for the player to choose.
+func test_new_game_leaves_every_purchase_and_transfer_to_the_player() -> void:
+	var s := _state(1500)
+	var t: Dictionary = s["town"]
+	for key in ["auto_build", "auto_recruit", "auto_send"]:
+		eq(t[key], false, key + " starts off")
+	Town.process_days(s, 8)
+	eq(s["gold"], 1500 + 7 * Town.BASE_INCOME, "seven days of income")
+	eq(t["built"], {"barracks": true}, "no construction")
+	eq(t["pool"], {"quay_guard": 16}, "two weeks of guards")
+	eq(t["garrison"], {}, "no recruiting")
+	eq(t["reserve"], 500, "a reserve for later orders")
+
+## An exact order moves only those recruits to the garrison. It leaves
+## other kinds, the army and every automation switch alone.
+func test_hire_part_of_one_stack_then_call_it() -> void:
+	var s := _state(1500)
+	var t: Dictionary = s["town"]
+	t["pool"]["briar_scout"] = 3
+	check(Town.hire(s, "quay_guard", 4, true), "the player hires four guards")
+	eq(s["gold"], 1260, "four guards cost 240 gold")
+	eq(t["pool"], {"quay_guard": 4, "briar_scout": 3}, "remaining troops")
+	eq(t["garrison"], {"quay_guard": 4}, "recruits wait in town")
+	eq(s["army"][0]["count"], 5, "no automatic transfer")
+	eq(Town.call_reinforcements(s), {"quay_guard": 4}, "the player sends all four")
+	eq(s["army"][0]["count"], 9, "one combined army stack")
+	Town.process_days(s, 2)
+	eq(s["gold"], 1760, "no further spending")
+
+## A second order from an old panel cannot buy more guards than remain,
+## take money below the reserve without consent or leave a partial order.
+func test_hire_rejects_invalid_orders_without_charging() -> void:
+	var s := _state(700)
+	var before := s.duplicate(true)
+	for n in [-1, 0, 4, 9, 10000000]:
+		check(not Town.hire(s, "quay_guard", n, true), "invalid or over budget: " + str(n))
+	check(not Town.hire(s, "unknown", 1, false), "unknown unit")
+	check(not Town.hire(s, "briar_scout", 1, false), "unavailable unit")
+	eq(s, before, "failed orders changed nothing")
+	check(Town.hire(s, "quay_guard", 6, false), "player released the reserve")
+	before = s.duplicate(true)
+	check(not Town.hire(s, "quay_guard", 6, false), "stale order")
+	eq(s, before, "a repeated order has no effect")
+	s["gold"] = 59
+	check(not Town.hire(s, "quay_guard", 1, false), "cannot borrow from tomorrow")
+
+## Each switch changes only its own task. A plan or reserve alone is never
+## permission to spend, and switching off takes effect at the next dawn.
+func test_automation_can_be_selected_one_task_at_a_time() -> void:
+	var s := _state(1260)
+	var t: Dictionary = s["town"]
+	t["plan"] = "magic"
+	t["pool"]["quay_guard"] = 4
+	t["auto_build"] = true
+	Town.process_days(s, 2)
+	eq(s["gold"], 760, "the Lamp Study cost 1000 after income")
+	check(t["built"].has("study") and t["garrison"].is_empty(), "only building is enabled")
+	t["auto_build"] = false
+	t["reserve"] = 1000
+	t["auto_recruit"] = true
+	Town.process_days(s, 3)
+	eq(t["garrison"], {"quay_guard": 4}, "only hiring is enabled")
+	eq(s["gold"], 1020, "the new reserve holds")
+	t["auto_recruit"] = false
+	Town.process_days(s, 8)
+	eq(s["gold"], 3520, "orders stopped")
+	eq(t["pool"]["quay_guard"], 8, "new recruits wait for the player")
 
 ## Over many days the steward's spending never takes gold below the reserve.
 func test_steward_never_spends_the_reserve() -> void:
@@ -16,6 +78,8 @@ func test_steward_never_spends_the_reserve() -> void:
 		var s := _state(3000)
 		s["town"]["plan"] = plan
 		s["town"]["reserve"] = 1000
+		s["town"]["auto_build"] = true
+		s["town"]["auto_recruit"] = true
 		for day in range(2, 40):
 			var before: int = s["gold"] + Town.income(s["town"])
 			Town.process_days(s, day)
@@ -25,6 +89,8 @@ func test_steward_never_spends_the_reserve() -> void:
 ## Processing the same day twice, as after a reload, pays and recruits once.
 func test_reprocessing_a_day_changes_nothing() -> void:
 	var s := _state(5000)
+	s["town"]["auto_build"] = true
+	s["town"]["auto_recruit"] = true
 	Town.process_days(s, 8)
 	var snap := JSON.stringify(s)
 	Town.process_days(s, 8)

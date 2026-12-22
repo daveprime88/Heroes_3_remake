@@ -14,6 +14,7 @@ signal done(result: Dictionary)
 
 const UIArt := preload("res://assets/art/art.gd")
 const FX := preload("res://ui/battle_fx.gd")
+const Spellbook := preload("res://ui/spellbook.gd")
 const R := 50.0
 const STEP_TIME := 0.09
 
@@ -1034,54 +1035,12 @@ func _open_spells() -> void:
 	if not _can_act():
 		return
 	if _spell_popup:
-		_spell_popup.queue_free()
-		_spell_popup = null
+		_close_spells()
 		return
-	var col := UI.vbox(8)
-	col.add_child(UI.label("Spellbook  ·  %d mana" % int(battle.hero["mana"]), 22, UI.GOLD))
-	if battle.hero_cast_round == battle.round_no:
-		col.add_child(UI.label("The hero has already cast a spell this round.", 18, UI.DIM))
-	# Two columns keep all six spells on one landscape phone screen without scrolling.
-	var grid := GridContainer.new()
-	grid.columns = 2 if battle.hero["spells"].size() > 2 else 1
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 10)
-	for sp in battle.hero["spells"]:
-		var info: Dictionary = Creatures.SPELLS[sp]
-		var cell := UI.vbox(4)
-		cell.custom_minimum_size = Vector2(370, 0)
-		var b := UI.button("%s  (%d)" % [info["name"], info["cost"]], func(): _pick_spell(sp))
-		var has_target := battle.spell_has_target(sp)
-		b.disabled = not battle.can_cast(sp) or not has_target
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		cell.add_child(b)
-		var amount := Creatures.spell_amount(sp, int(battle.hero["power"]))
-		var t := String(info["text"]).split(" Outside battle")[0]
-		if amount > 0:
-			t += " Now: %d." % amount
-		if not has_target:
-			t += " Every stack is at full strength." if sp == "mend" else " No stack can take it now."
-		var l := UI.label(t, 16, UI.DIM, true)
-		l.custom_minimum_size.x = 360
-		cell.add_child(l)
-		grid.add_child(cell)
-	col.add_child(grid)
-	col.add_child(UI.button("Close", _close_spells))
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, minf(520.0, size.y - 120.0))
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.add_child(col)
-	_spell_popup = UI.overlay(UI.panel(scroll), 0.4)
+	var book := Spellbook.new()
+	book.setup(battle, _pick_spell, _close_spells)
+	_spell_popup = UI.overlay(book, 0.54)
 	add_child(_spell_popup)
-	_fit_spellbook.call_deferred(scroll, col)
-
-## Shrinks the spellbook to its contents once the text has wrapped, so a short
-## spell list does not sit in a tall empty panel.
-func _fit_spellbook(scroll: ScrollContainer, col: Control) -> void:
-	if not is_instance_valid(scroll):
-		return
-	var need := col.get_combined_minimum_size()
-	scroll.custom_minimum_size = Vector2(need.x, minf(need.y, size.y - 120.0))
 
 func _close_spells() -> void:
 	if _spell_popup:
@@ -1144,12 +1103,16 @@ func _spell_target_ok(sp: String, st: Dictionary) -> bool:
 		return false
 	if Creatures.SPELLS[sp]["target"] == "all_enemies":
 		return st["side"] == "enemy"
-	return battle.spell_target_ok(sp, st["id"])
+	return battle.spell_would_help(sp, st["id"])
 
 func _tap_spell(st: Dictionary) -> void:
 	var info: Dictionary = Creatures.SPELLS[spell_mode]
 	if not _spell_target_ok(spell_mode, st):
-		if spell_mode == "mend" and not st.is_empty() and st["side"] == "player":
+		if spell_mode == "glimmer" and st.get("marked", false):
+			_info.text = "Already marked. Attack this stack to ignore its defence."
+		elif spell_mode == "ward" and st.get("ward", 0) >= 2:
+			_info.text = "Already protected through the next round. Choose another stack."
+		elif spell_mode == "mend" and not st.is_empty() and st["side"] == "player":
 			_info.text = "%s %s unhurt. Mend needs a wounded stack." % [_name(st), "is" if st["count"] == 1 else "are"]
 		else:
 			_info.text = "%s needs %s." % [info["name"], "an enemy stack" if _spell_hits_enemies(spell_mode) else "one of your stacks"]
@@ -1245,7 +1208,8 @@ func _refresh_hud(active_override: int = -1) -> void:
 	if can:
 		var a := battle.active()
 		_btn_wait.disabled = battle.waited_this_round.has(a["id"])
-		_btn_spell.disabled = battle.hero_cast_round == battle.round_no or battle.hero["spells"].is_empty()
+		# After a cast the player can still read the book and plan next round.
+		_btn_spell.disabled = battle.hero["spells"].is_empty()
 		if sel_kind == "" and spell_mode == "":
 			var hint := "Shoot an enemy, or move." if battle.can_shoot(a) else "Tap an enemy to attack, or a glowing hex to move."
 			_info.text = "Your turn: %s. %s" % [_name(a), hint]
@@ -1564,6 +1528,13 @@ func _draw_stack(s: Dictionary, act: Dictionary, can: bool, att_ok: Dictionary) 
 		var tri := PackedVector2Array([Vector2(feet.x - 9, y - 10), Vector2(feet.x + 9, y - 10), Vector2(feet.x, y)])
 		draw_colored_polygon(PackedVector2Array([tri[0] + Vector2(-2, -2), tri[1] + Vector2(2, -2), tri[2] + Vector2(0, 3)]), Color(0, 0, 0, 0.55))
 		draw_colored_polygon(tri, UI.GOLD)
+	if s["haste"] > 0:
+		var edge := head + Vector2(25.0 * _rest_face(s), 12.0)
+		for i in 2:
+			var tip := edge + Vector2(0.0, i * 6.0)
+			var points := PackedVector2Array([tip + Vector2(-7, 6), tip, tip + Vector2(7, 6)])
+			draw_polyline(points, Color(0.0, 0.08, 0.08, a), 5.0, true)
+			draw_polyline(points, Color(0.7, 1.0, 0.9, a), 2.5, true)
 	if s["marked"]:
 		FX.star(self, head + Vector2(R * 0.45 * _rest_face(s), 12), 9.0 + 2.0 * pulse, Color(0.65, 0.88, 1.0, 0.75 + 0.25 * pulse))
 	if s["defending"]:

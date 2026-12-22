@@ -221,12 +221,13 @@ func test_walk_on_waits_while_a_story_is_open() -> void:
 
 # --- Troops ----------------------------------------------------------------
 
-## Using a signal post calls the spare troops in one step and names exactly
+## With automatic transfers on, a signal post calls the troops and names
 ## who joined and who stays. It does not open the town screen.
 func test_signal_post_calls_troops_in_one_step() -> void:
 	await _make("guardian", Vector2i(21, 8), func():
 		game.set_flag("moth")
 		game.state["lanterns"] = 2
+		game.state["town"]["auto_send"] = true
 		game.state["town"]["keep"] = "quarter"
 		game.state["town"]["garrison"] = {"quay_guard": 20})
 	var before := int(game.state["army"][0]["count"])
@@ -247,20 +248,34 @@ func test_first_call_sends_every_recruit_by_default() -> void:
 	await _make("guardian", Vector2i(21, 8), func():
 		game.set_flag("moth")
 		game.state["lanterns"] = 2
-		game.state["town"]["auto_build"] = false
+		game.state["town"]["auto_recruit"] = true
 		game.end_day())
 	var before := int(game.state["army"][0]["count"])
 	var gold := int(game.state["gold"])
 	check(gold >= int(game.state["town"]["reserve"]), "the reserve survived recruitment")
 	eq(adv.nearby_station(), "waypoint", "the town panel recognises the post")
 	_tap_cell(Vector2i(21, 9))
+	eq(reached_log, ["@reinforce"], "the post opens the troop controls")
+	eq(int(game.state["army"][0]["count"]), before, "automatic hiring does not send troops")
+	adv._action_btn.pressed.emit()
 	eq(int(game.state["army"][0]["count"]), before + 8, "all eight guards joined")
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 0, "no hidden garrison")
 	eq(int(game.state["gold"]), gold, "calling paid recruits costs nothing")
 
-## Reaching Saltmere brings the recruits into the hero's army before town opens.
-func test_town_calls_troops_then_opens() -> void:
+## Visiting town lets the player inspect the garrison before moving anyone.
+func test_town_keeps_recruits_until_asked() -> void:
 	await _make("guardian", Vector2i(3, 10), func(): game.state["town"]["garrison"] = {"briar_scout": 8})
+	var before: Array = game.state["army"].duplicate(true)
+	adv._use_object(World.object_by_id("town"))
+	eq(reached_log, ["@town"], "the town opens")
+	eq(game.state["army"], before, "the army stayed unchanged")
+	eq(game.state["town"]["garrison"], {"briar_scout": 8}, "the garrison stayed unchanged")
+
+## Automatic transfers bring recruits into the army before town opens.
+func test_town_calls_troops_then_opens() -> void:
+	await _make("guardian", Vector2i(3, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"briar_scout": 8})
 	adv._use_object(World.object_by_id("town"))
 	eq(reached_log, ["@town"], "the town opens")
 	var scouts := 0
@@ -329,12 +344,13 @@ func test_look_glides_to_the_target() -> void:
 ## When nothing changes, the minimap does not redraw. A pan redraws it.
 func test_minimap_redraws_only_on_change() -> void:
 	await _make("spellcaster", World.START)
-	await _frames(4)
+	# The minimap limits redraws by elapsed time, independent of frame rate.
+	await tree.create_timer(0.09).timeout
 	var n: int = adv.minimap.draws
 	await _frames(8)
 	eq(adv.minimap.draws, n, "minimap draws while idle")
 	adv.look_at_world(Vector2(20, 10) * 72.0, false)
-	await _frames(3)
+	await tree.create_timer(0.09).timeout
 	check(adv.minimap.draws > n, "the minimap redraws after a pan")
 
 # --- Inspecting --------------------------------------------------------------
@@ -432,3 +448,177 @@ func test_second_tap_on_the_kept_goal_uses_the_object() -> void:
 	eq(adv.map.preview_goal, goal, "the kept goal is still shown after the rest")
 	_tap_cell(goal)
 	check("@scholar:scholar_road" in reached_log, "the scholar's offer opens: %s" % [reached_log])
+
+# --- Guards on the way ----------------------------------------------------------
+
+func _bram_on_the_mill_road() -> void:
+	game.set_flag("moth")
+	game.set_flag("lantern1")
+	game.set_flag("companion")
+	game.set_flag("bridge_mended")
+	game.state["lanterns"] = 1
+	game.state["companion"] = "bram"
+	game.state["hero"]["mp"] = 99
+
+## A guard that comes into view on the way is walked round when the way round
+## costs no more than the slack. The walk does not stop and starts no fight.
+## Entering a guard's zone always opens its question, so an empty question
+## log shows that the hero stayed outside every zone.
+func test_walk_goes_round_a_guard_seen_on_the_way() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 99)
+	var goal := Vector2i(12, 1)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(game.hero_pos(), goal, "the hero reaches the place")
+	check(reached_log.is_empty(), "no guard question: %s" % [reached_log])
+
+## When the only way round a guard seen on the way is much longer, the walk
+## stops before the zone and shows the new way. The player chooses: walk on
+## round the guard, or tap the guard to fight it.
+func test_walk_stops_when_the_way_round_a_new_guard_is_longer() -> void:
+	await _make("guardian", Vector2i(18, 10), _bram_on_the_mill_road)
+	var goal := Vector2i(21, 2)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	check(adv._info.text.contains("You spot a pack of reed drakes ahead"), "the hint names the new guard: " + adv._info.text)
+	check(adv._action.visible and adv._action_btn.text == "Walk on", "the action offers the way round: " + adv._action_btn.text)
+	check(reached_log.is_empty(), "no guard question yet: %s" % [reached_log])
+	await adv.walk_on()
+	await _frames(1)
+	eq(reached_log, ["@battle:lantern_mill"], "the hero reaches the mill lantern without meeting the drakes")
+
+## A guard seen on the way that blocks the only road needs no extra stop:
+## the walk goes on, and entering the zone asks the usual guard question.
+func test_walk_meets_a_new_guard_on_the_only_road() -> void:
+	await _make("guardian", Vector2i(10, 10), _bram_on_the_mill_road)
+	_tap_cell(Vector2i(20, 10))
+	check(not adv._info.text.contains("reed drakes"), "the preview does not name the unseen sentries: " + adv._info.text)
+	_tap_cell(Vector2i(20, 10))
+	await _frames(1)
+	check("@battle:bridge_sentries" in reached_log, "the sentries' question opens: %s" % [reached_log])
+	eq(game.hero_pos(), Vector2i(15, 10), "the hero stops at the edge of the zone")
+
+## After "Not yet" the hero stands in the guard's zone. A route through the
+## guard's tile asks the guard question again instead of stopping on a
+## blocked step, so the player is never stuck in a loop of new routes.
+func test_route_through_a_guard_after_backing_away_asks_again() -> void:
+	await _make("guardian", Vector2i(15, 10), _bram_on_the_mill_road)
+	_tap_cell(Vector2i(20, 10))
+	_tap_cell(Vector2i(20, 10))
+	await _frames(1)
+	check("@battle:bridge_sentries" in reached_log, "the sentries' question opens: %s" % [reached_log])
+	eq(game.hero_pos(), Vector2i(15, 10), "the hero stays beside the sentries")
+	check(adv._info.text.contains("Guards ahead: a pack of reed drakes"), "the hint names the guard: " + adv._info.text)
+	check(adv.journey.is_empty(), "no journey is left to walk past the guard")
+
+## After a lost battle in the glade the hero stands in the wisps' zone. A tap
+## on the moth walks beside it and opens the wisps' question. The moth joins
+## only after the wisps are beaten.
+func test_moth_after_a_lost_glade_battle_asks_for_the_fight() -> void:
+	await _make("guardian", Vector2i(8, 3), func():
+		game.state["done"]["candle_steps"] = true
+		game.state["army"] = [{"type": "quay_guard", "count": 1}]
+		var b: Battle = game.begin_battle("glade_wisps")
+		b.apply({"t": "auto"})
+		game.finish_battle(b))
+	eq(int(game.state["battles_lost"]), 1, "the glade battle was lost")
+	_tap_cell(Vector2i(9, 1))
+	_tap_cell(Vector2i(9, 1))
+	await _frames(1)
+	check("@battle:glade_wisps" in reached_log, "the wisps' question opens: %s" % [reached_log])
+	check(not game.flag("moth"), "the moth has not joined")
+
+# --- Previews and the goal ----------------------------------------------------------
+
+## A tap reports its route through signals, not through hint text: the
+## planned route names its goal, and clearing it tells the listeners.
+func test_preview_signals_carry_the_route() -> void:
+	await _make("spellcaster", World.START)
+	var planned: Array = []
+	var changes := [0]
+	adv.map.route_planned.connect(func(found, goal, what): planned.append([found["path"].size(), goal, what]))
+	adv.map.preview_changed.connect(func(): changes[0] += 1)
+	_tap_cell(Vector2i(7, 10))
+	eq(planned.size(), 1, "route_planned signals")
+	if planned.size() == 1:
+		eq(planned[0][1], Vector2i(7, 10), "the planned goal")
+		eq(planned[0][2], "Walk here", "the name of the place")
+		check(planned[0][0] > 0, "the route has steps")
+	adv.cancel_journey()
+	eq(changes[0], 2, "preview_changed for the plan and the clear")
+
+## A tap on the fogged tile of a guard previews a walk into the fog. Neither
+## the route nor the hint shows the guard.
+func test_preview_into_the_fog_hides_the_guard() -> void:
+	await _make("guardian", World.START)
+	_tap_cell(Vector2i(9, 2))
+	eq(adv.map.preview.get("path", []).back() if not adv.map.preview.get("path", []).is_empty() else null, Vector2i(9, 2), "the route ends on the tapped tile")
+	check(adv._info.text.begins_with("Into the fog:"), "the hint: " + adv._info.text)
+	check(not adv._info.text.contains("wisp"), "the hint does not name the wisps")
+
+## A seen guard is named as guards, with the hero's arrival as the subject of
+## the timing, so the hint reads as a sentence and warns of the fight.
+func test_preview_of_a_seen_guard_names_the_guards() -> void:
+	await _make("guardian", Vector2i(9, 5))
+	_tap_cell(Vector2i(9, 2))
+	check(adv._info.text.begins_with("Guards: a pack of fog wisps."), "the hint: " + adv._info.text)
+	check(adv._info.text.contains("arrival today") and not adv._info.text.contains("arrives"), "the timing: " + adv._info.text)
+
+## Each stage of the main quest, including the one after a lost glade
+## battle, gives the Goal button a way to the objective. The second tap on
+## the goal then sets off, so a beginner always has a next action.
+func test_goal_button_plans_a_way_at_every_stage() -> void:
+	var stages := [
+		["the Arden candle", World.START, func(): pass],
+		["the moth", Vector2i(6, 8), func(): game.state["done"]["candle_steps"] = true],
+		["the moth after a defeat", Vector2i(8, 3), func():
+			game.state["done"]["candle_steps"] = true
+			game.state["battles_lost"] = 1],
+		["the market lantern", Vector2i(8, 3), func():
+			game.state["done"]["glade_wisps"] = true
+			game.set_flag("moth")],
+		["the travellers", Vector2i(10, 16), func():
+			game.set_flag("moth")
+			game.set_flag("lantern1")
+			game.state["lanterns"] = 1],
+		["the bridge with Bram", Vector2i(10, 17), func():
+			game.set_flag("moth")
+			game.set_flag("lantern1")
+			game.state["lanterns"] = 1
+			game.state["companion"] = "bram"],
+		["the mill with Bram", Vector2i(13, 10), func():
+			_bram_on_the_mill_road()],
+		["the marsh with Odile", Vector2i(10, 17), func():
+			game.set_flag("moth")
+			game.set_flag("lantern1")
+			game.state["lanterns"] = 1
+			game.state["companion"] = "odile"],
+		["the mill with Odile", Vector2i(14, 3), func():
+			game.set_flag("moth")
+			game.set_flag("lantern1")
+			game.set_flag("marsh_crossed")
+			game.state["lanterns"] = 1
+			game.state["companion"] = "odile"],
+		["Old Callum", Vector2i(21, 3), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2],
+		["the breakwater", Vector2i(31, 14), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2
+			game.set_flag("ferryman")],
+	]
+	for st in stages:
+		await _make("guardian", st[1], st[2])
+		var goal: Vector2i = game.objective()["pos"]
+		adv.look_at_goal()
+		check(adv._info.text.contains("Tap it again"), "%s: the hint offers the next tap: %s" % [st[0], adv._info.text])
+		eq(adv.map.preview_goal, goal, "%s: the planned goal" % st[0])
+		check(not adv.map.preview.get("path", []).is_empty(), "%s: the way has steps" % st[0])
+	# The second tap on the planned goal sets off.
+	await _make("guardian", World.START)
+	adv.look_at_goal()
+	_tap_cell(game.objective()["pos"])
+	await _frames(1)
+	check(game.hero_pos() != World.START, "the second tap on the goal walks")

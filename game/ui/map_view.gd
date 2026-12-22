@@ -15,7 +15,16 @@ extends Control
 
 signal walk_requested(path: Array, costs: Array, target: Dictionary)
 signal object_tapped(obj: Dictionary)
+## A message for the hint bar, such as why a place cannot be reached.
 signal info(text: String)
+## The player tapped the hero's own tile.
+signal hero_tapped
+## A tap planned the route now in `preview`. `what` names the place, such as
+## "Gold", "Walk here" or "Into the fog". A guard the player has not seen
+## never appears in the route or in `what`.
+signal route_planned(found: Dictionary, goal: Vector2i, what: String)
+## The previewed route was shown, replaced or cleared.
+signal preview_changed
 
 const MapPaint := preload("res://ui/map/paint.gd")
 const MapArt := preload("res://ui/map/sprites.gd")
@@ -124,6 +133,10 @@ func _process(delta: float) -> void:
 func _center(p: Vector2i) -> Vector2:
 	return Vector2(p.x + 0.5, p.y + 0.5) * TILE
 
+## The middle of a tile in big-map pixels.
+func cell_center(p: Vector2i) -> Vector2:
+	return _center(p)
+
 func center_on(px: Vector2, instant: bool = false) -> void:
 	var target := px - size / 2.0
 	if instant:
@@ -138,13 +151,45 @@ func _clamp_cam(c: Vector2) -> Vector2:
 	return Vector2(clampf(c.x, -margin, maxf(-margin, world.x - size.x + margin)),
 		clampf(c.y, -margin, maxf(-margin, world.y - size.y + margin)))
 
+## The camera position that keeps the view inside the map's margins.
+func clamp_cam(c: Vector2) -> Vector2:
+	return _clamp_cam(c)
+
+## Asks for a redraw after a change the map cannot see, such as a camera move.
+func mark_dirty() -> void:
+	_mark_dirty()
+
 func follow_hero() -> void:
 	center_on(hero_px)
 
 func clear_preview() -> void:
+	var had := not preview.is_empty() or preview_goal.x >= 0
 	preview = {}
 	preview_goal = Vector2i(-1, -1)
 	_dirty = true
+	if had:
+		preview_changed.emit()
+
+## Shows `found` as the route to `goal`, as if the player had tapped there.
+## A second tap on `goal` then walks it.
+func show_route(found: Dictionary, goal: Vector2i) -> void:
+	preview = found
+	preview_goal = goal
+	_dirty = true
+	preview_changed.emit()
+
+## Plans the way to `cell` and shows it, as a first tap does. The plan leaves
+## out guards that the player has not seen. Returns {"ok": true, "what": ...}
+## with the name of the place, or {"ok": false, "reason": ...} for the hint bar.
+func preview_to(cell: Vector2i) -> Dictionary:
+	var fogged := not Game.is_explored(cell)
+	var obj := {} if fogged else Game.object_at(cell)
+	var found := Game.find_path(Game.hero_pos(), cell, true)
+	if found["path"].is_empty():
+		clear_preview()
+		return {"ok": false, "reason": "The fog hides that place. Walk closer to see it." if fogged else _why_blocked(cell)}
+	show_route(found, cell)
+	return {"ok": true, "what": describe(obj) if not obj.is_empty() else ("Into the fog" if fogged else "Walk here")}
 
 # --- Input ---------------------------------------------------------------
 
@@ -179,16 +224,15 @@ func _tap(pos: Vector2) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= World.WIDTH or cell.y >= World.HEIGHT:
 		return
 	var hero := Game.hero_pos()
-	var fogged := not Game.is_explored(cell)
 	# Objects in the fog stay hidden. The hero can still walk into the fog.
-	var obj := {} if fogged else Game.object_at(cell)
+	var obj := Game.object_at(cell) if Game.is_explored(cell) else {}
 	var near := absi(cell.x - hero.x) <= 1 and absi(cell.y - hero.y) <= 1
 	if cell == hero:
 		clear_preview()
-		info.emit("%s stands here with the army." % Game.state["hero"]["name"])
+		hero_tapped.emit()
 		return
 	# An object next to the hero is used straight away. There is nothing to preview.
-	if not obj.is_empty() and near and Game.is_explored(cell):
+	if not obj.is_empty() and near:
 		clear_preview()
 		object_tapped.emit(obj)
 		return
@@ -197,22 +241,11 @@ func _tap(pos: Vector2) -> void:
 		clear_preview()
 		walk_requested.emit(p["path"], p["costs"], p.get("target", {}))
 		return
-	var found := Game.find_path(hero, cell)
-	if found["path"].is_empty() and not (not obj.is_empty() and near):
-		clear_preview()
-		info.emit("The fog hides that place. Walk closer to see it." if fogged else _why_blocked(cell))
+	var plan := preview_to(cell)
+	if not plan["ok"]:
+		info.emit(plan["reason"])
 		return
-	preview = found
-	preview_goal = cell
-	var total: int = found["costs"].back() if not found["costs"].is_empty() else 0
-	var mp: int = Game.state["hero"]["mp"]
-	var days := 0
-	if total > mp:
-		var max_mp: int = Game.stats()["max_mp"]
-		days = int(ceil(float(total - mp) / max_mp))
-	var what := _describe(obj) if not obj.is_empty() else ("Into the fog" if fogged else "Walk here")
-	var when := "today" if days == 0 else ("in %d day%s" % [days, "s" if days > 1 else ""])
-	info.emit("%s: arrives %s. Tap again to go." % [what, when])
+	route_planned.emit(preview, preview_goal, plan["what"])
 	Sound.sfx("tap")
 
 func _why_blocked(cell: Vector2i) -> String:
@@ -228,8 +261,15 @@ func _why_blocked(cell: Vector2i) -> String:
 	return "There is no way there from here."
 
 func _describe(o: Dictionary) -> String:
+	return describe(o)
+
+## A short name for an object, capitalised to start a sentence, such as
+## "A pack of fog wisps" or "The market well".
+func describe(o: Dictionary) -> String:
 	match o["type"]:
-		"guard": return "%s %s" % [UI.strength_word(o["army"]), Creatures.t(o["army"][0]["type"])["name"].to_lower() + "s"]
+		"guard":
+			var kind: String = Creatures.t(o["army"][0]["type"])["name"].to_lower()
+			return "%s %s" % [UI.strength_word(o["army"]), kind if kind.ends_with("s") else kind + "s"]
 		"lantern": return o.get("label", "A dark lantern")
 		"town": return "Saltmere"
 		"candle": return "A blue candle"

@@ -5,8 +5,12 @@ extends Control
 ## lanterns return (see town_vista.gd). One compact panel in the lower left
 ## holds the steward's plan. Buildings, Troops and Hero open in the same panel,
 ## which then grows to full height but still leaves more than half of the
-## painting in view. Calling troops into the army works only when the hero
+## painting in view. Sending troops to the hero works only when the hero
 ## stands at the town or a signal post.
+##
+## The player buys everything by hand until they turn on Auto-build or
+## Auto-hire on the steward page, or Auto-send on the troops page. Other
+## settings never turn these on.
 ##
 ## Every number on this screen comes from the rules in `Town` and
 ## `Progression`. Forecasts run those rules on a copy of the save
@@ -41,6 +45,12 @@ var _pin: Button
 var _dialog: Control
 var _focus := ""
 var _cards := {}
+## Troops from the last manual hire, shown on the troops page until they
+## are sent or the page changes.
+var _last_hire := {}
+## The troop kind and count in the open quantity picker.
+var picker_type := ""
+var picker_count := 0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -189,7 +199,8 @@ func _place_pin() -> void:
 	if nb.is_empty() or not Vista.PLACES.has(nb["key"]):
 		_pin.visible = false
 		return
-	_pin.text = "Next: " + Town.BUILDINGS[nb["key"]]["name"]
+	var auto: bool = Game.state["town"]["auto_build"]
+	_pin.text = ("Next: " if auto else "Plan suggests: ") + Town.BUILDINGS[nb["key"]]["name"]
 	_pin.size = _pin.get_combined_minimum_size()
 	var r: Rect2 = vista.screen_rect(Vista.PLACES[nb["key"]]["rect"])
 	var pos := Vector2(r.get_center().x - _pin.size.x * 0.5, r.position.y - _pin.size.y - 4)
@@ -203,6 +214,7 @@ func _place_pin() -> void:
 
 func show_page(key: String) -> void:
 	page = key
+	_last_hire = {}
 	_refresh()
 	if key != "buildings":
 		_set_focus("")
@@ -321,14 +333,9 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	head.add_child(UI.portrait("hester", 64))
 	var who := UI.vbox(2)
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var nb: Dictionary = out["next"]
-	if nb.is_empty():
-		who.add_child(_text("The plan is complete", 19, UI.GOLD))
-		who.add_child(_text("Every building in it stands.", 16, UI.DIM))
-	else:
-		var b: Dictionary = Town.BUILDINGS[nb["key"]]
-		who.add_child(_text("Next: %s · %d gold" % [b["name"], int(nb["cost"])], 19, UI.GOLD))
-		who.add_child(_text(b["text"], 16, UI.DIM))
+	var head_text := steward_head(out)
+	who.add_child(_text(head_text[0], 19, UI.GOLD))
+	who.add_child(_text(head_text[1], 16, UI.DIM))
 	head.add_child(who)
 	left.add_child(head)
 	left.add_child(_text(steward_line(out), 18))
@@ -349,10 +356,10 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	right.add_child(_text(Town.PLANS[town["plan"]]["why"], 16, UI.DIM))
 	right.add_child(_caption("Hester each day"))
 	var daily := UI.hbox(6)
-	for opt in [["auto_build", "Build"], ["auto_recruit", "Recruit"]]:
+	for opt in [["auto_build", "Auto-build"], ["auto_recruit", "Auto-hire"]]:
 		var key: String = opt[0]
 		var on: bool = town[key]
-		var b := UI.button("%s: %s" % [opt[1], "On" if on else "Paused"], func():
+		var b := UI.button("%s: %s" % [opt[1], "On" if on else "Off"], func():
 			town[key] = not town[key]
 			Game.save()
 			Game.changed.emit()
@@ -368,11 +375,34 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 		res.append([r, str(r)])
 	right.add_child(_choices(res, int(town["reserve"]), func(val): town["reserve"] = val))
 
+## The two lines beside Hester's portrait. In manual mode they say that
+## nothing is bought for the player. Otherwise they name the next purchase
+## in the forecast and when it happens.
+func steward_head(out: Dictionary) -> Array:
+	var town: Dictionary = Game.state["town"]
+	if out["paused"]:
+		return ["Manual: you buy everything", "Hester collects income and spends nothing."]
+	var today := int(Game.state["day"])
+	for e in out["forecast"]:
+		var when := "Tomorrow" if int(e["day"]) == today + 1 else "Day %d" % int(e["day"])
+		if not e["built"].is_empty():
+			var b: Dictionary = Town.BUILDINGS[e["built"][0]]
+			return ["Next: %s · %d gold" % [b["name"], int(b["cost"])], "%s. %s" % [when, b["text"]]]
+		if not e["hired"].is_empty():
+			return ["Next: hire %s · %d gold" % [_hire_summary(e["hired"]), int(e["hire_cost"])], "%s, into the garrison." % when]
+	var nb: Dictionary = out["next"]
+	if town["auto_build"] and not nb.is_empty():
+		var b: Dictionary = Town.BUILDINGS[nb["key"]]
+		return ["Next: %s · %d gold" % [b["name"], int(nb["cost"])], "Not affordable in the next %d days." % out["forecast"].size()]
+	if town["auto_build"]:
+		return ["The plan is complete", "Every building in it stands."]
+	return ["Nothing to hire yet", "Auto-hire buys new recruits with the gold above the reserve."]
+
 ## Hester's one-line summary of tomorrow, in her voice.
 func steward_line(out: Dictionary) -> String:
 	var town: Dictionary = Game.state["town"]
 	if out["paused"]:
-		return "Hester: \"I'm paused. I only collect income until you switch me back on.\""
+		return "Hester: \"You manage the town. I collect income but build and hire nothing until you turn on Auto-build or Auto-hire.\""
 	var t: Dictionary = out["tomorrow"]
 	var nb: Dictionary = out["next"]
 	var reserve := int(town["reserve"])
@@ -385,9 +415,10 @@ func steward_line(out: Dictionary) -> String:
 		say = "Tomorrow I hire %s." % _hire_summary(t["hired"])
 	if t["built"].is_empty():
 		if nb.is_empty():
-			say += " I recruit with the gold above the reserve."
+			if town["auto_recruit"]:
+				say += " I hire with the gold above the reserve."
 		elif not town["auto_build"]:
-			say += " Building is paused, so the %s waits for you." % Town.BUILDINGS[nb["key"]]["name"]
+			say += " Auto-build is off, so the %s waits for you." % Town.BUILDINGS[nb["key"]]["name"]
 		else:
 			var need := int(nb["cost"]) - Town.spendable(Game.state)
 			var name: String = Town.BUILDINGS[nb["key"]]["name"]
@@ -416,7 +447,8 @@ func _upcoming(out: Dictionary) -> Control:
 			rows += 1
 	if rows == 0:
 		var last: Dictionary = out["forecast"][-1]
-		box.add_child(_text("Nothing in the next %d days. Gold grows to %d." % [out["forecast"].size(), int(last["gold"])], 17, UI.INK))
+		var why := "Manual mode. " if out["paused"] else ""
+		box.add_child(_text("%sNothing in the next %d days. Gold grows to %d." % [why, out["forecast"].size(), int(last["gold"])], 17, UI.INK))
 	return box
 
 func _spend_row(when: String, what: String, gold: int) -> HBoxContainer:
@@ -452,6 +484,11 @@ func _hire_summary(counts: Dictionary) -> String:
 static func _troops(t: String, n: int) -> String:
 	var name: String = Creatures.t(t)["name"]
 	return "%d %s%s" % [n, name, "" if n == 1 or name.ends_with("s") else "s"]
+
+## "Quay Guards", "Bell Wardens".
+static func _plural(t: String) -> String:
+	var name: String = Creatures.t(t)["name"]
+	return name if name.ends_with("s") else name + "s"
 
 # --- Buildings -----------------------------------------------------------
 
@@ -495,7 +532,7 @@ func _building_card(key: String, town: Dictionary, is_next: bool) -> PanelContai
 	n.autowrap_mode = TextServer.AUTOWRAP_OFF
 	name_row.add_child(n)
 	if is_next:
-		name_row.add_child(UI.label("Hester's next", 16, UI.BLUE))
+		name_row.add_child(UI.label("Hester's next" if town["auto_build"] else "Plan suggests", 16, UI.BLUE))
 	col.add_child(name_row)
 	col.add_child(_text(b["text"], 17, UI.INK))
 	var status := ""
@@ -638,6 +675,9 @@ func _build(key: String) -> void:
 
 func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	var st: Dictionary = Game.state
+	var can_send := at_town or at_post
+	if not _last_hire.is_empty():
+		v.add_child(_hire_notice(town, can_send))
 	var today := int(st["day"])
 	for e in Forecast.days(st, 7):
 		if e["week"]:
@@ -654,7 +694,7 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	for t in kinds:
 		v.add_child(_troop_card(t, town, growth))
 
-	v.add_child(_caption("Hire now"))
+	v.add_child(_caption("Hire every kind at once"))
 	var safe := Forecast.hire_preview(st, true)
 	var all := Forecast.hire_preview(st, false)
 	var box := UI.vbox(8)
@@ -669,8 +709,19 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 			_troop_list(all["bought"]), int(all["cost"]), used], "Hire all", func(): request_hire(false)))
 	v.add_child(UI.panel(box, Color(0.1, 0.12, 0.2, 0.92)))
 
-	v.add_child(_caption("Send troops to the army"))
+	v.add_child(_caption("Send troops to the hero"))
 	var send := UI.vbox(8)
+	var auto: bool = town.get("auto_send", false)
+	var auto_btn := UI.button("Auto-send: %s" % ("On" if auto else "Off"), func():
+		town["auto_send"] = not town.get("auto_send", false)
+		Game.save()
+		Game.changed.emit()
+		_refresh(), 200)
+	auto_btn.add_theme_font_size_override("font_size", 18)
+	auto_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_select(auto_btn, auto)
+	send.add_child(auto_btn)
+	send.add_child(_text(auto_send_text(auto), 16, UI.INK if auto else UI.DIM))
 	var keep_row := UI.hbox(8)
 	var kl := UI.label("Keep in town", 17, UI.DIM)
 	kl.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -683,21 +734,14 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	keep_row.add_child(chips)
 	send.add_child(keep_row)
 	var r := Town.reinforcements(town)
-	var sim: Dictionary = st.duplicate(true)
-	var moved := Town.call_reinforcements(sim)
-	var stays := {}
-	for t in town["garrison"]:
-		var n := int(town["garrison"][t]) - int(moved.get(t, 0))
-		if n > 0:
-			stays[t] = n
+	var preview := _send_preview()
+	var moved: Dictionary = preview["moved"]
 	send.add_child(_text("Joins the army: %s." % _troop_list(moved), 17))
-	send.add_child(_text("Waiting in Saltmere: %s." % _troop_list(stays), 17, UI.DIM))
+	send.add_child(_text("Waiting in Saltmere: %s." % _troop_list(preview["stays"]), 17, UI.DIM))
 	if moved.size() < r.size():
 		send.add_child(_text("The army already has 7 groups, so new kinds of troops stay in town.", 16, UI.DIM))
-	var call_btn := UI.button("Call troops to the army", func(): call_troops())
-	call_btn.disabled = moved.is_empty() or not (at_town or at_post)
-	send.add_child(call_btn)
-	if not (at_town or at_post):
+	send.add_child(_send_button(moved))
+	if not can_send:
 		send.add_child(_text("Troops join the army at Saltmere or at a signal post.", 16, UI.DIM))
 	v.add_child(UI.panel(send, Color(0.1, 0.12, 0.2, 0.92)))
 
@@ -715,10 +759,54 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 		army.add_child(cell)
 	v.add_child(army)
 
+## What Auto-send does, for the setting it has now.
+static func auto_send_text(on: bool) -> String:
+	if on:
+		return "On: when the hero reaches Saltmere or a signal post, the troops above Keep in town join the army without a tap. After a lost battle they join before the retry."
+	return "Off: troops wait in Saltmere until you tap Send troops to the hero at Saltmere or a signal post. A lost battle sends nobody."
+
+## Who joins the army if the player sends troops now, and who stays.
+## Returns {moved: {type: count}, stays: {type: count}}.
+func _send_preview() -> Dictionary:
+	var town: Dictionary = Game.state["town"]
+	var sim: Dictionary = Game.state.duplicate(true)
+	var moved := Town.call_reinforcements(sim)
+	var stays := {}
+	for t in town["garrison"]:
+		var n := int(town["garrison"][t]) - int(moved.get(t, 0))
+		if n > 0:
+			stays[t] = n
+	return {"moved": moved, "stays": stays}
+
+func _send_button(moved: Dictionary) -> Button:
+	var b := UI.button("Send troops to the hero", func(): call_troops())
+	b.disabled = moved.is_empty() or not (at_town or at_post)
+	return b
+
+## A note at the top of the troops page after a manual hire. Hired troops
+## stay in the garrison, so the note says so and puts the send button in reach.
+func _hire_notice(town: Dictionary, can_send: bool) -> PanelContainer:
+	var col := UI.vbox(8)
+	var lines := "You hired %s. They wait in Saltmere until you send them to the hero." % _troop_list(_last_hire)
+	if not can_send:
+		lines += " Send them when the hero stands at Saltmere or a signal post."
+	if town.get("auto_send", false):
+		lines += " Auto-send also sends them the next time the hero reaches Saltmere or a signal post."
+	col.add_child(_text(lines, 17, UI.INK))
+	if can_send:
+		col.add_child(_send_button(_send_preview()["moved"]))
+	var card := UI.panel(col, Color(0.16, 0.14, 0.1, 0.94))
+	var sb := UI.panel_box(Color(0.16, 0.14, 0.1, 0.94))
+	sb.border_color = UI.GOLD
+	card.add_theme_stylebox_override("panel", sb)
+	return card
+
 func _troop_card(t: String, town: Dictionary, growth: Dictionary) -> PanelContainer:
 	var info := Creatures.t(t)
 	var row := UI.hbox(12)
-	row.add_child(UI.troop_icon(t, 72))
+	var icon := UI.troop_icon(t, 72)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(icon)
 	var col := UI.vbox(2)
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(_text("%s  ·  %d gold each" % [info["name"], int(info["cost"])], 19, UI.GOLD))
@@ -726,8 +814,21 @@ func _troop_card(t: String, town: Dictionary, growth: Dictionary) -> PanelContai
 	var how := "shoots %d times" % int(info["shots"]) if int(info["shots"]) > 0 else "melee"
 	col.add_child(_text("Health %d · Attack %d · Defence %d · Damage %d–%d · Speed %d · %s" % [
 		int(info["hp"]), int(info["atk"]), int(info["def"]), int(info["dmin"]), int(info["dmax"]), int(info["speed"]), how], 16, UI.DIM))
+	var pool := int(town["pool"].get(t, 0))
 	col.add_child(_text("To hire: %d   ·   In the garrison: %d   ·   +%d a week" % [
-		int(town["pool"].get(t, 0)), int(town["garrison"].get(t, 0)), int(growth.get(t, 0))], 17, UI.INK))
+		pool, int(town["garrison"].get(t, 0)), int(growth.get(t, 0))], 17, UI.INK))
+	if pool > 0:
+		var hire := UI.hbox(10)
+		var b := UI.button("Hire %s" % _plural(t), func(): open_hire_picker(t), 200)
+		b.add_theme_font_size_override("font_size", 18)
+		b.disabled = Forecast.hire_max(Game.state, t) == 0
+		hire.add_child(b)
+		if b.disabled:
+			var short := UI.label("%d gold short of one" % (int(info["cost"]) - int(Game.state["gold"])), 16, UI.DIM)
+			short.autowrap_mode = TextServer.AUTOWRAP_OFF
+			short.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			hire.add_child(short)
+		col.add_child(hire)
 	row.add_child(col)
 	return UI.panel(row, Color(0.1, 0.12, 0.2, 0.92))
 
@@ -754,8 +855,13 @@ func request_hire(respect_reserve: bool) -> void:
 
 func _hire(respect_reserve: bool) -> void:
 	var got := Town.recruit_all(Game.state, respect_reserve)
+	_after_hire(got)
+
+## Saves after a manual hire and keeps the hired troops in the garrison.
+func _after_hire(got: Dictionary) -> void:
 	if not got.is_empty():
 		Sound.sfx("build")
+		_last_hire = got
 	Game.save()
 	Game.changed.emit()
 	_refresh()
@@ -766,9 +872,115 @@ func call_troops() -> void:
 	var moved := Town.call_reinforcements(Game.state)
 	if not moved.is_empty():
 		Sound.sfx("pickup")
+	_last_hire = {}
 	Game.save()
 	Game.changed.emit()
 	_refresh()
+
+# --- Quantity picker -----------------------------------------------------
+
+## Opens the picker for one kind of troop. It starts at one, or zero when
+## the player cannot afford one.
+func open_hire_picker(t: String) -> void:
+	picker_type = t
+	picker_count = mini(1, Forecast.hire_max(Game.state, t))
+	_show_picker()
+
+## Sets the picker count, kept between one and the most the player can afford.
+func set_picker_count(n: int) -> void:
+	var most := Forecast.hire_max(Game.state, picker_type)
+	picker_count = clampi(n, mini(1, most), most)
+	_show_picker()
+
+func _show_picker() -> void:
+	_close_dialog()
+	var st: Dictionary = Game.state
+	var t := picker_type
+	var info := Creatures.t(t)
+	var each := int(info["cost"])
+	var pool := int(st["town"]["pool"].get(t, 0))
+	var most := Forecast.hire_max(st, t)
+	var n := picker_count
+	var cost := n * each
+	var gold := int(st["gold"])
+	var used := Forecast.reserve_used(st, cost)
+
+	var col := UI.vbox(12)
+	col.custom_minimum_size = Vector2(minf(620.0, size.x - 64.0), 0)
+	var head := UI.hbox(14)
+	head.add_child(UI.troop_icon(t, 64))
+	var who := UI.vbox(2)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	who.add_child(UI.label("Hire %s" % _plural(t), 26, UI.GOLD))
+	who.add_child(_text("%d waiting  ·  %d gold each  ·  You have %d gold" % [pool, each, gold], 17, UI.DIM))
+	head.add_child(who)
+	col.add_child(head)
+
+	var row := UI.hbox(8)
+	var minus := _picker_button("−", func(): set_picker_count(picker_count - 1), 64)
+	minus.disabled = n <= 1
+	row.add_child(minus)
+	var count := UI.label(str(n), 34, UI.INK)
+	count.custom_minimum_size = Vector2(84, 0)
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	count.size_flags_vertical = Control.SIZE_FILL
+	row.add_child(count)
+	var plus := _picker_button("+", func(): set_picker_count(picker_count + 1), 64)
+	plus.disabled = n >= most
+	row.add_child(plus)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+	var half := _picker_button("Half", func(): set_picker_count((pool + 1) / 2), 100)
+	half.disabled = most == 0
+	row.add_child(half)
+	var mx := _picker_button("Max", func(): set_picker_count(most), 100)
+	mx.disabled = most == 0
+	row.add_child(mx)
+	col.add_child(row)
+
+	col.add_child(_text("Price: %d gold  ·  Gold left: %d" % [cost, gold - cost], 19, UI.INK, 300))
+	var reserve := int(st["town"]["reserve"])
+	if used > 0:
+		col.add_child(_text("This uses %d gold of your %d reserve. You confirm before you pay." % [used, reserve], 17, UI.GOLD, 300))
+	elif most < pool:
+		col.add_child(_text("Your gold pays for %d of the %d. Your %d reserve stays whole at this number." % [most, pool, reserve], 17, UI.DIM, 300))
+	else:
+		col.add_child(_text("Your %d reserve stays whole." % reserve, 17, UI.DIM, 300))
+
+	var buttons := UI.hbox(12)
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_child(UI.button("Cancel", func(): _close_dialog(), 160))
+	var ok := UI.button("Hire %d for %d gold" % [n, cost], func(): request_hire_some(t, picker_count), 240)
+	ok.disabled = n <= 0
+	buttons.add_child(ok)
+	col.add_child(buttons)
+	_dialog = UI.overlay(UI.panel(col), 0.55)
+	add_child(_dialog)
+
+func _picker_button(text: String, cb: Callable, w: int) -> Button:
+	var b := UI.button(text, cb, w)
+	b.add_theme_font_size_override("font_size", 24 if text.length() == 1 else 19)
+	return b
+
+## Hires `count` of one kind. If the price dips into the reserve, asks once
+## with the exact amounts.
+func request_hire_some(t: String, count: int) -> void:
+	var cost := count * int(Creatures.t(t)["cost"])
+	var used := Forecast.reserve_used(Game.state, cost)
+	if used <= 0:
+		_close_dialog()
+		_hire_some(t, count, true)
+		return
+	var gold := int(Game.state["gold"])
+	_confirm("Use your reserve?",
+		"Hiring %s costs %d gold. You have %d gold and keep %d in reserve. This uses %d gold of the reserve and leaves %d gold." % [
+			_troops(t, count), cost, gold, int(Game.state["town"]["reserve"]), used, gold - cost],
+		"Hire anyway", func(): _hire_some(t, count, false))
+
+func _hire_some(t: String, count: int, respect_reserve: bool) -> void:
+	_after_hire({t: count} if Town.hire(Game.state, t, count, respect_reserve) else {})
 
 # --- Hero ----------------------------------------------------------------
 

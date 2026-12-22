@@ -132,7 +132,7 @@ func test_level_up_waits_for_the_victory_scene() -> void:
 	check(_levelup_open(), "the level-up opens after the scene")
 
 ## Hester's offer comes back after a kill. Paying saves once, and a later
-## visit shows the ready house instead of a second charge.
+## visit shows the lit hearth instead of a second charge.
 func test_home_offer_survives_a_kill_and_charges_once() -> void:
 	_new_save("guardian", 25)
 	game.state["gold"] = 1000
@@ -154,7 +154,7 @@ func test_home_offer_survives_a_kill_and_charges_once() -> void:
 	await _continue_game()
 	d = _dialogue()
 	check(d != null and not d.pages.back().has("choices"), "no second offer")
-	check(d != null and _read(d).contains("aired the Pell house"), "the house is ready")
+	check(d != null and _read(d).contains("A fire burns in the Pell hearth"), "the hearth is lit")
 	if d != null:
 		await _finish(d)
 	eq(int(_saved()["gold"]), 700, "no second charge")
@@ -190,4 +190,67 @@ func test_chest_pays_once_after_a_kill() -> void:
 	check(s["done"].has("chest_crossroads"), "chest taken")
 	await _continue_game()
 	check(_dialogue() == null, "the chest is not offered again")
+	_kill()
+
+## Puts the hero at Callum's story with `gold`, after his reveal, as if the
+## app stopped while the story was open.
+func _at_callum(gold: int) -> void:
+	_new_save("guardian", 28)
+	for f in ["moth", "lantern1", "lantern2", "ferryman"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 2
+	game.state["gold"] = gold
+	game.state["pending_story"] = "ferryman"
+	game.save()
+
+## Hester's list of cold hearths comes back after a kill until the player
+## answers. With 700 gold and four cold hearths, one tap lights Arden and Pell
+## and leaves 100 gold. The payment, the answer and the cleared story are in
+## one save, so another visit to Callum neither charges nor asks again.
+func test_hearths_offer_survives_a_kill_and_charges_once() -> void:
+	_at_callum(700)
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null and d.pages.back()["who"] == "hester", "Hester's list ends Callum's story")
+	await _continue_game()
+	d = _dialogue()
+	check(d != null and d.pages.back().get("choices", []).size() == 2, "the list is offered again after a kill")
+	if d == null:
+		return
+	await _finish(d, "hearths:candle_steps,candle_pell")
+	var s := _saved()
+	eq(int(s["gold"]), 100, "two hearths paid")
+	eq(s.get("homes", {}), {"candle_steps": true, "candle_pell": true}, "Arden and Pell lit")
+	check(s["flags"].get(World.HEARTHS_FLAG, false), "the answer is saved")
+	eq(s["pending_story"], "", "nothing pending")
+	game.state["pending_story"] = "ferryman"
+	game.save()
+	await _continue_game()
+	d = _dialogue()
+	check(d != null and d.pages.back()["who"] != "hester", "no second list on another visit")
+	if d != null:
+		await _finish(d)
+	eq(int(_saved()["gold"]), 100, "no second charge")
+
+## Declining Hester's list is free and saved with the end of the story. The
+## list does not come back, but each candle still offers its own hearth.
+func test_hearths_decline_is_free_and_final() -> void:
+	_at_callum(1500)
+	await _continue_game()
+	var d := _dialogue()
+	if d == null:
+		check(false, "Callum's story is shown")
+		return
+	await _finish(d, "hearths_later")
+	var s := _saved()
+	eq(int(s["gold"]), 1500, "no charge")
+	eq(s.get("homes", {}), {}, "no hearth lit")
+	check(s["flags"].get(World.HEARTHS_FLAG, false), "the answer is saved")
+	eq(s["pending_story"], "", "nothing pending")
+	game.glimmer_candle("candle_quill")
+	game.state["pending_story"] = "memory_quill"
+	game.save()
+	await _continue_game()
+	d = _dialogue()
+	check(d != null and d.pages.back().get("choices", []).size() == 2, "the Quill candle still offers its hearth")
 	_kill()

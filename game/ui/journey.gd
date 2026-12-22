@@ -102,6 +102,33 @@ static func total(found: Dictionary) -> int:
 	var costs: Array = found.get("costs", [])
 	return int(costs.back()) if not costs.is_empty() else 0
 
+## Ids of the seen guards whose zone a walk along `path` would enter, other
+## than those in `expected`.
+static func new_guards(game: Node, from: Vector2i, path: Array, expected: Array) -> Array:
+	return game.guards_on_path(from, path, true).filter(func(id): return not id in expected)
+
+## Plans again from `from` when the next step of `rest` is closed or enters
+## the zone of a guard that the player had not seen when the walk began.
+## Returns {"verdict": ..., "route": {path, costs}}. The verdict is one of:
+##   go:     walk on along the new route. It is as short as `rest`, or the
+##           best way still meets the new guard. Then entering its zone asks
+##           the guard question, and the guard joins `expected`.
+##   detour: the way round the guard or the obstacle is longer than `rest`
+##           by more than DETOUR_SLACK, so the player confirms it.
+##   closed: no way leads to `goal`.
+static func replan(game: Node, from: Vector2i, goal: Vector2i, rest: Dictionary, expected: Array) -> Dictionary:
+	var found: Dictionary = game.find_path(from, goal, true)
+	if found["path"].is_empty():
+		return {"verdict": "closed", "route": {"path": [], "costs": []}}
+	var route := {"path": found["path"], "costs": found["costs"]}
+	var fresh := new_guards(game, from, found["path"], expected)
+	if not fresh.is_empty():
+		expected.append_array(fresh)
+		return {"verdict": "go", "route": route}
+	if total(found) > total(rest) + DETOUR_SLACK:
+		return {"verdict": "detour", "route": route}
+	return {"verdict": "go", "route": route}
+
 ## Decides what happens to a stored journey when the player asks to walk on.
 ## `route` is the rest of the planned way and `expected` its cost when the
 ## journey last stopped. An open route is kept as it is. Only a closed one
@@ -128,7 +155,7 @@ static func reassess(game: Node, journey: Dictionary) -> Dictionary:
 	var path: Array = route.get("path", [])
 	if not path.is_empty() and route_open(game, hero, path):
 		return {"verdict": "go", "found": {"path": path, "costs": costs_along(game, hero, path)}}
-	var found: Dictionary = game.find_path(hero, goal)
+	var found: Dictionary = game.find_path(hero, goal, true)
 	if found["path"].is_empty():
 		return {"verdict": "blocked", "found": found}
 	if total(found) > int(journey.get("expected", 1 << 30)) + DETOUR_SLACK:
@@ -188,7 +215,7 @@ static func call_troops(game: Node, place: String) -> Dictionary:
 			stay[t] = int(state["town"]["garrison"][t])
 	var lines: Array = []
 	if moved.is_empty():
-		var why := "Hester will hire more when she can." if state["town"]["auto_recruit"] else "Recruiting is paused."
+		var why := "Hester will hire more when she can." if state["town"]["auto_recruit"] else "Open Town and choose Troops to hire more."
 		lines.append("No spare troops at %s. %s" % [place, why])
 	else:
 		lines.append("Joined the army at %s: %s." % [place, troops_text(moved)])

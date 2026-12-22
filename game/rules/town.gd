@@ -2,8 +2,8 @@ class_name Town
 extends RefCounted
 ## Saltmere's buildings and the steward. Pure functions over the save dictionary.
 ##
-## The steward acts once per new day: collect income, build at most one building,
-## then recruit. `last_day` records the day already processed, so loading a save
+## Income arrives each morning. If asked, the steward then builds at most
+## one building and hires troops. `last_day` records the day already processed, so loading a save
 ## and ending the same day again cannot pay, build or recruit twice. The steward
 ## never spends gold below the reserve the player set.
 
@@ -54,8 +54,9 @@ static func new_town() -> Dictionary:
 		"pool": {"quay_guard": 8},
 		"garrison": {},
 		"plan": "growth",
-		"auto_build": true,
-		"auto_recruit": true,
+		"auto_build": false,
+		"auto_recruit": false,
+		"auto_send": false,
 		"reserve": 500,
 		"keep": "none",
 		"spells": [],
@@ -120,6 +121,21 @@ static func weekly_growth(town: Dictionary) -> Dictionary:
 			out[b["unit"]] = int(b["growth"] * mult)
 	return out
 
+## Reject a stale quantity in full. A confirmation covers only the count
+## and price the player saw, even if the pool or treasury has changed since.
+static func hire(state: Dictionary, type_key: String, count: int, respect_reserve: bool) -> bool:
+	var town: Dictionary = state["town"]
+	if count <= 0 or not Creatures.TYPES.has(type_key) or count > int(town["pool"].get(type_key, 0)):
+		return false
+	var budget: int = spendable(state) if respect_reserve else int(state["gold"])
+	var price: int = Creatures.t(type_key)["cost"]
+	if price <= 0 or count > budget / price:
+		return false
+	state["gold"] = int(state["gold"]) - count * price
+	town["pool"][type_key] = int(town["pool"][type_key]) - count
+	town["garrison"][type_key] = int(town["garrison"].get(type_key, 0)) + count
+	return true
+
 ## Recruits from the pool into the garrison, strongest tier first.
 ## Spends only gold above the reserve when `respect_reserve` is true.
 static func recruit_all(state: Dictionary, respect_reserve: bool) -> Dictionary:
@@ -131,12 +147,8 @@ static func recruit_all(state: Dictionary, respect_reserve: bool) -> Dictionary:
 		var cost: int = Creatures.t(t)["cost"]
 		var budget: int = spendable(state) if respect_reserve else int(state["gold"])
 		var n := mini(int(town["pool"][t]), budget / cost)
-		if n <= 0:
-			continue
-		state["gold"] = int(state["gold"]) - n * cost
-		town["pool"][t] = int(town["pool"][t]) - n
-		town["garrison"][t] = int(town["garrison"].get(t, 0)) + n
-		bought[t] = n
+		if hire(state, t, n, respect_reserve):
+			bought[t] = n
 	return bought
 
 ## Runs every day from last_day + 1 up to `day`. Returns a list of news lines.
@@ -161,7 +173,7 @@ static func process_days(state: Dictionary, day: int) -> Array:
 		if town["auto_recruit"]:
 			var bought := recruit_all(state, true)
 			for t in bought:
-				news.append("Hester recruited %d %s into the garrison." % [bought[t], Creatures.t(t)["name"]])
+				news.append("Hester hired %s for the garrison." % Creatures.group_text(t, bought[t]))
 	town["news"] = (town["news"] + news).slice(-12)
 	return news
 

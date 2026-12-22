@@ -22,6 +22,10 @@ func say(line: String) -> void:
 
 ## Plays until the ending or until something gets stuck. Returns true on the ending.
 func play() -> bool:
+	# These routes measure play with Hester in charge. The balance runner
+	# also measures the default town and a player who hires by hand.
+	for task in ["auto_build", "auto_recruit", "auto_send"]:
+		game.state["town"][task] = true
 	var guard := 0
 	while game.state["ending"] == "" and guard < 400:
 		guard += 1

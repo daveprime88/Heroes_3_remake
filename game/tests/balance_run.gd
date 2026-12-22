@@ -21,6 +21,11 @@ const Player := preload("res://tests/balance_player.gd")
 ## Play styles. Each one is a profile for balance_player.gd. Keys that a style
 ## leaves out keep the defaults in balance_player.gd.
 const STYLES := {
+	# The same opening hero can leave town untouched, hire by hand, or
+	# authorise the steward. Keep those results separate in reports.
+	"no_town": {"town": "idle", "chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},
+	"manual_town": {"town": "manual", "chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
+	"manual_hint": {"town": "manual", "chest": "skip", "reinforce": "after_defeat", "pickups": "none", "level": "random", "combat": "auto"},
 	# A first-time player: quick combat, no detours for chests or gold, takes a
 	# random level-up offer and never calls reinforcements.
 	"beginner": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},

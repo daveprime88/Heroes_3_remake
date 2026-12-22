@@ -38,11 +38,11 @@ func test_arrival_text_names_the_day() -> void:
 ## and it keeps what Hester built and recruited.
 func test_news_summary_adds_income_and_keeps_events() -> void:
 	var news := ["The salt mine sent 200 gold.", "Day 5: +750 gold.", "A new week. Fresh recruits wait at the dwellings.",
-		"Hester built the Town Hall. +250 gold each day.", "Hester recruited 8 Quay Guard into the garrison."]
+		"Hester built the Town Hall. +250 gold each day.", "Hester hired 8 Quay Guards for the garrison."]
 	var s := Journey.news_summary(news, 5)
 	check(s.begins_with("Day 5  ·  +950 gold"), "income is summed: " + s)
 	check(s.contains("Hester built the Town Hall.") and not s.contains("+250 gold each day"), "the build keeps its first sentence: " + s)
-	check(s.contains("Hester recruited 8"), "recruits are reported: " + s)
+	check(s.contains("Hester hired 8"), "recruits are reported: " + s)
 
 ## With the planned road still open, the journey goes on without a question.
 func test_reassess_goes_on_when_the_road_is_open() -> void:
@@ -137,3 +137,169 @@ func test_call_troops_explains_a_full_army() -> void:
 	var res := Journey.call_troops(game, "Saltmere")
 	eq(res["moved"], {}, "nothing moved")
 	check(res["text"].contains("seven kinds"), "the report explains the full army: " + res["text"])
+
+# --- Routes and guards ------------------------------------------------------
+
+## Bram has mended the bridge and the first lantern burns, so the mill road
+## and its guards are open.
+func _bram_on_the_mill_road() -> void:
+	_fresh()
+	game.set_flag("moth")
+	game.set_flag("lantern1")
+	game.set_flag("companion")
+	game.set_flag("bridge_mended")
+	game.state["lanterns"] = 1
+	game.state["companion"] = "bram"
+
+## A guard under the fog must not bend the route shown to the player, or the
+## shape of the route would give the guard away. The planned way past the
+## glade is the same as if the glade wisps were not there at all, while the
+## full search, which knows the wisps, goes round them.
+func test_unseen_guard_does_not_shape_the_planned_route() -> void:
+	_fresh()
+	var goal := Vector2i(12, 1)
+	check(not game.is_explored(Vector2i(9, 2)), "the glade wisps start under the fog")
+	var shown: Dictionary = game.find_path(game.hero_pos(), goal, true)
+	var full: Dictionary = game.find_path(game.hero_pos(), goal)
+	game.state["done"]["glade_wisps"] = true
+	var without: Dictionary = game.find_path(game.hero_pos(), goal)
+	eq(shown["path"], without["path"], "the planned way past the glade")
+	eq(shown["costs"], without["costs"], "its costs")
+	check(shown["path"] != full["path"], "the full search takes another way")
+
+## A tap on the fogged tile of a guard plans a walk onto that tile. The route
+## names no target, so neither the route nor its label shows the guard.
+func test_route_to_an_unseen_guard_tile_names_no_target() -> void:
+	_fresh()
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(9, 2), true)
+	check(not found["path"].is_empty(), "a way into the fog exists")
+	eq(found["path"].back() if not found["path"].is_empty() else null, Vector2i(9, 2), "the route ends on the tile itself")
+	eq(found.get("target", {}), {}, "the route's target")
+
+## Once the player has seen every guard, the shown route is the full search's
+## route, with the same steps and costs.
+func test_seen_guards_plan_like_the_full_search() -> void:
+	_bram_on_the_mill_road()
+	game.set_flag("ferryman")
+	game.state["lanterns"] = 2
+	for y in range(0, World.HEIGHT, 4):
+		for x in range(0, World.WIDTH, 4):
+			game._reveal_around(Vector2i(x, y))
+	for goal in [Vector2i(21, 2), Vector2i(32, 15), Vector2i(35, 6), Vector2i(21, 19), Vector2i(9, 1)]:
+		var shown: Dictionary = game.find_path(game.hero_pos(), goal, true)
+		var full: Dictionary = game.find_path(game.hero_pos(), goal)
+		eq(shown["path"], full["path"], "the route to %s" % goal)
+		eq(shown["costs"], full["costs"], "the costs to %s" % goal)
+
+## Every route moves one tile at a time, never cuts a corner between two
+## blocked tiles, steps only on open ground or onto a guard it must fight,
+## and states the same costs as the walk spends. A wrong cost would make the
+## preview promise the wrong arrival day.
+func test_routes_are_legal_and_cost_what_the_walk_spends() -> void:
+	_bram_on_the_mill_road()
+	var routes := 0
+	for y in range(World.HEIGHT):
+		for x in range(0, World.WIDTH, 3):
+			var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(x, y), true)
+			if found["path"].is_empty():
+				continue
+			routes += 1
+			var prev: Vector2i = game.hero_pos()
+			for p in found["path"]:
+				var d: Vector2i = p - prev
+				check(absi(d.x) <= 1 and absi(d.y) <= 1, "step %s after %s is next to it" % [p, prev])
+				if d.x != 0 and d.y != 0:
+					check(game.tile_cost(prev + Vector2i(d.x, 0)) > 0 or game.tile_cost(prev + Vector2i(0, d.y)) > 0,
+						"step %s cuts no corner" % p)
+				var o: Dictionary = game.object_at(p)
+				check(game.passable(p) or (not o.is_empty() and o["type"] == "guard"), "step %s is open ground or a guard" % p)
+				prev = p
+			eq(found["costs"], Journey.costs_along(game, game.hero_pos(), found["path"]), "costs to (%d, %d)" % [x, y])
+	check(routes > 100, "enough routes were checked (%d)" % routes)
+
+## A walk that starts inside a guard's zone, as after a retreat, does not
+## enter that zone again. Entering another zone counts.
+func test_guards_on_path_skips_the_zone_the_hero_stands_in() -> void:
+	_fresh()
+	game._reveal_around(Vector2i(9, 4))
+	eq(game.guards_on_path(Vector2i(8, 3), [Vector2i(8, 2)]), [], "staying in the glade zone")
+	eq(game.guards_on_path(Vector2i(8, 4), [Vector2i(8, 3)]), ["glade_wisps"], "entering the glade zone")
+	eq(game.guards_on_path(Vector2i(8, 4), [Vector2i(8, 3)], true), ["glade_wisps"], "a seen guard counts")
+	_fresh()
+	eq(game.guards_on_path(Vector2i(8, 4), [Vector2i(8, 3)], true), [], "an unseen guard does not count")
+
+## A way round a newly seen guard that costs much more needs the player's
+## consent, as a detour after a rest does.
+func test_replan_asks_before_a_long_way_round_a_new_guard() -> void:
+	_bram_on_the_mill_road()
+	var from := Vector2i(19, 6)
+	game.state["hero"]["pos"] = [from.x, from.y]
+	game._reveal_around(from)
+	game.state["done"]["mill_drakes"] = true
+	var straight: Dictionary = game.find_path(from, Vector2i(21, 2), true)
+	game.state["done"].erase("mill_drakes")
+	var expected: Array = []
+	var r := Journey.replan(game, from, Vector2i(21, 2), straight, expected)
+	eq(r["verdict"], "detour", "verdict beside the mill drakes")
+	eq(game.guards_on_path(from, r["route"]["path"]), [], "the way round avoids the drakes")
+	eq(expected, [], "no guard is added to the expected guards")
+
+## When the best way still meets the new guard, the walk goes on and the
+## guard's question stops it at the zone. The guard joins the expected guards
+## so the walk does not plan again at every step.
+func test_replan_walks_on_to_a_guard_that_blocks_the_only_way() -> void:
+	_bram_on_the_mill_road()
+	var from := Vector2i(13, 10)
+	game.state["hero"]["pos"] = [from.x, from.y]
+	game._reveal_around(from)
+	game.state["done"]["bridge_sentries"] = true
+	var straight: Dictionary = game.find_path(from, Vector2i(20, 10), true)
+	game.state["done"].erase("bridge_sentries")
+	var expected: Array = []
+	var r := Journey.replan(game, from, Vector2i(20, 10), straight, expected)
+	eq(r["verdict"], "go", "verdict at the bridge")
+	eq(expected, ["bridge_sentries"], "the sentries become expected")
+
+## With the only crossing closed, the walk stops with no route.
+func test_replan_reports_a_closed_way() -> void:
+	_bram_on_the_mill_road()
+	game.state["flags"].erase("bridge_mended")
+	var r := Journey.replan(game, Vector2i(12, 10), Vector2i(18, 10), {"path": [], "costs": []}, [])
+	eq(r["verdict"], "closed", "verdict without the bridge")
+	eq(r["route"]["path"], [], "no route")
+
+## The moth is the main quest's first clue. A lost battle or "Not yet" leaves
+## the hero inside the wisps' zone, and from there a tap on the moth asks for
+## the fight instead of handing the moth over.
+func test_moth_needs_the_glade_wisps_beaten_first() -> void:
+	_fresh()
+	game.state["hero"]["pos"] = [8, 2]
+	var moth := World.object_by_id("moth")
+	eq(game.interact(moth), "@battle:glade_wisps", "using the moth with the wisps there")
+	check(not game.flag("moth"), "the moth has not joined")
+	game.state["done"]["glade_wisps"] = true
+	eq(game.interact(moth), "moth", "using the moth after the fight")
+	check(game.flag("moth"), "the moth joins")
+
+## Optional rewards keep their old rule: the Fogwoven Cloak can be taken
+## from outside the moth guard's zone without a fight.
+func test_optional_relic_needs_no_fight() -> void:
+	_fresh()
+	game.state["hero"]["pos"] = [22, 19]
+	var r: String = game.interact(World.object_by_id("relic_cloak"))
+	check(r.begins_with("@toast:"), "the cloak is found: " + r)
+	check("cloak" in game.state["hero"]["artifacts"], "the hero has the cloak")
+
+## Leaving a guard's reach is always safe. After a lost battle the hero
+## stands in the zone and can walk out without a second fight.
+func test_leaving_a_guard_zone_starts_no_fight() -> void:
+	_fresh()
+	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["hero"]["pos"] = [8, 3]
+	var b: Battle = game.begin_battle("glade_wisps")
+	b.apply({"t": "auto"})
+	game.finish_battle(b)
+	eq(game.hero_pos(), Vector2i(8, 3), "the hero is back in the zone after the defeat")
+	game.state["hero"]["mp"] = 99
+	eq(game.step_to(Vector2i(8, 4), game.step_cost(Vector2i(8, 3), Vector2i(8, 4))), "moved", "stepping out of the zone")
+	eq(game.step_to(Vector2i(8, 5), game.step_cost(Vector2i(8, 4), Vector2i(8, 5))), "moved", "walking on")

@@ -82,6 +82,9 @@ func _ready() -> void:
 	map.walk_requested.connect(_walk)
 	map.object_tapped.connect(_use_object)
 	map.info.connect(_on_map_info)
+	map.hero_tapped.connect(_on_hero_tapped)
+	map.route_planned.connect(_on_route_planned)
+	map.preview_changed.connect(_on_preview_changed)
 
 	_route_marks = Control.new()
 	_route_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -526,46 +529,76 @@ func open_sheet(focus: int) -> Control:
 
 ## Moves the view so `px` (big-map pixels) is in the middle. It never moves the hero.
 func look_at_world(px: Vector2, smooth: bool = true) -> void:
-	var target: Vector2 = map._clamp_cam(px - map.size / 2.0)
+	var target: Vector2 = map.clamp_cam(px - map.size / 2.0)
 	if not smooth or Sound.reduced_motion or not is_inside_tree():
 		map.cam = target
-		map._mark_dirty()
+		map.mark_dirty()
 		return
 	var tw := create_tween()
 	tw.tween_method(func(c: Vector2):
 		map.cam = c
-		map._mark_dirty(), map.cam, target, 0.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		map.mark_dirty(), map.cam, target, 0.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 func look_at_hero() -> void:
 	look_at_world(map.hero_px)
 
+## Shows the objective and plans the way there, so a second tap on the goal
+## sets off. If no way leads there, the hint says why.
 func look_at_goal() -> void:
-	var p: Vector2i = Game.objective()["pos"]
-	look_at_world((Vector2(p) + Vector2(0.5, 0.5)) * map.TILE)
-	_info.text = "Goal: %s Tap the place to plan the way there." % Game.objective()["text"]
+	var ob := Game.objective()
+	var p: Vector2i = ob["pos"]
+	look_at_world(map.cell_center(p))
+	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
+
+func _goal_hint(p: Vector2i) -> String:
+	var hero := Game.hero_pos()
+	var obj: Dictionary = Game.object_at(p) if Game.is_explored(p) else {}
+	if hero == p:
+		return "You are there. Look at the people and places nearby."
+	if not obj.is_empty() and absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
+		return "It is next to you. Tap it."
+	if map.walking or _busy:
+		return ""
+	var plan: Dictionary = map.preview_to(p)
+	return _preview_text(plan["what"]) if plan["ok"] else plan["reason"]
 
 # --- Map taps --------------------------------------------------------------
 
 func _on_map_info(t: String) -> void:
 	_end_day_armed = false
-	var name: String = Game.state["hero"]["name"]
-	if t == "%s stands here with the army." % name:
-		_info.text = "%s and the army. Their strengths and spells are in the sheet." % name
-		open_sheet(-1)
-	elif not map.preview.is_empty() and t.ends_with("Tap again to go."):
-		_info.text = _preview_text(t.split(":")[0])
-	else:
-		_info.text = t
+	_info.text = t
 	_refresh()
 
+func _on_hero_tapped() -> void:
+	_end_day_armed = false
+	_info.text = "%s and the army. Their strengths and spells are in the sheet." % Game.state["hero"]["name"]
+	open_sheet(-1)
+	_refresh()
+
+func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> void:
+	_end_day_armed = false
+	_info.text = _preview_text(what)
+	_refresh()
+
+func _on_preview_changed() -> void:
+	if minimap:
+		minimap.queue_redraw()
+	if _route_marks:
+		_route_marks.queue_redraw()
+
 ## What the preview reaches, and when, using the exact day split of the route.
+## A guard at the end of the route is named as a guard, so the player knows
+## that arriving means a fight.
 func _preview_text(what: String) -> String:
 	var costs: Array = map.preview.get("costs", [])
 	var sched := Journey.schedule(costs, int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
 	var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
+	var target: Dictionary = map.preview.get("target", {})
+	var guard: bool = target.get("type", "") == "guard"
+	var head := ("Guards: %s." % _lower(what)) if guard else (_cap(what) + ":")
 	if sched["days"] == 0:
-		return "%s: %d moves, arrival %s. Tap it again to go." % [what, Journey.total(map.preview), when]
-	return "%s: arrival %s. Tap it again to set off. The way is kept when you camp." % [what, when]
+		return "%s %d moves, arrival %s. Tap it again to go." % [head, Journey.total(map.preview), when]
+	return "%s %s %s. Tap it again to set off. The way is kept when you camp." % [head, "Arrival" if guard else "arrival", when]
 
 # --- Day -------------------------------------------------------------------
 
@@ -601,7 +634,7 @@ func _rest() -> String:
 func _what_at(cell: Vector2i) -> String:
 	var o: Dictionary = Game.object_at(cell) if Game.is_explored(cell) else {}
 	if not o.is_empty():
-		return _lower(map._describe(o))
+		return _lower(map.describe(o))
 	return "the place you chose" if Game.is_explored(cell) else "the fog"
 
 ## The rest of the journey's way, as {path, costs}, without a new search.
@@ -610,7 +643,7 @@ func _route() -> Dictionary:
 	if journey.is_empty():
 		return {"path": [], "costs": []}
 	if not journey.has("route"):
-		journey["route"] = Game.find_path(Game.hero_pos(), journey["goal"])
+		journey["route"] = Game.find_path(Game.hero_pos(), journey["goal"], true)
 	return journey["route"]
 
 func _can_walk_today() -> bool:
@@ -765,9 +798,7 @@ func _show_route(found: Dictionary) -> void:
 	var tid: String = journey.get("target_id", "")
 	if tid != "":
 		shown["target"] = World.object_by_id(tid)
-	map.preview = shown
-	map.preview_goal = journey["goal"]
-	map._mark_dirty()
+	map.show_route(shown, journey["goal"])
 
 # --- Walking -------------------------------------------------------------
 
@@ -778,7 +809,7 @@ func _walk(path: Array, costs: Array, target: Dictionary) -> void:
 		return
 	var goal := Journey.goal_of(path, target)
 	journey = {"goal": goal, "target_id": String(target.get("id", "")),
-		"label": _what_at(goal) if target.is_empty() else _lower(map._describe(target)), "expected": 1 << 30,
+		"label": _what_at(goal) if target.is_empty() else _lower(map.describe(target)), "expected": 1 << 30,
 		"route": {"path": path, "costs": costs}}
 	_detour = false
 	await _start_walk(path, target, "")
@@ -788,11 +819,39 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_joined = {}
 	map.walking = true
 	var prev := Game.hero_pos()
+	var goal := Journey.goal_of(path, target)
 	var route := {"path": path, "costs": Journey.costs_along(Game, prev, path)}
+	# The guards that the player could see on the route when the walk began.
+	# A guard seen on the way gets a new plan before the hero enters its zone.
+	var expected: Array = Game.guards_on_path(prev, path)
 	var walked := 0
 	var step_time := walk_step_time if walk_step_time >= 0.0 else (0.05 if Sound.reduced_motion else 0.1)
 	var stopped := ""
-	for step in path:
+	var met: Dictionary = {}
+	var spotted: Array = []
+	var replans := 0
+	while walked < route["path"].size():
+		var step: Vector2i = route["path"][walked]
+		# A route leads through a guard's tile only when the guard holds the
+		# only way, so that step is the guard's question, not a closed road.
+		var there := Game.object_at(step)
+		if not there.is_empty() and there["type"] == "guard":
+			stopped = "guard"
+			met = there
+			break
+		var fresh := Journey.new_guards(Game, prev, [step], expected)
+		if not fresh.is_empty() or not Game.passable(step):
+			spotted.append_array(fresh)
+			var plan := Journey.replan(Game, prev, goal, Journey.rest_of(route, walked), expected)
+			route = plan["route"]
+			walked = 0
+			replans += 1
+			# Each new route starts with an open step, so this bound only guards
+			# against a rule change that breaks that.
+			if plan["verdict"] == "go" and replans <= 8:
+				continue
+			stopped = plan["verdict"] if plan["verdict"] != "go" else "detour"
+			break
 		var r := Game.step_to(step, Game.step_cost(prev, step))
 		if r == "tired" or r == "blocked":
 			stopped = r
@@ -800,10 +859,10 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 		Sound.sfx("step", 0.15)
 		if step_time > 0.0 and is_inside_tree():
 			var tw := create_tween()
-			tw.tween_property(map, "hero_px", map._center(step), step_time)
+			tw.tween_property(map, "hero_px", map.cell_center(step), step_time)
 			await tw.finished
 		else:
-			map.hero_px = map._center(step)
+			map.hero_px = map.cell_center(step)
 		if Sound.reduced_motion:
 			map.center_on(map.hero_px, true)
 		else:
@@ -812,25 +871,25 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 		walked += 1
 		if r == "guard":
 			stopped = "guard"
+			met = Game.guard_near(step)
 			break
 	map.walking = false
 	map.clear_preview()
 	Game.save()
 	match stopped:
-		"tired", "blocked":
-			if stopped == "tired" and not journey.is_empty():
+		"tired", "blocked", "detour", "closed":
+			if stopped == "tired" or stopped == "detour":
 				journey["route"] = Journey.rest_of(route, walked)
 			else:
 				# Something now stands on the route, so the next look searches again.
 				journey.erase("route")
-			_stopped_short(summary, stopped)
+			_stopped_short(summary, stopped, expected, spotted)
 			return
 		"guard":
 			journey = {}
-			var g := Game.guard_near(Game.hero_pos())
-			_say(summary, "Guards ahead: %s. Fight now, or back away." % _lower(map._describe(g)))
+			_say(summary, "Guards ahead: %s. Fight now, or back away." % _lower(map.describe(met)))
 			_refresh()
-			reached.emit("@battle:" + String(g["id"]), g)
+			reached.emit("@battle:" + String(met["id"]), met)
 			return
 	journey = {}
 	_info.text = (summary + "\n" + HINT) if summary != "" else HINT
@@ -842,8 +901,17 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			_use_object(target)
 
 ## The walk stopped before the goal. The journey keeps the goal, and the map
-## keeps showing the rest of the way.
-func _stopped_short(summary: String, why: String) -> void:
+## keeps showing the rest of the way. `expected` holds the guards the player
+## saw on the route at the start, and `spotted` the guards seen on the way.
+func _stopped_short(summary: String, why: String, expected: Array = [], spotted: Array = []) -> void:
+	if journey.is_empty():
+		_say(summary, HINT)
+		_refresh()
+		return
+	# The rest of a route planned before a guard came into view may enter its
+	# zone, so it is planned again with what the player knows now.
+	if journey.has("route") and not Journey.new_guards(Game, Game.hero_pos(), journey["route"]["path"], expected).is_empty():
+		journey.erase("route")
 	var found: Dictionary = _route()
 	if found["path"].is_empty():
 		var label: String = journey.get("label", "there")
@@ -855,8 +923,13 @@ func _stopped_short(summary: String, why: String) -> void:
 	_show_route(found)
 	var sched := Journey.schedule(found["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
 	var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
+	var seen := ""
+	if not spotted.is_empty():
+		seen = "You spot %s ahead. " % _lower(map.describe(World.object_by_id(spotted[0])))
 	if why == "tired":
-		_say(summary, "Out of moves for today. Arrival at %s %s. Tap Camp and walk on to rest here and go on." % [journey["label"], when])
+		_say(summary, "%sOut of moves for today. Arrival at %s %s. Tap Camp and walk on to rest here and go on." % [seen, journey["label"], when])
+	elif why == "detour":
+		_say(summary, "%sThe way round is longer. Arrival at %s %s. Tap Walk on to take it, or ✕ to stop." % [seen, journey["label"], when])
 	else:
 		_say(summary, "Something stands in the way. On a new way, arrival at %s %s." % [journey["label"], when])
 	_refresh()
@@ -864,12 +937,12 @@ func _stopped_short(summary: String, why: String) -> void:
 func _use_object(obj: Dictionary) -> void:
 	_end_day_armed = false
 	var r := Game.interact(obj)
-	if r == "@reinforce":
-		# The signal post calls the spare troops in one step. Town stays one tap away.
-		_call_troops("the signal post")
-		return
-	if r == "@town":
-		_call_troops("Saltmere")
+	if Game.state["town"].get("auto_send", false):
+		if r == "@reinforce":
+			_call_troops("the signal post")
+			return
+		if r == "@town":
+			_call_troops("Saltmere")
 	reached.emit(r, obj)
 	_refresh()
 

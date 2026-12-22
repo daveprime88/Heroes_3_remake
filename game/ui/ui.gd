@@ -2,33 +2,101 @@ class_name UI
 extends RefCounted
 ## Shared theme and small widget builders. Every screen is built in code.
 ##
-## Touch targets are at least 56 logical pixels tall. On a Pixel 6a in landscape
-## the 720-pixel logical height maps to 1080 physical pixels, so a 56-pixel
-## button is about 84 physical pixels, roughly 9 mm.
+## At a 720-unit canvas height, a 56-unit button occupies 84 physical pixels
+## on a 1080-pixel display before system insets. Primary choices are taller.
 
+const DISPLAY := preload("res://assets/fonts/Cinzel.ttf")
+const STORY := preload("res://assets/fonts/Alegreya.ttf")
 const Art := preload("res://assets/art/art.gd")
 
 const INK := Color(0.96, 0.93, 0.85)
 const DIM := Color(0.72, 0.74, 0.8)
-const GOLD := Color(0.95, 0.76, 0.36)
+const GOLD := Color(1.0, 0.811, 0.433)
 const BLUE := Color(0.55, 0.8, 1.0)
 const RED := Color(0.94, 0.42, 0.36)
 const GREEN := Color(0.55, 0.86, 0.5)
-const PANEL := Color(0.08, 0.1, 0.17, 0.94)
+const PANEL := Color(0.045, 0.095, 0.135, 0.975)
 const PANEL_EDGE := Color(0.82, 0.64, 0.33, 0.85)
 const TOUCH := 56
 
 static var _theme: Theme
+static var _books: Dictionary = {}
+
+## Font variations are shared across screens. The typefaces use a variable
+## weight axis, so headings stay sharp without a synthetic stroke.
+static func typeface(source: Font, weight: int, tracking: int = 0) -> Font:
+	var key := Vector3i(int(source == DISPLAY), weight, tracking)
+	if not _books.has(key):
+		var f := FontVariation.new()
+		f.base_font = source
+		f.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): weight}
+		f.spacing_glyph = tracking
+		_books[key] = f
+	return _books[key]
+
+static func heading(text: String, px: int, centered := false) -> Label:
+	var l := label(text, px, GOLD)
+	l.add_theme_font_override("font", typeface(DISPLAY, 650))
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("shadow_offset_y", 3)
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	if centered:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l
+
+static func prose(text: String, px := 24, color := INK) -> Label:
+	var l := label(text, px, color, true)
+	l.add_theme_font_override("font", typeface(STORY, 500))
+	l.add_theme_constant_override("line_spacing", 0)
+	return l
+
+static func large_button(text: String, callback: Callable, primary := false) -> Button:
+	var b := button(text, callback)
+	b.custom_minimum_size.y = 72 if primary else 66
+	b.add_theme_font_override("font", typeface(STORY, 650))
+	b.add_theme_font_size_override("font_size", 27 if primary else 25)
+	b.add_theme_color_override("font_color", INK)
+	b.add_theme_color_override("font_hover_color", Color("fff7cb"))
+	b.add_theme_color_override("font_pressed_color", Color("ffdf93"))
+	for mode in ["normal", "hover", "pressed"]:
+		var bg := Color("803734") if primary else Color("123349")
+		if mode == "hover":
+			bg = bg.lightened(0.13)
+		elif mode == "pressed":
+			bg = bg.darkened(0.3)
+		var edge := Color("eebe69") if primary else Color("b69053")
+		var box := _box(bg, edge if mode == "normal" else GOLD, 6, 2)
+		box.set_content_margin_all(8)
+		box.content_margin_right = 35
+		box.content_margin_left = 35
+		box.shadow_size = 4
+		box.shadow_offset = Vector2(0, 3)
+		box.shadow_color = Color(0, 0, 0, 0.4)
+		b.add_theme_stylebox_override(mode, box)
+	b.draw.connect(_button_inlay.bind(b, primary))
+	return b
+
+static func _button_inlay(b: Button, primary: bool) -> void:
+	var metal := Color("f3cea0") if primary else Color("d5b47d")
+	var w := b.size.x
+	var h := b.size.y
+	b.draw_rect(Rect2(5, 5, w - 10, h - 10), Color(metal, 0.4), false, 1)
+	for x in [21.0, w - 21.0]:
+		var p := Vector2(x, h * 0.5)
+		var diamonds := PackedVector2Array([p + Vector2(0, -9), p + Vector2(5, 0), p + Vector2(0, 9), p + Vector2(-5, 0), p + Vector2(0, -9)])
+		b.draw_polyline(diamonds, metal, 1.3, true)
+		if primary:
+			b.draw_circle(p, 2.2, GOLD, true, -1.0, true)
 
 static func theme() -> Theme:
 	if _theme:
 		return _theme
 	var t := Theme.new()
 	t.default_font_size = 20
-	var btn := _box(Color(0.16, 0.2, 0.32), Color(0.82, 0.64, 0.33, 0.7), 10, 2)
-	var btn_hover := _box(Color(0.22, 0.27, 0.42), GOLD, 10, 2)
-	var btn_press := _box(Color(0.3, 0.24, 0.14), GOLD, 10, 2)
-	var btn_off := _box(Color(0.12, 0.13, 0.18), Color(0.4, 0.4, 0.45, 0.5), 10, 2)
+	var btn := _box(Color("1c384b"), Color(0.82, 0.64, 0.33, 0.8), 6, 2)
+	var btn_hover := _box(Color("29546a"), GOLD, 6, 2)
+	var btn_press := _box(Color("493523"), GOLD, 6, 2)
+	var btn_off := _box(Color("192a36"), Color(0.4, 0.4, 0.45, 0.5), 6, 2)
 	for s in [btn, btn_hover, btn_press, btn_off]:
 		s.content_margin_left = 16
 		s.content_margin_right = 16
@@ -42,7 +110,7 @@ static func theme() -> Theme:
 	t.set_color("font_color", "Button", INK)
 	t.set_color("font_hover_color", "Button", Color(1, 0.95, 0.8))
 	t.set_color("font_pressed_color", "Button", GOLD)
-	t.set_color("font_disabled_color", "Button", Color(0.5, 0.5, 0.55))
+	t.set_color("font_disabled_color", "Button", Color("a1a5ab"))
 	t.set_constant("h_separation", "Button", 8)
 	t.set_color("font_color", "Label", INK)
 	t.set_stylebox("panel", "PanelContainer", panel_box())
@@ -50,7 +118,7 @@ static func theme() -> Theme:
 	t.set_color("default_color", "RichTextLabel", INK)
 	t.set_font_size("normal_font_size", "RichTextLabel", 20)
 	t.set_font_size("bold_font_size", "RichTextLabel", 20)
-	var tab_sel := _box(Color(0.22, 0.27, 0.42), GOLD, 8, 2)
+	var tab_sel := _box(Color("29546a"), GOLD, 8, 2)
 	var tab_un := _box(Color(0.12, 0.15, 0.24), Color(0.5, 0.45, 0.35, 0.6), 8, 1)
 	for s in [tab_sel, tab_un]:
 		s.content_margin_left = 18
@@ -66,8 +134,24 @@ static func theme() -> Theme:
 	t.set_stylebox("grabber", "VScrollBar", grab)
 	t.set_stylebox("grabber_highlight", "VScrollBar", grab)
 	t.set_stylebox("scroll", "VScrollBar", _box(Color(0, 0, 0, 0.3), Color(0, 0, 0, 0), 8, 0))
-	t.set_stylebox("slider", "HSlider", _box(Color(0.2, 0.24, 0.36), Color(0, 0, 0, 0), 6, 0))
-	t.set_stylebox("grabber_area", "HSlider", _box(GOLD.darkened(0.2), Color(0, 0, 0, 0), 6, 0))
+	# HSlider takes its rail height from the style's vertical margins.
+	# With zero content margins a phone can show just the thumb.
+	for part in ["slider", "grabber_area", "grabber_area_highlight"]:
+		var rail := _box(Color("455f72") if part == "slider" else Color("d6a759"), Color.TRANSPARENT, 5, 0)
+		rail.content_margin_top = 5.0
+		rail.content_margin_bottom = 5.0
+		t.set_stylebox(part, "HSlider", rail)
+	var thumb := GradientTexture2D.new()
+	thumb.width = 30
+	thumb.height = 30
+	thumb.fill = GradientTexture2D.FILL_RADIAL
+	thumb.fill_from = Vector2(0.5, 0.5)
+	thumb.fill_to = Vector2(1.0, 0.5)
+	thumb.gradient = Gradient.new()
+	thumb.gradient.offsets = PackedFloat32Array([0.0, 0.57, 0.65, 0.78, 0.91, 1.0])
+	thumb.gradient.colors = PackedColorArray([Color("fff5c5"), GOLD, Color("8f622d"), GOLD, Color("132738"), Color.TRANSPARENT])
+	t.set_icon("grabber", "HSlider", thumb)
+	t.set_icon("grabber_highlight", "HSlider", thumb)
 	_theme = t
 	return t
 
@@ -81,7 +165,7 @@ static func _box(bg: Color, edge: Color, radius: int, border: int) -> StyleBoxFl
 	return s
 
 static func panel_box(bg: Color = PANEL) -> StyleBoxFlat:
-	var s := _box(bg, PANEL_EDGE, 14, 2)
+	var s := _box(bg, PANEL_EDGE, 9, 2)
 	s.content_margin_left = 18
 	s.content_margin_right = 18
 	s.content_margin_top = 14
@@ -193,7 +277,7 @@ static func overlay(content: Control, dim: float = 0.6) -> Control:
 static func army_text(army: Array) -> String:
 	var parts := []
 	for a in army:
-		parts.append("%d %s" % [int(a["count"]), Creatures.t(a["type"])["name"]])
+		parts.append(Creatures.group_text(a["type"], int(a["count"])))
 	return ", ".join(parts)
 
 ## A guard's strength as a phrase, so the map hints at danger without exact counts.

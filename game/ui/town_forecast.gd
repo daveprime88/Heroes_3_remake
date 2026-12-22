@@ -58,7 +58,8 @@ static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 ## The steward's outlook: the next building, the day she can afford it and
 ## whether she spends anything tomorrow. Keys: next (Town.next_building),
 ## build_day (-1 if not within the preview), tomorrow (first entry of days()),
-## spends_tomorrow, paused and forecast (the full list).
+## spends_tomorrow, paused (true when Auto-build and Auto-hire are both off)
+## and forecast (the full list).
 static func outlook(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var fc := days(state)
@@ -110,3 +111,10 @@ static func home_ready(state: Dictionary, key: String) -> bool:
 		TYPE_INT, TYPE_FLOAT: return v != 0
 		TYPE_DICTIONARY, TYPE_ARRAY, TYPE_STRING: return not v.is_empty()
 	return v != null
+
+## The most of one kind the player can hire now with all their gold,
+## reserve included.
+static func hire_max(state: Dictionary, type_key: String) -> int:
+	var waiting := int(state["town"]["pool"].get(type_key, 0))
+	var each := int(Creatures.t(type_key)["cost"])
+	return waiting if each <= 0 else mini(waiting, maxi(0, int(state["gold"])) / each)

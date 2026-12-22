@@ -343,12 +343,22 @@ func spell_target_ok(spell: String, target_id: int) -> bool:
 			return spell != "mend" or mend_result(target)["heal"] > 0
 	return false
 
-## True if the hero could cast `spell` now and some stack is a legal target.
+## A repeated mark wastes mana and a short ward can replace a longer one.
+## Keep old commands replayable, but never offer these targets for a new cast.
+func spell_would_help(spell: String, target_id: int) -> bool:
+	if not spell_target_ok(spell, target_id):
+		return false
+	match spell:
+		"glimmer": return not stack_by_id(target_id)["marked"]
+		"ward": return stack_by_id(target_id)["ward"] < 2
+	return true
+
+## True if at least one stack could benefit, regardless of the hero's mana.
 func spell_has_target(spell: String) -> bool:
 	if Creatures.SPELLS[spell]["target"] in ["all_enemies", "none"]:
 		return true
 	for s in stacks:
-		if spell_target_ok(spell, s["id"]):
+		if spell_would_help(spell, s["id"]):
 			return true
 	return false
 

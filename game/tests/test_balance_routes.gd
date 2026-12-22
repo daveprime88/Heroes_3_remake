@@ -11,8 +11,8 @@ func _play(hero: String, companion: String, style: String, seed_value: int) -> O
 	return p
 
 ## A Guardian can reach the ending on both routes even if the player uses
-## quick combat, skips the chest and never asks the town for troops.
-func test_beginner_guardian_reaches_the_ending_without_reinforcements() -> void:
+## quick combat, skips the chest and delegates all town orders to Hester.
+func test_beginner_guardian_reaches_the_ending_with_the_steward() -> void:
 	for companion in ["bram", "odile"]:
 		for seed_value in [1, 2, 3]:
 			var p = _play("guardian", companion, "beginner", seed_value)
@@ -30,3 +30,15 @@ func test_careful_player_wins_every_fight_first_time() -> void:
 				losses += 1
 		eq(losses, 0, "%s defeats" % hero)
 		eq(game.state["ending"], "beacon", "%s ending" % hero)
+
+## Both heroes can win with manual orders, including on the route without
+## the bridge. An implicit automatic purchase would invalidate this check.
+func test_both_heroes_can_finish_under_manual_town_control() -> void:
+	for hero in ["guardian", "spellcaster"]:
+		for companion in ["bram", "odile"]:
+			var player = _play(hero, companion, "manual_town", 5)
+			check(player.stuck_reason == "", "%s/%s reached the ending" % [hero, companion])
+			eq(game.state["ending"], "beacon", "homecoming")
+			check(player.troops_called >= 8, "the player hired and collected the first group")
+			for task in ["auto_build", "auto_recruit", "auto_send"]:
+				eq(game.state["town"][task], false, task + " stayed off")

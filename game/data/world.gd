@@ -118,7 +118,8 @@ const PEOPLE := {
 ##   "class": the hero class   "with": the companion   "guess": the ledger guess
 ##   "if": a flag that is set   "unless": a flag that is not set
 ## Use World.pages() to read a story. It applies the conditions and adds the
-## pages that depend on the save, such as the offer to ready a family's home.
+## pages that depend on the save: the offer to light a family's hearth, Hester's
+## list of cold hearths after Callum's story, and the chest's choices.
 const STORY := {
 	"intro": [
 		{"who": "narrator", "text": "Saltmere has three harbour lanterns. For as long as anyone remembers, they burned every night. A month ago, all three went dark."},
@@ -126,7 +127,7 @@ const STORY := {
 		{"who": "hester", "text": "{hero}! Thank the tide you're back. Half the town blames Old Callum, the ferryman. He won't leave his boat, and he won't explain."},
 		{"who": "hero", "class": "guardian", "text": "The night the flood came, I stood at Callum's ferry rail and counted every family aboard. I've waited eight years to count them home."},
 		{"who": "hero", "class": "spellcaster", "text": "I lit those lanterns every dusk for eleven years. Lanterns don't just go out, Hester. Not all three at once."},
-		{"who": "hester", "text": "I'll keep the town running while you're out. Each day I build and recruit on my own, and I never touch the reserve. Change my plan any time with the Town button."},
+		{"who": "hester", "text": "I’ll collect the rents. You decide what to build and who to hire. If you want a hand, open Town and give me orders for the morning."},
 		{"who": "hester", "text": "This morning's candle is on the Arden steps, just north of the road. Someone left wax prints in the frost. Will you look?"},
 	],
 	"memory_arden": [
@@ -199,7 +200,7 @@ const STORY := {
 	],
 	"lantern2_before": [
 		{"who": "bram", "with": "bram", "text": "The bridge held under the whole army. Told you it would."},
-		{"who": "odile", "with": "odile", "text": "Wet boots, as promised. No drakes, also as promised."},
+		{"who": "odile", "with": "odile", "text": "Wet boots, as promised. And not one drake on the whole marsh crossing."},
 		{"who": "mote", "text": "The mill lantern is close. Drakes nest around it now. They don't like light."},
 	],
 	"lantern2_after": [
@@ -262,10 +263,7 @@ const STORY := {
 		{"who": "mote", "text": "I'll keep the old memories safe. Come and find me when you have new ones."},
 	],
 	"chest": [
-		{"who": "narrator", "text": "An old harbour chest, half sunk in the frost. Inside are a purse of gold and a lamplighter's journal full of star charts.", "choices": [
-			{"text": "Take the gold: Hester repairs the Seaside Inn now (+1 morale) and you keep 300 gold.", "effect": "chest_gold"},
-			{"text": "Read the journal: +120 experience. That is enough for a level now, and a new spell sooner.", "effect": "chest_xp"},
-		]},
+		{"who": "narrator", "text": "An old harbour chest, half sunk in the frost. Inside are a purse of gold and a lamplighter's journal full of star charts."},
 	],
 	"well": [
 		{"who": "narrator", "text": "The market well is cold and clear. Drinking from it restores the hero's mana. It refills each day."},
@@ -293,24 +291,37 @@ const STORY := {
 	],
 }
 
-## What Hester charges to ready one family's house before they come home.
+## What Hester charges to light the hearth in one family's house.
 const HOME_COST := 300
 
-## The families behind each candle. `ready` and `seen` are the homecoming lines
-## for a house that Hester readied, and for a memory that the hero saw.
+## The chest's purse. When the Seaside Inn is still a ruin, Hester spends the
+## inn's cost from it and the hero keeps CHEST_GOLD.
+const CHEST_GOLD := 300
+const CHEST_XP := 120
+
+## Set once the player answers Hester's list of cold hearths, by paying or not.
+const HEARTHS_FLAG := "hearths_answered"
+
+## The families behind each candle, in the order Hester lights their hearths.
+## Each family has one homecoming line: `ready` if Hester lit the hearth, `seen`
+## if the hero saw the family's memory, and `arrive` otherwise.
 const FAMILIES := {
 	"candle_steps": {"house": "Arden",
-		"ready": "Maisie Arden runs up her steps in a yellow coat. The hearth is already lit. She stops in the doorway and laughs.",
-		"seen": "Maisie Arden, taller now, still in a yellow coat, waves at her own front door."},
+		"arrive": "Maisie Arden runs up the quay in her yellow coat and into her gran's arms.",
+		"seen": "Maisie Arden runs up the quay in her yellow coat, into her gran's arms. She waves at her own front door, and this time {hero} waves back.",
+		"ready": "Maisie Arden runs up the quay in her yellow coat, into her gran's arms, then up her own steps. The hearth is lit. She stops in the doorway and laughs."},
 	"candle_pell": {"house": "Pell",
-		"ready": "The Pells find a fire in the grate and hooks waiting for their nets. 'Harbour's safe,' says old Pell. 'So we're home.'",
-		"seen": "Old Pell sets his crate of nets on the quay. 'Harbour's safe,' he says. 'So we're home.'"},
+		"arrive": "Old Pell carries his crate of nets up the quay. He watches the water a long while before he sets it down.",
+		"seen": "Old Pell sets down his crate of nets. {hero} gives him back his own words: 'Harbour's safe.' He grins. 'Then we're home.'",
+		"ready": "The Pells find a fire in the grate and hooks waiting for their nets. 'Harbour's safe,' says old Pell. 'So we're home.'"},
 	"candle_morrow": {"house": "Morrow",
-		"ready": "The Morrow sisters find two chairs by a warm stove, and a second coat on the hook.",
-		"seen": "The Morrow sisters stop on the quay, share their one coat, and count the lanterns: one, two, three."},
+		"arrive": "The Morrow sisters step off arm in arm, sharing one coat, and count the lanterns under their breath: one, two, three.",
+		"seen": "The Morrow sisters share their one coat on the quay and count the lanterns. {hero} counts along with them: one, two, three.",
+		"ready": "The Morrow sisters find two chairs by a warm stove, and a second coat on the hook."},
 	"candle_quill": {"house": "Quill",
-		"ready": "Young Quill finds his letter pinned above the hearth. Every light in the house is on.",
-		"seen": "Young Quill looks up at the harbour. 'They left the lights on,' he says."},
+		"arrive": "Young Quill jumps onto the quay before his boat is tied and stares up at the lights.",
+		"seen": "{hero} tells young Quill that Saltmere got his letter. He looks up at the harbour. 'You left the lights on,' he says.",
+		"ready": "Young Quill finds a fire in the hearth and every light in the house on. 'They left the lights on,' he whispers."},
 }
 
 static func tile(p: Vector2i) -> String:
@@ -326,7 +337,9 @@ static func object_by_id(id: String) -> Dictionary:
 
 ## The pages of a story for the current save, with each page's conditions
 ## applied. "ending" is the whole homecoming. A candle memory ends with the
-## offer to ready that family's house. Returns [] for an unknown key.
+## offer to light that family's hearth. Callum's story ends with Hester's list
+## of cold hearths, and the chest ends with choices that fit the save.
+## Returns [] for an unknown key.
 static func pages(key: String, state: Dictionary) -> Array:
 	if key == "ending":
 		return ending_pages(state)
@@ -339,6 +352,12 @@ static func pages(key: String, state: Dictionary) -> Array:
 	for o in OBJECTS:
 		if o["type"] == "candle" and o["memory"] == key:
 			out.append(home_page(o["id"], state))
+	if key == "ferryman":
+		var offer := hearths_page(state)
+		if not offer.is_empty():
+			out.append(offer)
+	if key == "chest" and not out.is_empty():
+		out[-1] = out[-1].merged({"choices": chest_choices(state)}, true)
 	return out
 
 static func has_story(key: String) -> bool:
@@ -358,28 +377,113 @@ static func _page_shown(p: Dictionary, state: Dictionary) -> bool:
 		return false
 	return true
 
-## The last page of a candle memory: Hester can ready the house for HOME_COST
-## gold. The offer is optional and comes back each time the memory is seen.
+static func _home_ready(candle_id: String, state: Dictionary) -> bool:
+	var homes = state.get("homes", {})
+	if typeof(homes) != TYPE_DICTIONARY or not homes.get(candle_id, false):
+		return false
+	return true
+
+const _COUNT_WORDS := ["no", "one", "two", "three", "four"]
+
+## "Arden", "Arden and Pell", "Arden, Pell and Morrow".
+static func _house_list(ids: Array) -> String:
+	var names := []
+	for id in ids:
+		names.append(FAMILIES[id]["house"])
+	if names.size() <= 1:
+		return "".join(names)
+	return ", ".join(names.slice(0, -1)) + " and " + names[-1]
+
+## What a purchase leaves, and whether it reaches into the town's reserve.
+## Hester's own building and hiring never spend the reserve, but a story
+## purchase that the player picks may.
+static func _gold_left(state: Dictionary, cost: int) -> String:
+	var left := int(state.get("gold", 0)) - cost
+	var reserve := int(state.get("town", {}).get("reserve", 0))
+	if left < reserve:
+		return "leaves %d gold, below your %d reserve" % [left, reserve]
+	return "leaves %d gold" % left
+
+## The last page of a candle memory: Hester can light the family's hearth for
+## HOME_COST gold. The offer comes back each time the memory is seen, until
+## the hearth is lit. Until Callum's story, nobody knows the family is coming
+## back, so the offer is only in case they ever do.
 static func home_page(candle_id: String, state: Dictionary) -> Dictionary:
 	var house: String = FAMILIES[candle_id]["house"]
-	if state.get("homes", {}).get(candle_id, false):
-		return {"who": "narrator", "text": "Hester's people have aired the %s house and laid the fire. It's ready for the family." % house}
-	var offer := "Hester can ready the %s house before the family comes home: air the rooms, lay the fire. It costs %d gold. The family will notice." % [house, HOME_COST]
-	if int(state.get("gold", 0)) < HOME_COST:
-		return {"who": "narrator", "text": offer + " You have %d gold. Come back any time." % int(state.get("gold", 0))}
+	var told: bool = state.get("flags", {}).get("ferryman", false)
+	if _home_ready(candle_id, state):
+		if told:
+			return {"who": "narrator", "text": "Hester's people have aired the %s house and lit the hearth. It's ready for the family." % house}
+		return {"who": "narrator", "text": "A fire burns in the %s hearth, in case anyone ever comes back." % house}
+	var offer := "Hester could light a hearth in the empty %s house, in case anyone ever comes back. It costs %d gold." % [house, HOME_COST]
+	if told:
+		offer = "Hester can ready the %s house before the family comes home: air the rooms, light the hearth. It costs %d gold." % [house, HOME_COST]
+	var gold := int(state.get("gold", 0))
+	if gold < HOME_COST:
+		return {"who": "narrator", "text": offer + " You have %d gold. Come back any time." % gold}
 	return {"who": "narrator", "text": offer, "choices": [
-		{"text": "Send word to Hester (%d gold)" % HOME_COST, "effect": "home:" + candle_id},
+		{"text": "Send word to Hester (%d gold, %s)" % [HOME_COST, _gold_left(state, HOME_COST)], "effect": "home:" + candle_id},
 		{"text": "Not now", "effect": ""},
 	]}
 
-## A line for each family whose memory the hero saw or whose house Hester readied.
+## Hearths that Hester has not lit, in FAMILIES order.
+static func cold_hearths(state: Dictionary) -> Array:
+	var out := []
+	for id in FAMILIES:
+		if not _home_ready(id, state):
+			out.append(id)
+	return out
+
+## Hester's one offer after Callum's story: light every cold hearth, or as many
+## as the gold covers, in FAMILIES order. Returns {} once the player has
+## answered, when every hearth is lit, or when the gold covers none.
+static func hearths_page(state: Dictionary) -> Dictionary:
+	var flags: Dictionary = state.get("flags", {})
+	if not flags.get("ferryman", false) or flags.get(HEARTHS_FLAG, false):
+		return {}
+	var cold := cold_hearths(state)
+	var lit := cold.slice(0, mini(cold.size(), int(state.get("gold", 0)) / HOME_COST))
+	if lit.is_empty():
+		return {}
+	var cost: int = lit.size() * HOME_COST
+	var one := cold.size() == 1
+	var text := "Word reached me from the harbour. The %s %s still cold. I can light %s before the boats come in." % [
+		_house_list(cold), "hearth is" if one else "hearths are", "it" if one else "them"]
+	if lit.size() < cold.size():
+		text += " Your gold covers %s." % _COUNT_WORDS[lit.size()]
+	var what := "the %s %s" % [_house_list(lit), "hearth" if lit.size() == 1 else "hearths"]
+	if lit.size() == cold.size() and lit.size() > 1:
+		what = "all %s hearths" % _COUNT_WORDS[lit.size()]
+	return {"who": "hester", "text": text, "choices": [
+		{"text": "Light %s (%d gold, %s)" % [what, cost, _gold_left(state, cost)], "effect": "hearths:" + ",".join(lit)},
+		{"text": "Not now. I'll see to each house at its candle.", "effect": "hearths_later"},
+	]}
+
+## The chest's two choices. Each one says what it gives in this save: the inn
+## may already stand, and a late find may not reach the next level.
+static func chest_choices(state: Dictionary) -> Array:
+	var gold := "Take the gold: Hester repairs the Seaside Inn now (+1 morale) and you keep %d gold." % CHEST_GOLD
+	if state.get("town", {}).get("built", {}).has("inn"):
+		gold = "Take the gold: the Seaside Inn already stands, so you keep all %d gold." % (CHEST_GOLD + int(Town.BUILDINGS["inn"]["cost"]))
+	var xp := int(state.get("hero", {}).get("xp", 0))
+	var need := Progression.xp_to_next(xp)
+	var read := "Read the journal: +%d experience." % CHEST_XP
+	if need > 0 and need <= CHEST_XP:
+		read += " That is enough for a level now."
+	elif need > CHEST_XP:
+		read += " The next level needs %d more after that." % (need - CHEST_XP)
+	return [{"text": gold, "effect": "chest_gold"}, {"text": read, "effect": "chest_xp"}]
+
+## One line for each family. What the hero did for a family changes its line.
 static func homecoming_pages(state: Dictionary) -> Array:
 	var out := []
 	for id in FAMILIES:
-		if state.get("homes", {}).get(id, false):
-			out.append({"who": "narrator", "text": FAMILIES[id]["ready"]})
+		var line: String = FAMILIES[id]["arrive"]
+		if _home_ready(id, state):
+			line = FAMILIES[id]["ready"]
 		elif state.get("flags", {}).get("memory_" + id, false):
-			out.append({"who": "narrator", "text": FAMILIES[id]["seen"]})
+			line = FAMILIES[id]["seen"]
+		out.append({"who": "narrator", "text": line})
 	return out
 
 static func ending_pages(state: Dictionary) -> Array:

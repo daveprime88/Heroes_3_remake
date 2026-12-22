@@ -121,7 +121,7 @@ func melee_target() -> Dictionary:
 
 func press(text: String) -> void:
 	for n in bs.find_children("*", "Button", true, false):
-		if n.is_visible_in_tree() and n.text.begins_with(text) and not n.disabled:
+		if n.is_visible_in_tree() and (n.text.begins_with(text) or n.accessibility_name == text) and not n.disabled:
 			await tap(n.get_global_rect().get_center())
 			await _wait(0.15)
 			return
@@ -169,6 +169,8 @@ func _run() -> void:
 			await _wait(0.3)
 			await shot("08_spellbook_round2")
 			await press("Starfall")
+			await shot("08b_starfall_preview")
+			await tap(bs._px(bs.battle.side_alive("enemy")[0]["pos"]))
 			await sequence("09_starfall_sequence", 16, 0.05)
 		elif bs.battle.can_shoot(act) and not got.has("shot"):
 			got["shot"] = true

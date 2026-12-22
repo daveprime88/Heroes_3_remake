@@ -2,8 +2,9 @@ extends Control
 ## Screen flow: title, hero choice, adventure, town, battle, story and ending.
 ## Screens are built in code and swapped under one root. Overlays sit on top.
 
+const Harbour := preload("res://ui/harbour_page.gd")
 const Margins := preload("res://ui/screen_margins.gd")
-const UIArt := preload("res://assets/art/art.gd")
+const Settings := preload("res://ui/settings.gd")
 const Adventure := preload("res://ui/adventure.gd")
 const BattleScreen := preload("res://ui/battle_screen.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
@@ -11,11 +12,13 @@ const Dialogue := preload("res://ui/dialogue.gd")
 
 var screen: Control
 var adventure: Control
+var _last_back_ms := -500
 
 func _ready() -> void:
 	theme = UI.theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().set_auto_accept_quit(false)
+	Game.save_problem.connect(_show_save_problem, CONNECT_DEFERRED)
 	if OS.get_name() == "Android":
 		_fit_phone()
 		get_viewport().size_changed.connect(_fit_phone)
@@ -71,7 +74,12 @@ func _notification(what: int) -> void:
 		Game.save()
 		Sound.release_and_quit()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		_on_back()
+		# Some Android hosts deliver the press and release as two requests.
+		# Only the first may dismiss a panel or open the map menu.
+		var now := Time.get_ticks_msec()
+		if now - _last_back_ms >= 160:
+			_last_back_ms = now
+			_on_back()
 	elif what == NOTIFICATION_APPLICATION_PAUSED:
 		Game.save()
 
@@ -115,48 +123,46 @@ func _set_screen(c: Control) -> void:
 # --- Title ---------------------------------------------------------------
 
 func show_title() -> void:
-	var root := Control.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var bg := TextureRect.new()
-	bg.texture = UIArt.HARBOUR
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	root.add_child(bg)
-	# The menu sits on the dark water at the left 42% of the painting.
-	var shade := ColorRect.new()
-	shade.color = Color(0.02, 0.04, 0.1, 0.35)
-	shade.anchor_right = 0.42
-	shade.anchor_bottom = 1.0
-	root.add_child(shade)
-	var col := UI.vbox(14)
-	col.anchor_left = 0.04
-	col.anchor_right = 0.4
-	col.anchor_top = 0.12
-	col.anchor_bottom = 0.95
-	root.add_child(col)
-	var title := UI.label("The Three Lanterns", 54, UI.GOLD)
-	title.add_theme_constant_override("outline_size", 10)
-	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
-	col.add_child(title)
-	var sub := UI.label("Saltmere's harbour lights have gone dark. Someone leaves a blue candle on an empty doorstep every morning.", 21)
-	sub.add_theme_constant_override("outline_size", 6)
-	sub.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	var root := Harbour.new()
+	root.set_meta("title", true)
+	var col := root.build(false)
+	var logo := UI.vbox(-8)
+	logo.add_child(Harbour.crest())
+	var upper := UI.heading("THE THREE", 35, true)
+	upper.add_theme_font_override("font", UI.typeface(UI.DISPLAY, 550, 5))
+	logo.add_child(upper)
+	var lower := UI.heading("LANTERNS", 74, true)
+	lower.add_theme_color_override("font_color", Color("ffe3a0"))
+	logo.add_child(lower)
+	col.add_child(logo)
+	var sub := UI.prose("Saltmere’s harbour lights have gone dark. Each morning, a blue candle burns on a different doorstep.", 24)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_color_override("font_shadow_color", Color.BLACK)
 	col.add_child(sub)
 	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 16)
+	gap.custom_minimum_size.y = 4
 	col.add_child(gap)
-	if Game.has_save():
-		col.add_child(UI.button("Continue", _continue, 320))
-	col.add_child(UI.button("New adventure", _confirm_new, 320))
-	col.add_child(UI.button("Settings", show_settings, 320))
-	root.set_meta("title", true)
+	var saved := Game.has_save()
+	if saved:
+		col.add_child(UI.large_button("Continue", _continue, true))
+	col.add_child(UI.large_button("New adventure", _confirm_new, not saved))
+	col.add_child(UI.large_button("Settings", show_settings))
 	_set_screen(root)
 	Sound.music("title")
 
+func _show_save_problem(message: String) -> void:
+	var body := UI.vbox(16)
+	body.custom_minimum_size.x = 600
+	body.add_child(UI.heading("Your saved adventure", 27))
+	body.add_child(UI.label(message, 21, UI.INK, true))
+	var notice := UI.overlay(UI.panel(body))
+	notice.set_meta("closable", true)
+	body.add_child(UI.button("Close", notice.queue_free))
+	add_child(notice)
+
 func _continue() -> void:
 	if not Game.load_game():
-		_choose_hero()
+		show_title()
 		return
 	if not Game.state.get("battle", {}).is_empty():
 		var b := Game.resume_battle()
@@ -210,7 +216,7 @@ func _confirm_new() -> void:
 
 func _choose_hero() -> void:
 	var col := UI.vbox(16)
-	col.add_child(UI.label("Choose your hero", 34, UI.GOLD))
+	col.add_child(UI.heading("Choose your hero", 36, true))
 	var row := UI.hbox(20)
 	for key in ["guardian", "spellcaster"]:
 		var cls: Dictionary = Progression.CLASSES[key]
@@ -219,7 +225,7 @@ func _choose_hero() -> void:
 		var head := UI.hbox(14)
 		head.add_child(UI.portrait(key, 130))
 		var names := UI.vbox(4)
-		names.add_child(UI.label(cls["name"], 30, UI.GOLD))
+		names.add_child(UI.heading(cls["name"], 30))
 		names.add_child(UI.label(cls["title"], 20, UI.DIM))
 		var sp := []
 		for s in cls["spells"]:
@@ -227,14 +233,20 @@ func _choose_hero() -> void:
 		names.add_child(UI.label("Spells: " + ", ".join(sp), 17, UI.BLUE))
 		head.add_child(names)
 		card.add_child(head)
-		card.add_child(UI.label(cls["blurb"], 19))
+		card.add_child(UI.prose(cls["blurb"], 23))
 		card.add_child(UI.label("Army: " + UI.army_text(cls["army"]), 17, UI.DIM))
 		var k: String = key
-		card.add_child(UI.button("Begin as %s" % cls["name"], func(): _start(k)))
+		card.add_child(UI.large_button("Begin as %s" % cls["name"], func(): _start(k), true))
 		row.add_child(UI.panel(card))
 	col.add_child(row)
 	col.add_child(UI.button("Back", show_title, 160))
-	var choose := UI.overlay(col, 0.75)
+	var choose := UI.overlay(col, 0.45)
+	if screen is Harbour:
+		var page := screen as Harbour
+		page.column.hide()
+		choose.tree_exiting.connect(func():
+			if is_instance_valid(page):
+				page.column.show())
 	choose.set_meta("closable", true)
 	add_child(choose)
 
@@ -351,7 +363,13 @@ func story(key: String, after: Callable = Callable()) -> void:
 		if effect == "":
 			Game.save()
 		else:
+			var before := int(Game.state["gold"])
 			Game.apply_effect(effect)
+			if effect.begins_with("hearths:") and is_instance_valid(adventure):
+				var lit := (before - int(Game.state["gold"])) / World.HOME_COST
+				if lit > 0:
+					Sound.sfx("pickup")
+					adventure.toast("Hester lit one hearth." if lit == 1 else "Hester lit %d hearths." % lit)
 			if effect.begins_with("ending_"):
 				_ending_sequence()
 				return
@@ -394,7 +412,7 @@ func show_levelup() -> void:
 	var lvl: int = Game.state["hero"]["picks"].size() + 2
 	var offers := Progression.offers(Game.state, lvl)
 	var col := UI.vbox(14)
-	col.add_child(UI.label("%s reaches level %d" % [Game.state["hero"]["name"], lvl], 32, UI.GOLD))
+	col.add_child(UI.heading("%s reaches level %d" % [Game.state["hero"]["name"], lvl], 32, true))
 	col.add_child(UI.label("Choose one. You can swap it later in town, for free.", 18, UI.DIM))
 	var row := UI.hbox(16)
 	# Lambdas capture a local by value when they are made, so they read the
@@ -405,11 +423,12 @@ func show_levelup() -> void:
 		var up: Dictionary = Progression.UPGRADES[key]
 		var card := UI.vbox(10)
 		card.custom_minimum_size = Vector2(380, 200)
-		card.add_child(UI.label(up["name"], 26, UI.GOLD))
-		var t := UI.label(up["text"], 19)
+		card.add_child(UI.label(Progression.lane_label(key), 17, UI.BLUE))
+		card.add_child(UI.heading(up["name"], 24))
+		var t := UI.label(Progression.upgrade_preview(Game.state, key), 19, UI.INK, true)
 		t.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card.add_child(t)
-		card.add_child(UI.button("Choose", func():
+		card.add_child(UI.large_button("Choose", func():
 			Progression.choose(Game.state, key)
 			Sound.sfx("level")
 			Game.save()
@@ -493,7 +512,7 @@ func show_journal() -> void:
 func show_menu() -> void:
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(420, 0)
-	col.add_child(UI.label("Menu", 30, UI.GOLD))
+	col.add_child(UI.heading("Menu", 30))
 	col.add_child(UI.label("The game saves after every decision.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -515,15 +534,16 @@ func show_menu() -> void:
 func show_help() -> void:
 	var col := UI.vbox(10)
 	col.custom_minimum_size = Vector2(760, 0)
-	col.add_child(UI.label("How to play", 30, UI.GOLD))
+	col.add_child(UI.heading("How to play", 30))
 	for line in [
 		"Map: tap a place to see the path and when you arrive. Tap the same place again to walk. Drag to look around.",
-		"Green dots are reachable today. Red dots need another day. End day to rest, collect income and let Hester build.",
+		"Green dots are reachable today. Red dots need another day. End day to rest and collect income.",
 		"Guards attack when you step next to them. Before a fight you can still back away.",
 		"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
 		"Each melee attack draws one strike back per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
 		"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
-		"Town: Hester builds and recruits each day, never below the reserve. Change her plan any time. Troops join the army at Saltmere or at a signal post.",
+		"In Town, choose Buildings or Troops to spend gold. At Saltmere or a signal post, open Troops to send recruits to your hero.",
+		"To delegate, open Steward. Turn on building, hiring or both and choose how much gold to keep. Hester follows those orders each morning. Troop transfers have a separate switch under Troops.",
 		"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
 		"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",
 	]:
@@ -541,91 +561,49 @@ func show_help() -> void:
 	add_child(h["ov"])
 
 func show_settings() -> void:
-	var col := UI.vbox(14)
-	col.custom_minimum_size = Vector2(520, 0)
-	col.add_child(UI.label("Settings", 30, UI.GOLD))
-	for pair in [["Music", Sound.music_volume, Sound.set_music_volume], ["Effects", Sound.sfx_volume, Sound.set_sfx_volume]]:
-		var row := UI.hbox(12)
-		var l := UI.label(pair[0], 20)
-		l.custom_minimum_size = Vector2(120, 0)
-		row.add_child(l)
-		var s := HSlider.new()
-		s.min_value = 0
-		s.max_value = 1
-		s.step = 0.05
-		s.value = pair[1]
-		s.custom_minimum_size = Vector2(320, UI.TOUCH)
-		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		s.value_changed.connect(pair[2])
-		row.add_child(s)
-		col.add_child(row)
-	var rm := CheckButton.new()
-	rm.text = "Reduced motion"
-	rm.button_pressed = Sound.reduced_motion
-	rm.custom_minimum_size = Vector2(0, UI.TOUCH)
-	rm.toggled.connect(func(v):
-		Sound.reduced_motion = v
-		Sound.save_settings())
-	col.add_child(rm)
-	var fb := CheckButton.new()
-	fb.text = "Fast battle animations"
-	fb.button_pressed = Sound.fast_battles
-	fb.custom_minimum_size = Vector2(0, UI.TOUCH)
-	fb.toggled.connect(func(v):
-		Sound.fast_battles = v
-		Sound.save_settings())
-	col.add_child(fb)
-	# Lambdas capture a local by value when they are made, so they read the
-	# overlay through this dictionary, which is filled in afterwards.
-	var h := {}
-	col.add_child(UI.button("Close", func(): h["ov"].queue_free()))
-	h["ov"] = UI.overlay(UI.panel(col))
-	h["ov"].set_meta("closable", true)
-	add_child(h["ov"])
+	add_child(Settings.new())
 
 # --- Ending --------------------------------------------------------------
 
 ## The homecoming. It stays pending until it ends, so Continue replays it.
 func _ending_sequence() -> void:
-	Sound.sfx("lantern")
+	Sound.music(Game.state["ending"])
 	story("ending", func(_e): show_ending())
 
 func show_ending() -> void:
-	var root := Control.new()
+	var root := Harbour.new()
 	root.set_meta("ending", true)
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var bg := TextureRect.new()
-	bg.texture = UIArt.HARBOUR
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	root.add_child(bg)
-	var shade := ColorRect.new()
-	shade.color = Color(0.02, 0.04, 0.1, 0.45)
-	shade.anchor_right = 0.46
-	shade.anchor_bottom = 1.0
-	root.add_child(shade)
-	var col := UI.vbox(12)
-	col.anchor_left = 0.04
-	col.anchor_right = 0.42
-	col.anchor_top = 0.1
-	col.anchor_bottom = 0.95
-	root.add_child(col)
-	col.add_child(UI.label("The lanterns burn again", 42, UI.GOLD))
-	var how := "A permanent beacon guides every boat home." if Game.state["ending"] == "beacon" else "A flotilla of moth lights leads every boat home."
-	col.add_child(UI.label(how, 22))
+	var col := root.build(true)
+	col.add_child(Harbour.crest())
+	col.add_child(UI.heading("Home at last", 48, true))
+	var beacon: bool = Game.state["ending"] == "beacon"
+	var how := "The beacon shines through the last of the fog.\nEvery boat is home." if beacon else "The last moth settles on a mooring rope.\nEvery boat is home."
+	col.add_child(_centered(how, 25, UI.INK))
 	var comp: String = Game.state["companion"]
+	var crew: String = Game.state["hero"]["name"]
 	if comp != "":
-		col.add_child(UI.label("%s travelled with %s." % [String(World.PEOPLE[comp]["name"]).get_slice(",", 0), Game.state["hero"]["name"]], 19, UI.DIM))
-	col.add_child(UI.label("Days: %d   ·   Battles won: %d   ·   Level %d" % [int(Game.state["day"]), int(Game.state["battles_won"]), Game.level()], 19, UI.DIM))
-	col.add_child(UI.label("Memories found: %d of 4   ·   Homes readied: %d of 4" % [_memories(), Game.state.get("homes", {}).size()], 19, UI.DIM))
-	col.add_child(UI.button("Back to the title", show_title, 300))
+		crew += ", %s and Mote" % String(World.PEOPLE[comp]["name"]).get_slice(",", 0)
+	else:
+		crew += " and Mote"
+	col.add_child(_centered("%s lit the three lanterns." % crew, 22, UI.INK))
+	var hearths: Array[String] = []
+	for key in World.FAMILIES:
+		if Game.state.get("homes", {}).get(key, false):
+			hearths.append(World.FAMILIES[key]["house"])
+	if not hearths.is_empty():
+		var last: String = hearths.pop_back()
+		var names := last if hearths.is_empty() else ", ".join(hearths) + " and " + last
+		var line := "A fire waited at the %s house." % names if hearths.is_empty() else "Fires waited at the homes of the %s families." % names
+		col.add_child(_centered(line, 21, UI.GOLD))
+	var summary := "%s  ·  Level %d    —    Day %d" % [Game.state["hero"]["name"], Game.level(), int(Game.state["day"])]
+	var stats := UI.label(summary, 19, UI.DIM)
+	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(stats)
+	col.add_child(UI.large_button("Back to the title", show_title, true))
 	_set_screen(root)
-	Sound.music("title")
+	Sound.music(Game.state["ending"])
 
-func _memories() -> int:
-	var n := 0
-	for id in ["candle_steps", "candle_pell", "candle_morrow", "candle_quill"]:
-		if Game.flag("memory_" + id):
-			n += 1
-	return n
+func _centered(text: String, px: int, color: Color) -> Label:
+	var l := UI.prose(text, px, color)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l

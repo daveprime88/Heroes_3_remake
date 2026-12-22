@@ -78,10 +78,10 @@ func _run() -> void:
 	await _scene("guardian", func():
 		game.state["gold"] = 1200
 		game.glimmer_candle("candle_morrow"))
-	await _story_page("memory_morrow", "Hester can ready", "home_offer")
+	await _story_page("memory_morrow", "Hester could light", "home_offer")
 	await _scene("guardian", func(): game.state["gold"] = 120)
 	game.glimmer_candle("candle_quill")
-	await _story_page("memory_quill", "Hester can ready", "home_offer_no_gold")
+	await _story_page("memory_quill", "Hester could light", "home_offer_no_gold")
 	await _scene("spellcaster", func():
 		game.set_flag("moth")
 		game.set_flag("lantern1"))
@@ -93,6 +93,9 @@ func _run() -> void:
 	game.state["guess"] = "hester"
 	await _story_page("ferryman", "Hester?", "callum_answers_guess")
 	await _story_page("ferryman", "warm hand", "mote_remembers")
+	game.set_flag("ferryman")
+	game.state["gold"] = 700
+	await _story_page("ferryman", "still cold", "hester_hearths")
 	main._confirm_guard(World.object_by_id("bridge_sentries"))
 	await shot("guard_prompt")
 	await _scene("spellcaster", func(): game.state["hero"]["xp"] = 70)

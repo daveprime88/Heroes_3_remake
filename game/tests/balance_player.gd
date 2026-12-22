@@ -24,12 +24,15 @@ const Tactics := preload("res://tests/balance_tactics.gd")
 ##               "all" takes every optional object it can reach.
 ##   level:      "first", "second" or "random". Which of the two level offers to take.
 ##   plan:       Town plan key: "growth", "defence" or "magic".
+##   town:       "assisted" opts in to all three tasks for comparison with
+##               previous balance runs. "manual" orders troops before a
+##               trip to a signal post. "idle" never spends gold on town.
 ##   combat:     "auto" for quick combat, or "careful" for the hand-played tactics in
 ##               balance_tactics.gd.
 ##   max_attempts: losses in a row at one fight before the player gives up.
 var profile := {
 	"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first",
-	"plan": "growth", "combat": "auto", "max_attempts": 8,
+	"plan": "growth", "combat": "auto", "max_attempts": 8, "town": "assisted",
 }
 
 var game: Node
@@ -62,6 +65,9 @@ func say(line: String) -> void:
 func play() -> bool:
 	rng.seed = int(game.state["seed"]) * 7919 + 17
 	game.state["town"]["plan"] = profile["plan"]
+	if profile["town"] == "assisted":
+		for task in ["auto_build", "auto_recruit", "auto_send"]:
+			game.state["town"][task] = true
 	var guard := 0
 	while game.state["ending"] == "" and guard < 300:
 		guard += 1
@@ -148,6 +154,11 @@ func _pickup_target() -> Vector2i:
 func _wants_reinforcements(objective_text: String) -> bool:
 	if not game.flag("moth"):
 		return false
+	if profile["town"] == "manual" and profile["reinforce"] != "never":
+		# Town is accessible anywhere. The player must still travel to
+		# Saltmere or a signal post to collect the new recruits.
+		if profile["reinforce"] != "after_defeat" or not fetched_since_loss:
+			Town.recruit_all(game.state, true)
 	var waiting := _troops_waiting()
 	match profile["reinforce"]:
 		"before_lantern":

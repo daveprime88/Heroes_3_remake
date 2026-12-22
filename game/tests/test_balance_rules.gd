@@ -41,12 +41,13 @@ func test_protected_moths_start_with_a_four_round_ward() -> void:
 	b._new_round()
 	eq(int(b.stacks[1]["ward"]), 0, "the ward ends before round 5")
 
-## After a defeat, Hester sends the troops the garrison can spare into the
+## With automatic transfers enabled, Hester sends the troops the garrison can spare into the
 ## restored army. A player who never visits a signal post still retries with
 ## more troops, instead of replaying the same losing fight.
 func test_defeat_sends_spare_garrison_troops_to_the_army() -> void:
 	game.new_game("spellcaster", 10)
 	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["town"]["auto_send"] = true
 	game.state["town"]["keep"] = "quarter"
 	game.state["town"]["garrison"] = {"quay_guard": 8}
 	var b: Battle = game.begin_battle("lantern_market")
@@ -69,3 +70,16 @@ func test_defeat_with_an_empty_garrison_keeps_the_checkpoint_army() -> void:
 	var res: Dictionary = game.finish_battle(b)
 	eq(res.get("reinforced", {}), {}, "troops sent")
 	eq(game.state["army"], [{"type": "quay_guard", "count": 1}], "army after the defeat")
+
+## A player who saved a garrison for later must be able to retry without
+## the loss silently moving those troops into the hero's army.
+func test_defeat_keeps_manual_garrison_in_town() -> void:
+	game.new_game("spellcaster", 10)
+	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	var b: Battle = game.begin_battle("lantern_market")
+	b.apply({"t": "auto"})
+	var res: Dictionary = game.finish_battle(b)
+	eq(res.get("reinforced"), {}, "no unsolicited troops")
+	eq(game.state["army"][0]["count"], 1, "restored the checkpoint army")
+	eq(game.state["town"]["garrison"]["quay_guard"], 8, "everyone stayed in town")

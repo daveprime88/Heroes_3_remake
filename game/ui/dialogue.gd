@@ -27,7 +27,7 @@ func _ready() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
-	_box = UI.panel(null, Color(0.07, 0.09, 0.15, 0.96))
+	_box = UI.panel(null, UI.PANEL)
 	_box.anchor_left = 0.5
 	_box.anchor_right = 0.5
 	_box.anchor_top = 1.0
@@ -52,9 +52,10 @@ func _ready() -> void:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(col)
-	_name = UI.label("", 22, UI.GOLD)
+	_name = UI.label("", 24, UI.GOLD)
+	_name.add_theme_font_override("font", UI.typeface(UI.STORY, 700))
 	col.add_child(_name)
-	_text = UI.label("", 23, UI.INK, true)
+	_text = UI.prose("", 26)
 	_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(_text)
 	_choices = UI.vbox(8)
@@ -90,7 +91,16 @@ func _show() -> void:
 		c.queue_free()
 	var key := _who_key(who)
 	_portrait_slot.visible = key != "" or who == "memory" or who == "narrator"
-	_portrait_slot.add_child(UI.portrait(key, 150))
+	if key.is_empty():
+		var seal := TextureRect.new()
+		seal.texture = UI.Art.scenery("candle" if who == "memory" else "lantern")
+		seal.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		seal.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		seal.size = Vector2(135, 150)
+		_portrait_slot.add_child(seal)
+	else:
+		_portrait_slot.add_child(UI.portrait(key, 150))
 	for c in _choices.get_children():
 		c.queue_free()
 	var choices: Array = p.get("choices", [])

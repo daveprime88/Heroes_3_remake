@@ -339,10 +339,8 @@ func _confirm_guard(o: Dictionary) -> void:
 	for a in o["army"]:
 		row.add_child(UI.troop_icon(a["type"], 72))
 	col.add_child(row)
-	var lead: Dictionary = o["army"][0]
-	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
-		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
+		UI.strength_word(o["army"]).to_lower(), _kinds_text(o["army"])], 20, UI.INK, true))
 	# The first panel says what Not yet does, where the player is looking.
 	if not Game.hint_shown("guard"):
 		Game.mark_hint("guard")
@@ -373,6 +371,19 @@ func _confirm_guard(o: Dictionary) -> void:
 	h["ov"] = UI.overlay(UI.panel(col))
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## Every kind of creature in `army`, such as "reed drakes, coal sprites and
+## dusk moths", so the size word covers the whole army and not the first kind.
+static func _kinds_text(army: Array) -> String:
+	var names: Array[String] = []
+	for a in army:
+		var n := Creatures.group_name(a["type"], int(a["count"])).to_lower()
+		if not n in names:
+			names.append(n)
+	if names.size() == 1:
+		return names[0]
+	var last: String = names.pop_back()
+	return ", ".join(names) + " and " + last
 
 func _candle(id: String) -> void:
 	var o := World.object_by_id(id)

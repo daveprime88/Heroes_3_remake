@@ -272,3 +272,25 @@ func test_spell_cards_show_the_effect_and_the_building() -> void:
 	eq(UpgradeCard.town_line(game.state, "attack"), "", "a hero strength names no building")
 	game.state["ending"] = "beacon"
 	eq(UpgradeCard.town_line(game.state, "spell:mend"), "", "no building once the adventure is complete")
+
+## The panel before a fight puts its size word on the whole army and names
+## every kind in it, not only the first.
+func test_the_guard_panel_names_every_kind() -> void:
+	_new_save("guardian", 91)
+	game.save()
+	await _continue_game()
+	for id in ["lantern_mill", "lantern_breakwater"]:
+		var o := World.object_by_id(id)
+		check(o["army"].size() >= 3, "%s has several kinds" % id)
+		main._confirm_guard(o)
+		await _frames()
+		var ov: Node = main.get_child(-1)
+		var line := ""
+		for l in ov.find_children("*", "Label", true, false):
+			if String(l.text).begins_with("Guarding the lantern:"):
+				line = l.text
+		for a in o["army"]:
+			var name := Creatures.group_name(a["type"], int(a["count"])).to_lower()
+			check(line.contains(name), "%s: the line names %s: %s" % [id, name, line])
+		ov.free()
+	_kill()

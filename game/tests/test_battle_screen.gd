@@ -235,11 +235,11 @@ func test_moth_objective_shows_count_and_ward() -> void:
 	var bs := _screen(data)
 	check(bs._objective != null, "the screen has an objective")
 	bs._update_objective()
-	eq(bs._objective.text, "Keep moths alive: 20/20 · Ward: 4 rounds", "objective at the start")
+	eq(bs._objective.text, "Lantern Moths: 20/20 · Ward: 4 rounds", "objective at the start")
 	bs.disp[1]["ward"] = 0
 	bs.disp[1]["count"] = 13
 	bs._update_objective()
-	eq(bs._objective.text, "Keep moths alive: 13/20 · No ward", "objective after the ward fades")
+	eq(bs._objective.text, "Lantern Moths: 13/20 · No ward", "objective after the ward fades")
 	_close(bs)
 
 ## A battle without a stack to protect has no objective chip in the top bar.

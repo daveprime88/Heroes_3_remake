@@ -10,6 +10,8 @@ extends Control
 ##    hero and small ambient details.
 ## 3. The fog: a starfield shader with soft edges round the explored tiles.
 ## 4. The path preview and the objective marker, which show through the fog.
+## Today's reach is a thin green dotted border on layer 2, under the fog. It
+## shows while the hero waits for an order. See `reach.gd`.
 ## With Sound.reduced_motion on, the ambient animation stops and the map only
 ## redraws when something changes.
 
@@ -28,6 +30,7 @@ signal preview_changed
 
 const MapPaint := preload("res://ui/map/paint.gd")
 const MapArt := preload("res://ui/map/sprites.gd")
+const Reach := preload("res://ui/reach.gd")
 const GROUND := preload("res://ui/map/ground.gdshader")
 const FOG := preload("res://ui/map/fog.gdshader")
 const TILE := 72.0
@@ -37,12 +40,28 @@ const DRAG_START := 14.0
 const MAX_BAKE_SCALE := 1.49
 ## Unexplored texels round the fog mask, so the world edge is always dark.
 const FOG_PAD := 2
+## The reach border: a pale green that reads on grass, road and water, with a
+## dark edge under it. Dashes and gaps are in big-map pixels.
+const REACH_INK := Color(0.82, 1.0, 0.7, 0.8)
+const REACH_EDGE := Color(0.02, 0.1, 0.03, 0.45)
+const REACH_DASH := 6.0
+const REACH_GAP := 6.0
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
 var preview: Dictionary = {}
 var preview_goal := Vector2i(-1, -1)
 var walking := false
+## False while something covers the map, such as a story page or the change
+## of day. The adventure screen sets it. The reach border then hides.
+var reach_wanted := true
+## Microseconds the last reach search took, and the number of searches, for
+## performance checks.
+var reach_usec := 0
+var reach_runs := 0
+var _reach := PackedByteArray()
+var _reach_dashes := PackedVector2Array()
+var _reach_key := ""
 var _press_pos := Vector2.ZERO
 var _press_cam := Vector2.ZERO
 var _pressed := false
@@ -121,6 +140,7 @@ func _process(delta: float) -> void:
 	_update_dust(delta, still)
 	_last_hero = hero_px
 	_sync_layers()
+	refresh_reach()
 	_since_draw += delta
 	# Ambient animation runs at about 30 frames a second to save battery.
 	# With reduced motion the map redraws only after a change.
@@ -223,6 +243,67 @@ func _seen_from_a_walk(cell: Vector2i) -> bool:
 				seen[i] = 1
 				todo.append(q)
 	return false
+
+# --- Today's reach ----------------------------------------------------------
+
+## What the reach depends on: the hero's tile and moves, the fog, the flags
+## that open roads, the companion, the lanterns and the objects still there.
+func _reach_state_key() -> String:
+	var s: Dictionary = Game.state
+	if s.is_empty():
+		return ""
+	return "%s|%d|%d|%d|%d|%s|%d" % [Game.hero_pos(), int(s["hero"]["mp"]), String(s.get("explored", "")).hash(),
+		s["flags"].hash(), s["done"].hash(), s["companion"], int(s["lanterns"])]
+
+## Searches again when something the reach depends on has changed. The
+## search runs once for each change, never once for each frame, and never
+## while the hero walks.
+func refresh_reach() -> void:
+	if walking:
+		return
+	var key := _reach_state_key()
+	if key == _reach_key:
+		return
+	_reach_key = key
+	if key == "":
+		_reach = PackedByteArray()
+		_reach_dashes = PackedVector2Array()
+		return
+	var t0 := Time.get_ticks_usec()
+	_reach = Reach.cells(Game)
+	reach_usec = Time.get_ticks_usec() - t0
+	reach_runs += 1
+	var any := false
+	var hi := Game.hero_pos().y * World.WIDTH + Game.hero_pos().x
+	for i in range(_reach.size()):
+		if _reach[i] == 1 and i != hi:
+			any = true
+			break
+	_reach_dashes = Reach.border_dashes(Game, _reach, TILE, REACH_DASH, REACH_GAP) if any else PackedVector2Array()
+	_dirty = true
+
+## One byte for each tile, 1 where the hero can still stand today. See `reach.gd`.
+func reach_cells() -> PackedByteArray:
+	refresh_reach()
+	return _reach
+
+## True while the map draws the reach border: the hero waits for an order,
+## nothing covers the map, and at least one step fits in today's moves.
+func reach_shown() -> bool:
+	return reach_wanted and not walking and not _reach_dashes.is_empty()
+
+func set_reach_wanted(on: bool) -> void:
+	if on != reach_wanted:
+		reach_wanted = on
+		_dirty = true
+
+func _draw_reach() -> void:
+	if not reach_shown():
+		return
+	draw_set_transform(-cam, 0.0, Vector2.ONE)
+	draw_multiline(_reach_dashes, REACH_EDGE, 4.0, true)
+	draw_multiline(_reach_dashes, REACH_INK, 2.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # --- Input ---------------------------------------------------------------
 
@@ -450,6 +531,7 @@ func _draw() -> void:
 	_draw_starfog(v)
 	_draw_bridge()
 	_draw_causeway()
+	_draw_reach()
 	_draw_market()
 	_draw_buildings()
 	_draw_harbour_boats()

@@ -148,7 +148,7 @@ func _ready() -> void:
 	_layout()
 	Game.changed.connect(_refresh)
 	_refresh()
-	Sound.music("map")
+	Sound.music_for("map", Game.state)
 
 ## Smaller margins than the shared panel, so the sidebar keeps its room for
 ## the minimap and the army.
@@ -987,6 +987,7 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			stopped = r
 			break
 		Sound.sfx("step", 0.15)
+		Sound.music_for("map", Game.state)
 		if step_time > 0.0 and is_inside_tree():
 			var tw := create_tween()
 			tw.tween_property(map, "hero_px", map.cell_center(step), step_time)

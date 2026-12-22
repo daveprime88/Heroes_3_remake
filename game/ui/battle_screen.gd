@@ -137,7 +137,7 @@ func _ready() -> void:
 	_sync_all()
 	_ev_i = battle.events.size()
 	_after_events()
-	Sound.music("battle")
+	Sound.music_for("battle", Game.state, terrain)
 
 ## Dark outline so a label stays readable over the painted field.
 func _outline(l: Label, px: int = 6) -> void:

@@ -101,7 +101,7 @@ func _ready() -> void:
 	_panel.minimum_size_changed.connect(_queue_layout)
 	# A signal post exists to send troops on, so it opens on the troops.
 	show_page("troops" if at_post and not at_town else "steward")
-	Sound.music("town")
+	Sound.music_for("town", Game.state)
 	if not Sound.reduced_motion:
 		vista.modulate = Color(0.35, 0.35, 0.45)
 		_panel.modulate.a = 0.0

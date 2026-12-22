@@ -55,6 +55,8 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 		"battles_won": 0,
 		"battles_lost": 0,
 		"ending": "",
+		"guess": "",
+		"homes": {},
 		"stats": {"started": Time.get_unix_time_from_system()},
 	}
 	_state_replaced()
@@ -479,7 +481,7 @@ func interact(o: Dictionary) -> String:
 			if int(state["lanterns"]) < 2:
 				return "@toast:Old Callum turns away. 'Not now. Not until you understand.'"
 			set_flag("ferryman")
-			add_journal("Old Callum left the candles for the families due home. The moths carried the lantern flames out to sea to guide the boats.")
+			add_journal("Old Callum left the candles for the families on their way home. The moths carried the lantern flames out to sea to guide the boats.")
 			save()
 			return "ferryman"
 	return ""
@@ -520,8 +522,32 @@ func apply_effect(effect: String) -> void:
 			add_journal("Odile the marsh guide joined you. She knows the marsh path past the sentries.")
 		"ending_beacon", "ending_flotilla":
 			state["ending"] = effect.substr(7)
+		"guess_callum", "guess_hester", "guess_families":
+			state["guess"] = effect.substr(6)
+		_:
+			if effect.begins_with("home:"):
+				ready_home(effect.substr(5))
 	save()
 	changed.emit()
+
+## Pays Hester to ready a family's house before the homecoming. Returns true if
+## the house is ready. A house is paid for once, and never without the gold.
+## The town reads `state.get("homes", {})`, keyed by candle id.
+func ready_home(candle_id: String) -> bool:
+	if not World.FAMILIES.has(candle_id):
+		return false
+	var homes: Dictionary = state.get("homes", {})
+	if homes.get(candle_id, false):
+		return true
+	if int(state["gold"]) < World.HOME_COST:
+		return false
+	state["gold"] = int(state["gold"]) - World.HOME_COST
+	homes[candle_id] = true
+	state["homes"] = homes
+	add_journal("Hester's people are readying the %s house for the homecoming." % World.FAMILIES[candle_id]["house"])
+	save()
+	changed.emit()
+	return true
 
 func learn_skill(scholar_id: String, skill: String) -> void:
 	state["done"][scholar_id] = true
@@ -598,8 +624,13 @@ func finish_battle(b: Battle) -> Dictionary:
 				Town.restore(state["town"], "market")
 				add_journal("The market lantern burns again. The Moonlit Market reopened.")
 			elif int(o["lantern"]) == 2:
-				add_journal("The mill lantern raised the tide road. A passenger list names the families with candles.")
+				if not "compass" in state["hero"]["artifacts"]:
+					state["hero"]["artifacts"].append("compass")
+				add_journal("The mill lantern raised the tide road. A passenger list names the families with candles. A Tide Compass marked the page.")
 		state["battle"] = {}
+		# The victory scene is saved with the reward, so Continue shows it even
+		# if the app stops on the result screen.
+		state["pending_story"] = result["story"]
 	else:
 		# Defeat restores the checkpoint from before the fight, then counts the loss.
 		var cp: String = state["battle"]["checkpoint"]

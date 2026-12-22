@@ -137,6 +137,10 @@ func _run() -> void:
 	await _wait(0.4)
 	await shot("candle_memory")
 	await click_through()
+	# The memory ends with Hester's optional offer to ready the house.
+	if find_button("Not now"):
+		await shot("home_offer")
+		await press("Not now")
 	await walk_to(Vector2i(8, 3))
 	await shot("guard_confirm")
 	await press("Fight")

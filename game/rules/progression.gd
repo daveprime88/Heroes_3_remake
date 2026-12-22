@@ -35,7 +35,7 @@ const UPGRADES := {
 	"leadership": {"name": "Leadership", "text": "+1 morale. Each stack has an 8% higher chance to act twice in a round."},
 	"fortune": {"name": "Fortune", "text": "+1 luck. Each attack has an 8% higher chance to deal double damage."},
 	"archery": {"name": "Archery", "text": "Briar Scouts and other shooters deal 20% more damage."},
-	"logistics": {"name": "Logistics", "text": "+8 movement each day. That is about 3 more road tiles."},
+	"logistics": {"name": "Logistics", "text": "+8 movement each day. Travel up to 4 more road tiles."},
 	"spell:mend": {"name": "Learn Mend", "text": "Heal a stack in battle and bring fallen creatures back."},
 	"spell:haste": {"name": "Learn Tailwind", "text": "Give a stack +3 speed so it strikes first."},
 	"spell:ember": {"name": "Learn Ember Bolt", "text": "A direct damage spell for one enemy stack."},

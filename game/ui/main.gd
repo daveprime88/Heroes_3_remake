@@ -113,14 +113,31 @@ func _continue() -> void:
 		var b := Game.resume_battle()
 		show_battle(b, Game.state["battle"]["setup"]["object_id"])
 		return
+	# A story that was open when the app stopped is shown again from its start,
+	# with what follows it: a battle after a lantern scene, or the ending screen.
+	var pending: String = Game.state.get("pending_story", "")
 	if Game.state["ending"] != "":
-		show_ending()
+		if pending == "ending":
+			show_adventure()
+			_ending_sequence()
+		else:
+			show_ending()
 		return
 	show_adventure()
-	# A story that was open when the app stopped is shown again from its start.
-	var pending: String = Game.state.get("pending_story", "")
+	# All three lanterns are lit, but no ending was chosen: ask again.
+	if pending == "" and int(Game.state["lanterns"]) >= 3:
+		pending = "lantern3_after"
 	if pending != "":
-		story(pending)
+		story(pending, _follow_up(pending))
+
+## What runs after a story that leads somewhere: the lantern battle after its
+## scene. Other stories return to the map.
+func _follow_up(key: String) -> Callable:
+	for o in World.OBJECTS:
+		if o["type"] == "lantern" and key == "lantern%d_before" % int(o["lantern"]):
+			var id: String = o["id"]
+			return func(_e): start_battle(id)
+	return Callable()
 
 ## A new adventure replaces the save, so the player confirms when one exists.
 func _confirm_new() -> void:
@@ -189,7 +206,9 @@ func show_adventure() -> void:
 	a.open_journal.connect(show_journal)
 	a.open_menu.connect(show_menu)
 	a.day_ended.connect(_on_day)
-	_check_level()
+	# Deferred, so a story opened right after this call comes first and the
+	# level-up waits until the story ends.
+	_check_level.call_deferred()
 
 func _on_day(news: Array) -> void:
 	var lines := []
@@ -215,7 +234,8 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		var id := r.substr(8)
 		var o := World.object_by_id(id)
 		if o["type"] == "lantern":
-			story("lantern%d_before" % int(o["lantern"]), func(_e): start_battle(id))
+			var key := "lantern%d_before" % int(o["lantern"])
+			story(key, _follow_up(key))
 		else:
 			_confirm_guard(o)
 	elif r.begins_with("@candle:"):
@@ -236,7 +256,7 @@ func _confirm_guard(o: Dictionary) -> void:
 	for a in o["army"]:
 		row.add_child(UI.troop_icon(a["type"], 72))
 	col.add_child(row)
-	col.add_child(UI.label("%s %s blocks the way." % [UI.strength_word(o["army"]), Creatures.t(o["army"][0]["type"])["name"].to_lower() + "s"], 20))
+	col.add_child(UI.label("Guarding the way: %s %ss." % [UI.strength_word(o["army"]).to_lower(), Creatures.t(o["army"][0]["type"])["name"].to_lower()], 20))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -275,27 +295,43 @@ func _scholar(o: Dictionary) -> void:
 			Sound.sfx("level")
 			adventure.toast("Learned " + Progression.UPGRADES[e.substr(6)]["name"]))
 
-## Shows a story by key, then applies the effect of any choice.
+## Shows a story by key, then applies the effect of any choice. The story stays
+## pending in the save until it ends. Its effect and the cleared pending story
+## are written in one save, so a reward is never lost or paid twice.
 func story(key: String, after: Callable = Callable()) -> void:
-	if not World.STORY.has(key):
+	var pages := World.pages(key, Game.state)
+	if pages.is_empty():
 		if after.is_valid():
 			after.call("")
 		return
 	Game.state["pending_story"] = key
 	Game.save()
-	_pages(World.STORY[key], func(effect):
-		Game.state["pending_story"] = ""
-		Game.save()
-		if effect != "":
+	_pages(pages, func(effect):
+		Game.state["pending_story"] = "ending" if effect.begins_with("ending_") else ""
+		if effect == "":
+			Game.save()
+		else:
 			Game.apply_effect(effect)
 			if effect.begins_with("ending_"):
-				_ending_sequence(effect)
+				_ending_sequence()
 				return
 			if effect.begins_with("recruit_"):
 				Sound.sfx("pickup")
+			if effect.begins_with("home:"):
+				_home_result(effect.substr(5))
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())
+
+func _home_result(candle_id: String) -> void:
+	if adventure == null or not is_instance_valid(adventure):
+		return
+	var house: String = World.FAMILIES[candle_id]["house"]
+	if Game.state.get("homes", {}).get(candle_id, false):
+		Sound.sfx("pickup")
+		adventure.toast("Hester will ready the %s house for the homecoming." % house)
+	else:
+		adventure.toast("You need %d gold for Hester to ready the %s house." % [World.HOME_COST, house])
 
 func _pages(pages: Array, cb: Callable) -> void:
 	var d := Dialogue.new()
@@ -330,7 +366,7 @@ func show_levelup() -> void:
 		var card := UI.vbox(10)
 		card.custom_minimum_size = Vector2(380, 200)
 		card.add_child(UI.label(up["name"], 26, UI.GOLD))
-		var t := UI.label("In your next fight: " + up["text"], 19)
+		var t := UI.label(up["text"], 19)
 		t.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card.add_child(t)
 		card.add_child(UI.button("Choose", func():
@@ -509,13 +545,10 @@ func show_settings() -> void:
 
 # --- Ending --------------------------------------------------------------
 
-func _ending_sequence(effect: String) -> void:
+## The homecoming. It stays pending until it ends, so Continue replays it.
+func _ending_sequence() -> void:
 	Sound.sfx("lantern")
-	var pages: Array = World.STORY[effect] + World.STORY["ending_common"].filter(func(p): return p["who"] != "companion")
-	var comp: String = Game.state["companion"]
-	if comp != "":
-		pages = pages.slice(0, pages.size() - 1) + World.STORY["companion_end_" + comp] + [pages.back()]
-	_pages(pages, func(_e): show_ending())
+	story("ending", func(_e): show_ending())
 
 func show_ending() -> void:
 	var root := Control.new()
@@ -542,9 +575,9 @@ func show_ending() -> void:
 	col.add_child(UI.label(how, 22))
 	var comp: String = Game.state["companion"]
 	if comp != "":
-		col.add_child(UI.label("%s travelled with %s." % [World.PEOPLE[comp]["name"], Game.state["hero"]["name"]], 19, UI.DIM))
+		col.add_child(UI.label("%s travelled with %s." % [String(World.PEOPLE[comp]["name"]).get_slice(",", 0), Game.state["hero"]["name"]], 19, UI.DIM))
 	col.add_child(UI.label("Days: %d   ·   Battles won: %d   ·   Level %d" % [int(Game.state["day"]), int(Game.state["battles_won"]), Game.level()], 19, UI.DIM))
-	col.add_child(UI.label("Memories found: %d of 4" % _memories(), 19, UI.DIM))
+	col.add_child(UI.label("Memories found: %d of 4   ·   Homes readied: %d of 4" % [_memories(), Game.state.get("homes", {}).size()], 19, UI.DIM))
 	col.add_child(UI.button("Back to the title", show_title, 300))
 	_set_screen(root)
 	Sound.music("title")

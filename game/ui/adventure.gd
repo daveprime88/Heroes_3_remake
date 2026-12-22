@@ -64,6 +64,9 @@ var _action_btn: Button
 var _cancel_btn: Button
 var _end_day_btn: Button
 var _end_day_armed := false
+## True while the way drawn on the map is the one that Goal planned, so the
+## next Goal tap walks it.
+var _goal_armed := false
 var _busy := false
 ## True after the player was told that a longer route replaced the planned one.
 var _detour := false
@@ -548,12 +551,18 @@ func look_at_hero() -> void:
 	look_at_world(map.hero_px)
 
 ## Shows the objective and plans the way there, so a second tap on the goal
-## sets off. If no way leads there, the hint says why.
+## or on Goal sets off. If no way leads there, the hint says why.
 func look_at_goal() -> void:
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]
+	if _goal_armed and map.preview_goal == p and not map.preview.is_empty() and not map.walking and not _busy:
+		var plan: Dictionary = map.preview
+		map.clear_preview()
+		map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
+		return
 	look_at_world(map.cell_center(p))
 	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
+	_goal_armed = map.preview_goal == p and not map.preview.is_empty()
 
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
@@ -586,6 +595,7 @@ func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> voi
 	_refresh()
 
 func _on_preview_changed() -> void:
+	_goal_armed = false
 	_update_action()
 	if minimap:
 		minimap.queue_redraw()

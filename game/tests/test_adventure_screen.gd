@@ -623,6 +623,25 @@ func test_goal_button_plans_a_way_at_every_stage() -> void:
 	await _frames(1)
 	check(game.hero_pos() != World.START, "the second tap on the goal walks")
 
+## The hint after Goal says "Tap it again to go", so a second tap on the Goal
+## button sets off too. Goal after the player looked at another place only
+## plans the way again.
+func test_second_goal_button_tap_walks() -> void:
+	await _make("guardian", World.START)
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv._info.text.contains("Tap it again"), "the first tap plans the way: " + adv._info.text)
+	eq(walks_log.size(), 0, "walks after the first tap")
+	_tap_cell(Vector2i(7, 7))
+	adv.look_at_goal()
+	await _frames(1)
+	eq(walks_log.size(), 0, "walks after Goal that follows a look at another place")
+	eq(adv.map.preview_goal, game.objective()["pos"], "the way to the goal is drawn again")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(walks_log.size(), 1, "walks after the second Goal tap")
+	check(game.hero_pos() != World.START, "the second Goal tap walks")
+
 ## Closing a book from the road brings the player back to the army sheet,
 ## so looking up a spell neither moves the hero nor loses the selected stack.
 func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:
@@ -808,3 +827,25 @@ func test_sidebar_spells_are_never_cut() -> void:
 			check(px <= l.size.x, "%d, %d spells: '%s' needs %d of %d" % [width, 2 + learned.size(), l.text, px, l.size.x])
 			var names := l.text.split(" · ")
 			check(l.text == "%d spells" % (2 + learned.size()) or names.size() == 2 + learned.size(), "%d: every spell is counted: %s" % [width, l.text])
+
+## The army camps and walks on toward Old Callum on day 6, and the storm
+## spirits come into view. The detour instruction comes before the day's news
+## and fits in the lines that the hint shows.
+func test_storm_detour_hint_after_a_camp_fits() -> void:
+	for width in [1600, 1280]:
+		await _make("guardian", Vector2i(22, 8), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2
+			game.state["day"] = 5
+			game.state["hero"]["mp"] = 0, width)
+		var goal: Vector2i = World.object_by_id("ferryman")["pos"]
+		_tap_cell(goal)
+		_tap_cell(goal)
+		await adv.walk_on()
+		await _frames(2)
+		var l: Label = adv._info
+		check(l.text.begins_with("You spot a pack of storm spirits ahead. The way round is longer."), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		check(l.text.contains("\nDay 6"), "width=%d: the day's news follows: %s" % [width, l.text])
+		l.text = l.text.split("\n")[0]
+		await _frames(1)
+		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction needs %d lines: %s" % [width, l.get_line_count(), l.text])

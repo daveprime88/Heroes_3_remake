@@ -254,3 +254,50 @@ func test_hearths_decline_is_free_and_final() -> void:
 	d = _dialogue()
 	check(d != null and d.pages.back().get("choices", []).size() == 2, "the Quill candle still offers its hearth")
 	_kill()
+
+func _control(title: String) -> Button:
+	for node in main.find_children("*", "Button", true, false):
+		if node.text == title and node.is_visible_in_tree() and not node.is_queued_for_deletion():
+			return node
+	return null
+
+## A new level cannot hide the homecoming. Both upgrades are still available
+## after a restart and each tap spends exactly one pending choice.
+func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
+	_new_save("spellcaster", 56)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	await _finish(_dialogue())
+	check(main.screen.has_meta("ending") and not _levelup_open(), "the painting comes first")
+	eq(Progression.pending_levels(_saved()), 2, "two upgrades saved")
+	_control("Choose upgrade").pressed.emit()
+	check(_levelup_open() and _control("Decide later") != null, "the reward is optional")
+	main._on_back()
+	await _frames()
+	check(not _levelup_open(), "Back saves both choices for later")
+	await _continue_game()
+	check(not _levelup_open(), "Continue shows the same homecoming")
+	for remaining in [1, 0]:
+		_control("Choose upgrade").pressed.emit()
+		for label in main.get_child(-1).find_children("*", "Label", true, false):
+			check(not label.text.contains("in town"), "no visit to a closed town promised")
+		var choose := _control("Choose")
+		choose.pressed.emit()
+		choose.pressed.emit()
+		await _frames()
+		eq(Progression.pending_levels(_saved()), remaining, "only one upgrade per choice")
+		check(main.screen.has_meta("ending") and not _levelup_open(), "return to the painting after every pick")
+	await _continue_game()
+	check(_control("Choose upgrade") == null, "no empty reward panel")
+	_control("View hero").pressed.emit()
+	check(main.get_child(-1).has_meta("hero_sheet"), "inspect the final army")
+	_control("Spellbook").pressed.emit()
+	check(main.get_child(-1).find_child("Spellbook", true, false) != null, "review learned spells after the ending")
+	for step in 2:
+		main._on_back()
+		await _frames()
+	check(main.get_child(-1).has_meta("ending"), "Back returns to the finished campaign")

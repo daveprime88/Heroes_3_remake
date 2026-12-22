@@ -290,13 +290,13 @@ func apply(cmd: Dictionary) -> bool:
 				waited_this_round[s["id"]] = true
 				waited.push_front(s["id"])
 				_log("%s %s." % [_who(s), _agree(s["count"], "waits", "wait")])
-				events.append({"t": "wait", "id": s["id"]})
+				_record({"t": "wait", "id": s["id"]})
 				active_id = -1
 				ok = true
 		"defend":
 			s["defending"] = true
 			_log("%s %s and will take 30%% less damage." % [_who(s), _agree(s["count"], "braces", "brace")])
-			events.append({"t": "defend", "id": s["id"]})
+			_record({"t": "defend", "id": s["id"]})
 			_end_turn(s, false)
 			ok = true
 		"spell":
@@ -429,7 +429,7 @@ func _cast(spell: String, target_id: int) -> bool:
 		"haste":
 			target["haste"] = 2
 			_log("Tailwind speeds %s for 2 rounds." % _who(target))
-	events.append(ev)
+	_record(ev)
 	_check_outcome()
 	return true
 
@@ -440,7 +440,7 @@ func _spell_damage(spell_name: String, target: Dictionary, amount: int) -> Dicti
 	var k := _apply_damage_to(target, dmg)
 	_log("%s hits %s for %d damage. %s" % [spell_name, who, dmg, _casualties(before, k)])
 	if not alive(target):
-		events.append({"t": "death", "id": target["id"]})
+		_record({"t": "death", "id": target["id"]})
 	return {"id": target["id"], "dmg": dmg, "kills": k, "count": target["count"]}
 
 # --- Actions -------------------------------------------------------------
@@ -453,7 +453,7 @@ func _do_move(s: Dictionary, to: Vector2i) -> bool:
 	var path := path_for(s, to)
 	if path.is_empty():
 		return false
-	events.append({"t": "move", "id": s["id"], "path": path})
+	_record({"t": "move", "id": s["id"], "path": path})
 	s["pos"] = to
 	return true
 
@@ -510,10 +510,10 @@ func _strike(att: Dictionary, def: Dictionary, kind: String) -> void:
 	if drained > 0:
 		line += " %d %s to the swarm." % [drained, _agree(drained, "returns", "return")]
 	_log(line)
-	events.append({"t": "attack", "id": att["id"], "target": def["id"], "kind": kind,
+	_record({"t": "attack", "id": att["id"], "target": def["id"], "kind": kind,
 		"dmg": dmg, "kills": kills, "lucky": lucky, "count": def["count"], "self_count": att["count"]})
 	if not alive(def):
-		events.append({"t": "death", "id": def["id"]})
+		_record({"t": "death", "id": def["id"]})
 	_check_outcome()
 
 # --- Turn flow -----------------------------------------------------------
@@ -541,8 +541,8 @@ func _new_round() -> void:
 		return a["id"] < b["id"])
 	for s in alive_list:
 		queue.append(s["id"])
-	events.append({"t": "round", "n": round_no})
 	_log("Round %d." % round_no)
+	_record({"t": "round", "n": round_no})
 
 ## Turn order for the rest of this round, then the next round, for the order bar.
 func upcoming(limit: int = 10) -> Array:
@@ -566,7 +566,7 @@ func _next_turn() -> void:
 		var s := active()
 		if alive(s):
 			s["defending"] = false
-			events.append({"t": "turn", "id": active_id})
+			_record({"t": "turn", "id": active_id})
 			return
 
 func _end_turn(s: Dictionary, may_rally: bool) -> void:
@@ -578,8 +578,8 @@ func _end_turn(s: Dictionary, may_rally: bool) -> void:
 			if rng.randf() < MORALE_CHANCE_PER_POINT * int(hero["morale"]):
 				bonus_used[s["id"]] = round_no
 				_log("High morale! %s %s again." % [_who(s), _agree(s["count"], "acts", "act")])
-				events.append({"t": "morale", "id": s["id"]})
-				events.append({"t": "turn", "id": s["id"]})
+				_record({"t": "morale", "id": s["id"]})
+				_record({"t": "turn", "id": s["id"]})
 				return
 	active_id = -1
 
@@ -611,7 +611,7 @@ func _check_outcome() -> void:
 	if outcome != "":
 		active_id = -1
 		_log("Victory!" if outcome == "win" else "The army falls back.")
-		events.append({"t": "end", "outcome": outcome})
+		_record({"t": "end", "outcome": outcome})
 
 # --- AI ------------------------------------------------------------------
 
@@ -631,7 +631,7 @@ func _ai_turn(s: Dictionary) -> void:
 	# The stack the player must protect holds back in quick combat.
 	if s["side"] == "player" and s["type"] == protect_type:
 		s["defending"] = true
-		events.append({"t": "defend", "id": s["id"]})
+		_record({"t": "defend", "id": s["id"]})
 		_end_turn(s, false)
 		return
 	var foes := enemies_of(s)
@@ -683,7 +683,7 @@ func _ai_turn(s: Dictionary) -> void:
 	if goal_cell == s["pos"]:
 		s["defending"] = true
 		_log("%s %s ground." % [_who(s), _agree(s["count"], "holds its", "hold their")])
-		events.append({"t": "defend", "id": s["id"]})
+		_record({"t": "defend", "id": s["id"]})
 	else:
 		_do_move(s, goal_cell)
 	_end_turn(s, true)
@@ -763,6 +763,12 @@ static func _casualties(before: int, kills: int) -> String:
 			return "It falls." if before == 1 else "Both fall."
 		return "All %d fall." % before
 	return "%d %s, %d %s." % [kills, _agree(kills, "falls", "fall"), before - kills, _agree(before - kills, "remains", "remain")]
+
+## A single spell can write several lines. A silent turn writes none.
+## Playback uses this count to reveal each result when its effect lands.
+func _record(event: Dictionary) -> void:
+	event["log_end"] = log_lines.size()
+	events.append(event)
 
 func _log(line: String) -> void:
 	log_lines.append(line)

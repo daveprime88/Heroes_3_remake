@@ -3,6 +3,8 @@ extends RefCounted
 ## the companions and the hero on the map. It only shows information, so it
 ## cannot change the game. Close and Android Back both close it.
 
+const Spellbook := preload("res://ui/spellbook.gd")
+
 const TRAITS := {
 	"steadfast": "Strikes back after every melee attack, not only the first.",
 	"flyer": "Flies over obstacles and other stacks.",
@@ -30,8 +32,6 @@ static func build(focus: int = -1) -> Control:
 	var title := UI.label("%s and the army" % h["name"], 28, UI.GOLD)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
-	var close_btn := UI.button("Close", func(): pass, 140)
-	head.add_child(close_btn)
 	outer.add_child(head)
 
 	var cols := UI.hbox(16)
@@ -46,7 +46,13 @@ static func build(focus: int = -1) -> Control:
 	var ov := UI.overlay(panel, 0.55)
 	ov.set_meta("closable", true)
 	ov.set_meta("hero_sheet", true)
-	close_btn.pressed.connect(func(): ov.queue_free())
+	head.add_child(UI.button("Spellbook", func():
+		# Main closes its topmost child on Back. Keep the army sheet and
+		# its two scroll positions underneath the book.
+		var book := Spellbook.new().guide()
+		book.set_meta("closable", true)
+		ov.get_parent().add_child(book), 166))
+	head.add_child(UI.button("Close", ov.queue_free, 140))
 	# The panel never grows past the screen. Its height follows the viewport.
 	ov.resized.connect(func():
 		cols.custom_minimum_size.y = clampf(ov.size.y - 150.0, 240.0, 560.0))
@@ -98,12 +104,11 @@ static func _hero_column(h: Dictionary, st: Dictionary) -> VBoxContainer:
 		for k in skills:
 			col.add_child(UI.label("%s %d: %s" % [Progression.UPGRADES[k]["name"], int(st[k]), Progression.UPGRADES[k]["text"]], 17, UI.INK, true))
 
-	col.add_child(UI.label("Spells", 21, UI.GOLD))
+	var learned: Array[String] = []
 	for sp in st["spells"]:
-		var s: Dictionary = Creatures.SPELLS[sp]
-		var free := "  Free outside battle." if sp == "glimmer" else ""
-		col.add_child(UI.label("%s  ·  %d mana" % [s["name"], int(s["cost"])], 18, UI.BLUE))
-		col.add_child(UI.label(String(s["text"]) + free, 16, UI.DIM, true))
+		learned.append(Creatures.SPELLS[sp]["name"])
+	col.add_child(UI.label("Spells", 21, UI.GOLD))
+	col.add_child(UI.label(" · ".join(learned), 18, UI.BLUE, true))
 
 	if not h["artifacts"].is_empty():
 		col.add_child(UI.label("Found on the road", 21, UI.GOLD))

@@ -130,8 +130,9 @@ func _run() -> void:
 	await shot("06b_restored_troops_send", 0.5)
 	ts.show_page("hero")
 	await shot("07_restored_hero")
-	ts._scroll.scroll_vertical = 1100
+	ts._open_spellbook()
 	await shot("07b_restored_spellbook", 0.5)
+	ts.handle_back()
 	ts.show_page("buildings")
 	await shot("08_restored_buildings")
 	print("town shots done")

@@ -391,7 +391,7 @@ static func upgrade_preview(state: Dictionary, key: String) -> String:
 		for k in Town.BUILDINGS:
 			if sp in Town.BUILDINGS[k].get("spells", []):
 				builds.append("the " + Town.BUILDINGS[k]["name"])
-		if not builds.is_empty():
+		if not builds.is_empty() and state.get("ending", "") == "":
 			line += " %s also teaches it. If you learn it there later, you can swap this choice in town for free." % _upper_first(" or ".join(builds))
 		return line
 	var stat: String = SHOWN_AS.get(key, key)

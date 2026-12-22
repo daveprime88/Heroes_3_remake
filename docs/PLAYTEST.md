@@ -57,3 +57,13 @@ HOME="$scratch" "$engine" --headless --path game --script res://tests/balance_ru
 5. Show the player what she is protecting at the breakwater. Keep the moth count visible. Explain what changed after a defeat.
 
 For a later chapter, experiment with one signature action per companion, a second playable town and a homecoming epilogue that remembers the first adventure. Preserve the hero, spellbook and companion instead of making the player build the same army again.
+
+## The mill and the tide road
+
+I installed the signed build from `b2d37b6` over the earlier Android save. Thea kept Odile, her level, the four-day journey and her 1,000 gold reserve. The Goal button centred the marsh through the fog. Camp and walk on crossed exactly one night. Hester built the Town Hall and kept 1,120 gold.
+
+I stopped the app in the mill dialogue. Continue replayed Odile's lines and opened the battle. Quick combat won in five rounds and left four Quay Guards. I stopped Android again on the result. Continue showed the passenger ledger and the guess about the candles. Only after I chose Hester did the game offer level five. The first two changes to keep are the queued story and delayed level-up. Fix the animation that prints the victory log while it still shows round two.
+
+A manual purchase at the Briar Range showed the correct warning. It would use 680 gold from the reserve and leave 320. I backed out. A plan may use fewer troops by choice, but Saltmere has no sieges, so new games now send all spare troops by default. Repeat calls preserve any share the player sets aside.
+
+The desktop packager started the Mac app on Apple Silicon and under Rosetta with a silent audio driver. Both reported a ready title and closed with no leaked players. The Windows package passed static checks. I have yet to run it on Windows.

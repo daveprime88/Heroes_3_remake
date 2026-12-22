@@ -228,7 +228,10 @@ func test_hero_swap_shows_its_effect_and_retrains_free() -> void:
 	ts.show_page("hero")
 	var text := _all_text(ts)
 	check(text.contains("Swapping: -1 Attack, +1 Morale"), "swap preview")
-	check(text.contains("Ember Bolt") and text.contains("Taught by"), "spells still to learn say where")
+	_exact(ts, "Spellbook").pressed.emit()
+	var guide := _all_text(ts._dialog)
+	check(guide.contains("Ember Bolt") and guide.contains("Learn at the Lamp Study"), "the book explains where to learn spells")
+	ts.handle_back()
 	var gold := int(game.state["gold"])
 	_button(ts, "Swap to this").pressed.emit()
 	eq(game.state["hero"]["picks"][0]["pick"], "leadership", "pick swapped")
@@ -373,18 +376,18 @@ func test_buttons_are_touch_sized_and_text_is_readable() -> void:
 				check(l.get_theme_font_size("font_size") >= 16, "%s: label '%s' size %d" % [pg, l.text, l.get_theme_font_size("font_size")])
 	_close()
 
-## A new town buys nothing for the player. The steward panel says so in
-## plain words, both switches read Off, the painting suggests rather than
-## promises the next building, and ending the day spends no gold.
+## A new town spends nothing overnight. All three switches start off and
+## the preview shows the next morning's income without a purchase.
 func test_a_new_town_is_manual_and_says_so() -> void:
 	_fresh()
 	var ts := _screen()
 	check(_exact(ts, "Auto-build: Off") != null, "Auto-build: Off is shown")
 	check(_exact(ts, "Auto-hire: Off") != null, "Auto-hire: Off is shown")
 	var text := _all_text(ts)
-	check(text.contains("Manual: you buy everything"), text)
-	check(text.contains("Manual mode. Nothing in the next 14 days."), text)
-	check(ts.steward_line(Forecast.outlook(game.state)).contains("You manage the town"), "Hester says the player manages the town")
+	check(_exact(ts, "Auto-send: Off") != null, "Auto-send is visible without scrolling")
+	check(text.contains("Manual spending"), text)
+	check(text.contains("+500 income · 2000 gold in town"), text)
+	check(ts.steward_line(Forecast.outlook(game.state)).contains("Turn on Auto-build or Auto-hire"), "Hester explains how to opt in")
 	check(ts._pin.text.begins_with("Plan suggests: "), "pin: " + ts._pin.text)
 	_close()
 	var garrison: Dictionary = game.state["town"]["garrison"].duplicate()
@@ -541,3 +544,52 @@ func test_new_controls_fit_at_phone_sizes() -> void:
 				var box: Control = ts._dialog.get_child(1).get_child(0)
 				check(screen.encloses(box.get_global_rect()), "%d: picker inside the screen %s" % [w, str(box.get_global_rect())])
 		_close()
+
+## The two Auto-send buttons share one setting. Choosing a transfer never
+## authorises Hester to spend gold on buildings or new troops.
+func test_auto_send_agrees_on_both_town_pages() -> void:
+	_fresh()
+	var ts := _screen(true, false, 1280)
+	_exact(ts, "Auto-send: Off").pressed.emit()
+	var town: Dictionary = game.state["town"]
+	check(town["auto_send"] and not town["auto_build"] and not town["auto_recruit"], "only Auto-send enabled")
+	ts.show_page("troops")
+	_exact(ts, "Auto-send: On").pressed.emit()
+	ts.show_page("steward")
+	check(_exact(ts, "Auto-send: Off") != null, "steward reflects the change")
+	_close()
+
+## The town guide lets the player preview unlearned spells. Closing it
+## returns to the same hero without spending mana or changing a choice.
+func test_hero_book_previews_every_spell_without_an_order() -> void:
+	_fresh()
+	var ts := _screen(true, false, 1280)
+	ts.show_page("hero")
+	var saved: String = game.snapshot()
+	var sound := game.get_node("/root/Sound")
+	var reduced: bool = sound.reduced_motion
+	for still in [false, true]:
+		sound.reduced_motion = still
+		_exact(ts, "Spellbook").pressed.emit()
+		await game.get_tree().process_frame
+		var book: Control = ts._dialog.find_child("Spellbook", true, false)
+		check(book != null, "the hero can browse in town")
+		if book == null:
+			break
+		var area := _holder.get_global_rect()
+		check(area.encloses(book.get_global_rect()), "both pages fit 1280 × 720")
+		for key in Creatures.SPELLS:
+			var card: Button = book.cards[key]
+			check(not card.disabled, key + " is available in the guide")
+			card.pressed.emit()
+			var picture := card.get_node("Illustration")
+			eq(picture.is_processing(), not still, key + " respects reduced motion")
+			check(card.get_global_rect().encloses(picture.get_global_rect()), key + " has a framed picture")
+			for n in card.find_children("*", "Label", false, false):
+				check(card.get_global_rect().encloses(n.get_global_rect()), key + " text fits on the page " + n.text)
+		check(ts.handle_back(), "Back closes the guide")
+		eq(ts.page, "hero", "Back keeps the hero page open")
+		eq(game.snapshot(), saved, "browsing never changes the save")
+		await game.get_tree().process_frame
+	sound.reduced_motion = reduced
+	_close()

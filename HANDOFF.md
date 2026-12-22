@@ -4,7 +4,7 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ## Resume here
 
-**22 December 2026, Brisbane.** The latest checkpoint on `agent/three-lanterns-build` is `backup/04-painted-campaign` at `74b43dd`. This includes the game, the original art and audio, and the Android builder. The next milestone is to finish both stories on the emulator, check the new controls with simulated cutouts and package a tested release.
+**22 December 2026, Brisbane.** The fifth backup branch, `backup/05-harbour-and-journey`, preserves the integrated campaign at `b2d37b6`. Continue on `agent/three-lanterns-build`. The next milestone is to finish both stories on the emulator, check the new controls with simulated cutouts and package a tested release.
 
 1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
 2. Check which work below still has an active owner before editing.
@@ -17,17 +17,17 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 | --- | --- | --- |
 | 1. Reference review | Complete | The [offline comparison viewer](tools/reference.html) passed checks for 16 images and 19 video bookmarks. See the capture index below. |
 | 2. Campaign design | Agreed direction | David confirmed the device, story, controls and rules below. The title, character names and encounters are working designs. |
-| 3. Game rules | Playable | 46 game tests and 7 battle screen tests passed in the combined development build. The second suite reported leaked audio streams on shutdown. |
-| 4. Android packaging | Verified on emulator | The signed APK passed 14 checks and opened in airplane mode. The Pixel 6a profile needs OpenGL ES in this emulator. Vulkan started with a black screen. See [Android builds](tools/android-README.md). |
-| 5. Art and controls | In progress | The adventure map, mounted heroes and three battlefields are in Git. Town, sidebar, story, sound transitions and presentation are in development. |
-| 6. First adventure | In playtest | Thea reached and won the market fight on the emulator. I stopped the app during the first battle. Continue restored the next decision and the correct mana. Test interruptions at lanterns and the ending next. |
-| 7. Balance and delivery | In progress | All 96 beginner simulations reached the ending after adjusting support magic, protection and reinforcements. No run lost more than two fights. These runs used scripted choices. A first-time player has yet to test them. |
+| 3. Game rules | Playable | All 139 tests passed, including story recovery, battle orders, the garrison and sound. Run `game/tests/run.sh` from the repository root. |
+| 4. Android packaging | Verified on emulator | The signed APK passed 14 checks and opened in airplane mode. The Pixel 6a profile uses OpenGL ES. Vulkan produced a black screen. See [Android builds](tools/android-README.md). |
+| 5. Art and controls | Playable | The town shows lit houses, buildings and Hester’s spending forecast. The new minimap, hero sheet and Camp and walk on control work together. Check cutouts next. |
+| 6. First adventure | In playtest | Thea travelled with Odile and won the mill battle on day five. Continue recovered an interrupted lantern scene. Check the last victory and both endings. |
+| 7. Desktop | Packages verified | Both Mac architectures passed the headless startup and shutdown check. The Windows archive passed static checks. A Windows playtest is outstanding. See [Desktop builds](tools/desktop-README.md). |
 
 ### Work in progress
 
-The narrative developer owns the story, companion dialogue, home preparations, rewards and interrupted decisions. Separate developers are testing the town view, travel controls and audio transitions in temporary copies. The coordinator integrates these patches, reviews captures and runs Android tests. Preserve uncommitted desktop build tools, town art and fonts.
+The original campaign thread finished. Its story and resume changes are in commit 9f1ba87. The follow-up work on the score, town and travel is in Git too. No temporary patch from that thread is needed to recover the game.
 
-The playtests exposed three defects worth checking on any new build. The battle confirmation could close the app, the chest could postpone a level-up until restart, and two panels could appear together after the first lantern. See [the playtest record](docs/PLAYTEST.md).
+The next integration covers clearer attack feedback, map routing and save recovery. Keep the private build key outside Git. The coordinator is testing the new homecoming art, typography and touch controls on the emulator. See [the playtest record](docs/PLAYTEST.md).
 
 ### Local recovery
 
@@ -42,7 +42,7 @@ The toolchain lives outside the repository under `~/.local/share/three-lanterns-
 - Put the largest changes into town automation and combat. Keep exploration, roleplay and levelling under the player's control.
 - Favour a casual pace and understandable consequences. Borrow selected ideas from D&D 5.5e. Retain tactical battles between groups of creatures.
 - Design for landscape on her Google Pixel 6a first and his Samsung Galaxy A55 5G second. Use the Mac for development. Preserve a route to Windows.
-- Enable automatic building and recruitment from the start. Keep a gold reserve. Let the player change the town plan at any time.
+- Start every adventure with manual construction, hiring and troop transfers. David changed this preference after the first build. Let the player enable each task separately. Automatic purchases respect the gold reserve.
 - In the first adventure, only melee attacks can trigger retaliation. Moving past or away from an enemy is safe. This decision supersedes the movement reactions suggested in the recordings.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
@@ -64,7 +64,7 @@ Aim for a 15–25 minute first playthrough with breaks at each lantern. This is 
 | --- | --- | --- |
 | 1 | One persistent hero | Choose a guardian or a spellcaster. Both can cast early. A hero keeps level, equipment and a spellbook across chapters. Companions travel with the army and need no separate turns. |
 | 2 | Legible growth | At each level, offer two useful upgrades and show what each would change in the next encounter. Let the player retrain in town. Avoid skills with no use on this map. |
-| 3 | Town steward | Start with automatic building and recruitment. Show the next building, benefit, cost and reason. Offer plans the player can change at any time. Protect the reserve across both purchases. Keep story choices manual. |
+| 3 | Town steward | Start with manual building and recruitment. Keep each automatic task optional. Show the next building, benefit, cost and reason. Offer plans the player can change at any time. Protect the reserve across both purchases. Keep story choices manual. |
 | 4 | Reinforcements | Recruit into the garrison. Let the hero call for surplus troops from a safe waypoint in one action. Show who stays to defend the town. Test whether delivery makes defending a road worthwhile. |
 | 5 | Tactical combat | Show reachable hexes, blocked paths, turn order, predicted losses, retaliation and spell targets before confirmation. Give the player time to reconsider. |
 | 6 | Pacing | A tap during enemy movement finishes the animation up to the next decision. Keep the event log, morale, luck and casualties. Never let that tap issue the next order. |

@@ -23,6 +23,7 @@ const Player := preload("res://tests/balance_player.gd")
 const STYLES := {
 	# The same opening hero can leave town untouched, hire by hand, or
 	# authorise the steward. Keep those results separate in reports.
+	"defeat_help": {"town": "help", "chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},
 	"no_town": {"town": "idle", "chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},
 	"manual_town": {"town": "manual", "chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
 	"manual_hint": {"town": "manual", "chest": "skip", "reinforce": "after_defeat", "pickups": "none", "level": "random", "combat": "auto"},

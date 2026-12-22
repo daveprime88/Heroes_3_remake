@@ -8,6 +8,7 @@ const Settings := preload("res://ui/settings.gd")
 const Adventure := preload("res://ui/adventure.gd")
 const BattleScreen := preload("res://ui/battle_screen.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
+const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
 
 var screen: Control
@@ -308,7 +309,9 @@ func _confirm_guard(o: Dictionary) -> void:
 	for a in o["army"]:
 		row.add_child(UI.troop_icon(a["type"], 72))
 	col.add_child(row)
-	col.add_child(UI.label("Guarding the way: %s %ss." % [UI.strength_word(o["army"]).to_lower(), Creatures.t(o["army"][0]["type"])["name"].to_lower()], 20))
+	var lead: Dictionary = o["army"][0]
+	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
+	col.add_child(UI.label("Guarding the way: %s %s." % [UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -400,6 +403,10 @@ func _pages(pages: Array, cb: Callable) -> void:
 func _check_level() -> void:
 	if Game.state.is_empty() or Progression.pending_levels(Game.state) <= 0:
 		return
+	# The last victory can award more than one level. Leave the homecoming
+	# visible and let the player claim each upgrade from the ending.
+	if int(Game.state["lanterns"]) >= 3 or Game.state["ending"] != "":
+		return
 	# A dialogue that just finished is still a child until the end of the frame.
 	for c in get_children():
 		if c.is_queued_for_deletion():
@@ -409,11 +416,15 @@ func _check_level() -> void:
 	show_levelup()
 
 func show_levelup() -> void:
+	var home: bool = Game.state["ending"] != ""
 	var lvl: int = Game.state["hero"]["picks"].size() + 2
 	var offers := Progression.offers(Game.state, lvl)
 	var col := UI.vbox(14)
 	col.add_child(UI.heading("%s reaches level %d" % [Game.state["hero"]["name"], lvl], 32, true))
-	col.add_child(UI.label("Choose one. You can swap it later in town, for free.", 18, UI.DIM))
+	var hint := "Choose one. You can swap it later in town, for free."
+	if home:
+		hint = "Choose a lesson to keep, or decide later. This adventure is complete."
+	col.add_child(UI.label(hint, 18, UI.DIM))
 	var row := UI.hbox(16)
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
@@ -429,16 +440,23 @@ func show_levelup() -> void:
 		t.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card.add_child(t)
 		card.add_child(UI.large_button("Choose", func():
-			Progression.choose(Game.state, key)
+			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
+				return
 			Sound.sfx("level")
 			Game.save()
 			Game.changed.emit()
 			h["ov"].queue_free()
-			_check_level.call_deferred()))
+			if home:
+				show_ending()
+			else:
+				_check_level.call_deferred()))
 		row.add_child(UI.panel(card))
 	col.add_child(row)
 	h["ov"] = UI.overlay(col, 0.7)
 	h["ov"].set_meta("levelup", true)
+	if home:
+		h["ov"].set_meta("closable", true)
+		col.add_child(UI.button("Decide later", h["ov"].queue_free))
 	add_child(h["ov"])
 	Sound.sfx("level")
 
@@ -599,6 +617,15 @@ func show_ending() -> void:
 	var stats := UI.label(summary, 19, UI.DIM)
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(stats)
+	var review := UI.hbox(10)
+	var hero := UI.button("View hero", func(): add_child(HeroSheet.build()))
+	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	review.add_child(hero)
+	if Progression.pending_levels(Game.state) > 0:
+		var learn := UI.button("Choose upgrade", show_levelup)
+		learn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		review.add_child(learn)
+	col.add_child(review)
 	col.add_child(UI.large_button("Back to the title", show_title, true))
 	_set_screen(root)
 	Sound.music(Game.state["ending"])

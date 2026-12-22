@@ -622,3 +622,24 @@ func test_goal_button_plans_a_way_at_every_stage() -> void:
 	_tap_cell(game.objective()["pos"])
 	await _frames(1)
 	check(game.hero_pos() != World.START, "the second tap on the goal walks")
+
+## Closing a book from the road brings the player back to the army sheet,
+## so looking up a spell neither moves the hero nor loses the selected stack.
+func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:
+	await _make("spellcaster", World.START)
+	var sheet: Control = adv.open_sheet(0)
+	var before: String = game.snapshot()
+	for button in sheet.find_children("*", "Button", true, false):
+		if button.text == "Spellbook":
+			button.pressed.emit()
+	var overlay := holder.get_child(-1)
+	check(overlay != sheet and overlay.has_meta("closable"), "the book receives Back before the sheet")
+	var book: Control = overlay.find_child("Spellbook", true, false)
+	if book:
+		book.cards["mend"].pressed.emit()
+		book._dismiss.call()
+		await _frames(2)
+		eq(holder.get_child(-1), sheet, "the original sheet is still open")
+		eq(game.snapshot(), before, "the hero state stays the same")
+	else:
+		check(false, "the hero sheet needs a spellbook")

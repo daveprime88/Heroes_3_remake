@@ -166,3 +166,79 @@ func test_changing_the_share_releases_guards_without_an_extra_day() -> void:
 	town["garrison"]["quay_guard"] = 4
 	town["keep"] = "half"
 	eq(Town.call_reinforcements(s), {"quay_guard": 2}, "only the new guards count")
+
+## Ready troops come first and cost nothing. The offer shows who joins and who
+## stays under the kept share, and changes nothing until the player accepts.
+func test_help_offer_sends_ready_troops_for_free() -> void:
+	var s := _state(900)
+	var t: Dictionary = s["town"]
+	t["garrison"] = {"quay_guard": 8, "briar_scout": 4}
+	t["pool"] = {"quay_guard": 8}
+	t["keep"] = "quarter"
+	var before := s.duplicate(true)
+	var offer := Town.help_offer(s)
+	eq(s, before, "a quote changes nothing")
+	eq(offer["hire"], {}, "nothing to hire")
+	eq(offer["cost"], 0, "sending is free")
+	eq(offer["join"], {"quay_guard": 6, "briar_scout": 3}, "troops that join")
+	eq(offer["stay"], {"quay_guard": 2, "briar_scout": 1}, "troops that stay")
+	eq(Town.accept_help(s, offer), offer["join"], "acceptance moves what the offer showed")
+	eq(s["gold"], 900, "no gold spent")
+	eq(s["army"], [{"type": "quay_guard", "count": 11}, {"type": "briar_scout", "count": 3}], "army after help")
+	eq(t["garrison"], {"quay_guard": 2, "briar_scout": 1}, "garrison after help")
+	eq(t["pool"], {"quay_guard": 8}, "no hiring while troops were ready")
+	for key in ["auto_build", "auto_recruit", "auto_send"]:
+		eq(t[key], false, key + " stays off")
+
+## With no ready troops, the offer hires above the reserve, and the price and
+## counts match what acceptance does. The kept share still applies.
+func test_help_offer_hires_above_the_reserve_when_none_are_ready() -> void:
+	var s := _state(1500)
+	var t: Dictionary = s["town"]
+	t["pool"] = {"quay_guard": 30, "briar_scout": 4}
+	t["keep"] = "half"
+	var before := s.duplicate(true)
+	var offer := Town.help_offer(s)
+	eq(s, before, "a quote changes nothing")
+	eq(offer["hire"], {"briar_scout": 4, "quay_guard": 10}, "strongest first, within 1000 gold above the reserve")
+	eq(offer["cost"], 4 * 90 + 10 * 60, "full cost")
+	eq(offer["gold_after"], 540, "gold after the hire")
+	eq(offer["join"], {"briar_scout": 2, "quay_guard": 5}, "half of the recruits join")
+	eq(offer["stay"], {"briar_scout": 2, "quay_guard": 5}, "half stay to defend the town")
+	eq(Town.accept_help(s, offer), offer["join"], "acceptance moves what the offer showed")
+	eq(s["gold"], 540, "charged exactly the quoted cost")
+	check(int(s["gold"]) >= int(t["reserve"]), "the reserve is untouched")
+	eq(t["garrison"], offer["stay"], "garrison after help")
+
+## A second tap, an old panel or a changed treasury cannot charge again.
+func test_help_cannot_be_accepted_twice_or_when_stale() -> void:
+	var s := _state(1500)
+	s["town"]["pool"] = {"quay_guard": 10}
+	var offer := Town.help_offer(s)
+	check(not Town.accept_help(s, offer).is_empty(), "first acceptance")
+	var after := s.duplicate(true)
+	eq(Town.accept_help(s, offer), {}, "second acceptance")
+	eq(s, after, "nothing changes on the second acceptance")
+	var s2 := _state(1500)
+	s2["town"]["pool"] = {"quay_guard": 10}
+	var old := Town.help_offer(s2)
+	s2["gold"] = 1400
+	var changed := s2.duplicate(true)
+	eq(Town.accept_help(s2, old), {}, "an offer for a different treasury")
+	eq(s2, changed, "a stale offer charges nothing")
+	eq(Town.accept_help(s2, {}), {}, "an empty offer")
+
+## No offer when the reserve leaves too little gold, when the army has no room
+## for the only recruits, or when the kept share keeps every ready troop.
+func test_no_help_offer_when_nothing_would_join() -> void:
+	var poor := _state(550)
+	eq(Town.help_offer(poor), {}, "50 gold above the reserve buys no guard")
+	var full := _state(5000)
+	full["army"] = []
+	for k in ["moth_swarm", "fog_wisp", "coal_sprite", "dusk_moth", "reed_drake", "storm_spirit", "bell_warden"]:
+		full["army"].append({"type": k, "count": 1})
+	eq(Town.help_offer(full), {}, "seven stacks leave no room for guards")
+	var kept := _state(0)
+	kept["town"]["garrison"] = {"quay_guard": 1}
+	kept["town"]["keep"] = "half"
+	eq(Town.help_offer(kept), {}, "the last guard stays to defend the town")

@@ -8,9 +8,8 @@ extends Control
 ## painting in view. Sending troops to the hero works only when the hero
 ## stands at the town or a signal post.
 ##
-## The player buys everything by hand until they turn on Auto-build or
-## Auto-hire on the steward page, or Auto-send on the troops page. Other
-## settings never turn these on.
+## Each job requires its own switch on the steward page. The troops page
+## shares the same Auto-send switch. Choosing a plan assigns no jobs.
 ##
 ## Every number on this screen comes from the rules in `Town` and
 ## `Progression`. Forecasts run those rules on a copy of the save
@@ -20,6 +19,7 @@ signal closed
 
 const UIArt := preload("res://assets/art/art.gd")
 const Vista := preload("res://ui/town_vista.gd")
+const Spellbook := preload("res://ui/spellbook.gd")
 const Forecast := preload("res://ui/town_forecast.gd")
 
 const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "Troops", "hero": "Hero"}
@@ -317,6 +317,19 @@ func _choices(options: Array, current, apply: Callable) -> HBoxContainer:
 
 # --- Steward -------------------------------------------------------------
 
+func _job_switch(key: String, title: String) -> Button:
+	var town: Dictionary = Game.state["town"]
+	var on: bool = town.get(key, false)
+	var b := UI.button("%s: %s" % [title, "On" if on else "Off"], func():
+		town[key] = not on
+		Game.save()
+		Game.changed.emit()
+		_refresh())
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 18)
+	_select(b, on)
+	return b
+
 func _fill_steward(v: Control, town: Dictionary) -> void:
 	var out := Forecast.outlook(Game.state)
 	var cols := UI.hbox(18)
@@ -340,6 +353,12 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	left.add_child(head)
 	left.add_child(_text(steward_line(out), 18))
 	left.add_child(_upcoming(out))
+	var transfers := _job_switch("auto_send", "Auto-send")
+	transfers.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	transfers.custom_minimum_size.x = 174
+	left.add_child(transfers)
+	var delivery := "Hester sends spare troops at town, at a signal post or after defeat." if town.get("auto_send", false) else "Troops stay in town until you send them."
+	left.add_child(_text(delivery, 16, UI.DIM))
 	var homes = Game.state.get("homes", null)
 	if Game.flag("ferryman") and typeof(homes) == TYPE_DICTIONARY:
 		var done := 0
@@ -354,20 +373,10 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 		plans.append([k, Town.PLANS[k]["name"]])
 	right.add_child(_choices(plans, town["plan"], func(val): town["plan"] = val))
 	right.add_child(_text(Town.PLANS[town["plan"]]["why"], 16, UI.DIM))
-	right.add_child(_caption("Hester each day"))
+	right.add_child(_caption("Each morning"))
 	var daily := UI.hbox(6)
-	for opt in [["auto_build", "Auto-build"], ["auto_recruit", "Auto-hire"]]:
-		var key: String = opt[0]
-		var on: bool = town[key]
-		var b := UI.button("%s: %s" % [opt[1], "On" if on else "Off"], func():
-			town[key] = not town[key]
-			Game.save()
-			Game.changed.emit()
-			_refresh())
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 18)
-		_select(b, on)
-		daily.add_child(b)
+	daily.add_child(_job_switch("auto_build", "Auto-build"))
+	daily.add_child(_job_switch("auto_recruit", "Auto-hire"))
 	right.add_child(daily)
 	right.add_child(_caption("Gold reserve · Hester never spends it"))
 	var res := []
@@ -381,7 +390,7 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 func steward_head(out: Dictionary) -> Array:
 	var town: Dictionary = Game.state["town"]
 	if out["paused"]:
-		return ["Manual: you buy everything", "Hester collects income and spends nothing."]
+		return ["Manual spending", "You choose what to build and who to hire."]
 	var today := int(Game.state["day"])
 	for e in out["forecast"]:
 		var when := "Tomorrow" if int(e["day"]) == today + 1 else "Day %d" % int(e["day"])
@@ -402,7 +411,7 @@ func steward_head(out: Dictionary) -> Array:
 func steward_line(out: Dictionary) -> String:
 	var town: Dictionary = Game.state["town"]
 	if out["paused"]:
-		return "Hester: \"You manage the town. I collect income but build and hire nothing until you turn on Auto-build or Auto-hire.\""
+		return "Hester: \"I’ll collect our gold. Turn on Auto-build or Auto-hire if you’d like a hand.\""
 	var t: Dictionary = out["tomorrow"]
 	var nb: Dictionary = out["next"]
 	var reserve := int(town["reserve"])
@@ -431,6 +440,11 @@ func steward_line(out: Dictionary) -> String:
 ## Up to three planned purchases from the forecast, with day and gold.
 func _upcoming(out: Dictionary) -> Control:
 	var box := UI.vbox(2)
+	if out["paused"]:
+		var tomorrow: Dictionary = out["tomorrow"]
+		box.add_child(_caption("Tomorrow morning"))
+		box.add_child(_text("+%d income · %d gold in town" % [tomorrow["income"], tomorrow["gold"]], 17))
+		return box
 	box.add_child(_caption("Upcoming spending"))
 	var today := int(Game.state["day"])
 	var rows := 0
@@ -447,8 +461,7 @@ func _upcoming(out: Dictionary) -> Control:
 			rows += 1
 	if rows == 0:
 		var last: Dictionary = out["forecast"][-1]
-		var why := "Manual mode. " if out["paused"] else ""
-		box.add_child(_text("%sNothing in the next %d days. Gold grows to %d." % [why, out["forecast"].size(), int(last["gold"])], 17, UI.INK))
+		box.add_child(_text("No purchases in the next %d days. Gold grows to %d." % [out["forecast"].size(), int(last["gold"])], 17, UI.INK))
 	return box
 
 func _spend_row(when: String, what: String, gold: int) -> HBoxContainer:
@@ -701,7 +714,7 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	if safe["bought"].is_empty():
 		box.add_child(_text("Nothing more to hire above the reserve.", 17, UI.DIM))
 	else:
-		box.add_child(_action_row("Within the reserve: %s for %d gold." % [_troop_list(safe["bought"]), int(safe["cost"])],
+		box.add_child(_action_row("%s for %d gold. Keeps your reserve." % [_troop_list(safe["bought"]), int(safe["cost"])],
 			"Hire", func(): request_hire(true)))
 	if int(all["cost"]) > int(safe["cost"]):
 		var used := Forecast.reserve_used(st, int(all["cost"]))
@@ -712,14 +725,9 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	v.add_child(_caption("Send troops to the hero"))
 	var send := UI.vbox(8)
 	var auto: bool = town.get("auto_send", false)
-	var auto_btn := UI.button("Auto-send: %s" % ("On" if auto else "Off"), func():
-		town["auto_send"] = not town.get("auto_send", false)
-		Game.save()
-		Game.changed.emit()
-		_refresh(), 200)
-	auto_btn.add_theme_font_size_override("font_size", 18)
+	var auto_btn := _job_switch("auto_send", "Auto-send")
 	auto_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_select(auto_btn, auto)
+	auto_btn.custom_minimum_size.x = 200
 	send.add_child(auto_btn)
 	send.add_child(_text(auto_send_text(auto), 16, UI.INK if auto else UI.DIM))
 	var keep_row := UI.hbox(8)
@@ -996,8 +1004,9 @@ func _fill_hero(v: VBoxContainer) -> void:
 	who.add_child(_text("%s, %s" % [h["name"], cls["title"]], 22, UI.GOLD))
 	var lvl := Progression.level_for_xp(int(h["xp"]))
 	var to_next := Progression.xp_to_next(int(h["xp"]))
-	who.add_child(_text("Level %d · %s" % [lvl, ("%d experience to level %d" % [to_next, lvl + 1]) if to_next > 0 else "highest level"], 17, UI.DIM))
+	who.add_child(_text("Level %d · %s" % [lvl, ("%d XP to level %d" % [to_next, lvl + 1]) if to_next > 0 else "highest level"], 17, UI.DIM))
 	head.add_child(who)
+	head.add_child(UI.button("Spellbook", _open_spellbook, 150))
 	v.add_child(head)
 
 	var grid := GridContainer.new()
@@ -1027,18 +1036,6 @@ func _fill_hero(v: VBoxContainer) -> void:
 	for i in range(picks.size()):
 		v.add_child(_pick_row(i, picks[i]))
 
-	v.add_child(_caption("Spellbook"))
-	for sp in s["spells"]:
-		v.add_child(_spell_card(sp, int(s["power"]), true))
-	var missing := []
-	for sp in Creatures.SPELLS:
-		if not sp in s["spells"]:
-			missing.append(sp)
-	if not missing.is_empty():
-		v.add_child(_caption("Still to learn"))
-		for sp in missing:
-			v.add_child(_spell_card(sp, int(s["power"]), false))
-
 	if not h["artifacts"].is_empty():
 		v.add_child(_caption("Equipment"))
 		for a in h["artifacts"]:
@@ -1048,24 +1045,10 @@ func _fill_hero(v: VBoxContainer) -> void:
 static func _signed(n) -> String:
 	return ("+%d" % int(n)) if int(n) > 0 else str(int(n))
 
-func _spell_card(sp: String, power: int, known: bool) -> PanelContainer:
-	var info: Dictionary = Creatures.SPELLS[sp]
-	var col := UI.vbox(2)
-	var targets := {"enemy": "one enemy stack", "ally": "one of your stacks", "all_enemies": "every enemy stack", "none": "no target"}
-	col.add_child(_text("%s  ·  %d mana  ·  %s" % [info["name"], int(info["cost"]), targets.get(info["target"], "")], 19, UI.BLUE if known else UI.DIM))
-	col.add_child(_text(info["text"], 17, UI.INK if known else UI.DIM))
-	var amount := Creatures.spell_amount(sp, power)
-	if amount > 0 and known:
-		var unit := "health" if sp == "mend" else "damage"
-		col.add_child(_text("With your Power of %d: %d %s." % [power, amount, unit], 17, UI.GOLD))
-	if not known:
-		var from := []
-		for k in Town.BUILDINGS:
-			if sp in Town.BUILDINGS[k].get("spells", []):
-				from.append(Town.BUILDINGS[k]["name"])
-		var where := "Taught by the %s, or offered at a level-up." % " or ".join(from) if not from.is_empty() else "Offered at a level-up."
-		col.add_child(_text(where, 16, UI.DIM))
-	return UI.panel(col, Color(0.09, 0.12, 0.22, 0.92) if known else Color(0.08, 0.09, 0.14, 0.85))
+func _open_spellbook() -> void:
+	_close_dialog()
+	_dialog = Spellbook.new().guide(_close_dialog)
+	add_child(_dialog)
 
 func _pick_row(index: int, p: Dictionary) -> Control:
 	var box := UI.vbox(6)

@@ -14,23 +14,40 @@ const ROWS := [120, 274, 465]
 const CARD := Vector2(546, 146)
 
 var cards := {}
+var _hero: Dictionary
 var _battle: Battle
 var _choose: Callable
 var _dismiss: Callable
 
 func setup(fight: Battle, choose: Callable, dismiss: Callable) -> void:
 	_battle = fight
+	_hero = fight.hero
 	_choose = choose
 	_dismiss = dismiss
 	custom_minimum_size = BOOK
 
+## Browsing in town uses the hero's current Power. Only battle supplies a
+## cast callback, so a tap in the guide cannot spend mana or start a turn.
+func guide(dismiss := Callable()) -> Control:
+	_hero = Game.stats()
+	_hero["mana"] = Game.state["hero"]["mana"]
+	custom_minimum_size = BOOK
+	var overlay := UI.overlay(self, 0.54)
+	_dismiss = dismiss if dismiss.is_valid() else overlay.queue_free
+	return overlay
+
 func _ready() -> void:
+	name = "Spellbook"
 	_place(self, UI.heading("Spellbook", 32), Rect2(34, 9, 254, 52))
-	var mana := UI.label("%d mana" % int(_battle.hero["mana"]), 22, UI.BLUE)
+	var mana := UI.label("%d mana" % int(_hero["mana"]), 22, UI.BLUE)
 	mana.add_theme_font_override("font", UI.typeface(UI.STORY, 700))
 	_place(self, mana, Rect2(297, 13, 148, 46))
-	var used := _battle.hero_cast_round == _battle.round_no
-	var hint := "You can cast again next round." if used else "Choose a spell to see its targets. One cast per round."
+	var hint := "Browse all six spells. You spend no mana here."
+	if _battle:
+		var used := _battle.hero_cast_round == _battle.round_no
+		hint = "You can cast again next round." if used else "Choose a spell to see its targets. One cast per round."
+	elif not Sound.reduced_motion:
+		hint = "Tap any picture to see the spell. It costs no mana here."
 	var tip := UI.prose(hint, 21)
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(self, tip, Rect2(420, 8, 582, 56))
@@ -66,7 +83,7 @@ func _place(parent: Control, label: Label, area: Rect2) -> void:
 ## Use the hero's current Power. A defence that halves magic is accounted for
 ## in the battlefield forecast once the player has selected an enemy.
 func _description(key: String) -> String:
-	var amount := Creatures.spell_amount(key, int(_battle.hero["power"]))
+	var amount := Creatures.spell_amount(key, int(_hero["power"]))
 	match key:
 		"mend": return "Restore up to %d health. Fallen troops can return if one survives." % amount
 		"ward": return "One allied stack takes 40% less damage from attacks. Lasts through next round."
@@ -80,8 +97,11 @@ func _reason(key: String, known: bool) -> String:
 	if not known:
 		match key:
 			"ward", "mend": return "Learn at the Lamp Study"
-			"starfall", "haste": return "Learn at the Star Library"
-		return "Learn when you level up"
+			"haste": return "Find the shrine or build the Star Library"
+			"starfall": return "Learn at the Star Library"
+		return "Watch for it when you level up"
+	if not _battle:
+		return "Free at blue candles on the map" if key == "glimmer" else "Learned"
 	if _battle.hero_cast_round == _battle.round_no:
 		return "Available next round"
 	if not _battle.can_cast(key):
@@ -95,14 +115,16 @@ func _reason(key: String, known: bool) -> String:
 
 func _card(key: String, side: int, index: int) -> Button:
 	var info: Dictionary = Creatures.SPELLS[key]
-	var known: bool = key in _battle.hero["spells"]
+	var known: bool = key in _hero["spells"]
 	var reason := _reason(key, known)
 	var text := _description(key)
 	var colour: Color = HUES[side] if known else FADED
-	var button := UI.button("", _choose.bind(key))
+	var picture := Picture.new(key, known or not _battle)
+	var action := _choose.bind(key) if _battle else picture.preview
+	var button := UI.button("", action)
 	button.accessibility_name = info["name"]
 	button.accessibility_description = "%s mana. %s %s" % [info["cost"], text, reason]
-	button.disabled = not reason.is_empty()
+	button.disabled = _battle != null and not reason.is_empty()
 	button.focus_mode = Control.FOCUS_NONE if button.disabled else Control.FOCUS_ALL
 	button.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	button.keep_pressed_outside = false
@@ -114,7 +136,7 @@ func _card(key: String, side: int, index: int) -> Button:
 		var box := UI._box(Color(fills[state]), colour if state in ["hover", "pressed"] else edge, 5, 2 if state in ["hover", "pressed"] else 1)
 		button.add_theme_stylebox_override(state, box)
 	button.add_theme_stylebox_override("focus", UI._box(Color.TRANSPARENT, colour, 5, 2))
-	var picture := Picture.new(key, known)
+	picture.name = "Illustration"
 	picture.position = Vector2(10, 12)
 	picture.size = Vector2(193, 122)
 	button.add_child(picture)
@@ -129,7 +151,7 @@ func _card(key: String, side: int, index: int) -> Button:
 	_place(button, words, Rect2(216, 39, 319, 77))
 	words.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	if reason != "":
-		var status := UI.label(reason, 16, Color("71391a"))
+		var status := UI.label(reason, 16, Color("164c46") if known and not _battle else Color("71391a"))
 		_place(button, status, Rect2(216, 117, 318, 25))
 	button.mouse_entered.connect(picture.preview.bind(true))
 	button.mouse_exited.connect(picture.finish_preview)
@@ -137,7 +159,7 @@ func _card(key: String, side: int, index: int) -> Button:
 	button.focus_exited.connect(picture.finish_preview)
 	button.button_down.connect(picture.preview.bind(true))
 	button.button_up.connect(picture.finish_preview)
-	if known:
+	if picture.learned:
 		picture.preview(false, 0.14 * (2 * index + side))
 	return button
 

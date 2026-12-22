@@ -23,7 +23,11 @@ func _init(key: String, known: bool) -> void:
 	learned = known
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
-	set_process(false)
+
+func _ready() -> void:
+	# Godot enables _process when the picture enters the tree. A static
+	# page needs no frames, even if it opened with reduced motion on.
+	set_process(_active)
 
 func preview(hold := false, delay := 0.0) -> void:
 	if Sound.reduced_motion or not learned:

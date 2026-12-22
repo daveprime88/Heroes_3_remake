@@ -111,7 +111,10 @@ func _run() -> void:
 	game.glimmer_candle("candle_morrow")
 	await _story_page("ending", "Maisie Arden", "homecoming_ready_home")
 	await _story_page("ending", "Every family I counted out", "ending_wren")
+	game.state["hero"]["xp"] = 720
 	main.show_ending()
 	await shot("ending_screen")
+	main.show_levelup()
+	await shot("ending_upgrade")
 	print("story shots done")
 	Sound.release_and_quit()

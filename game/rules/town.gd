@@ -216,3 +216,64 @@ static func call_reinforcements(state: Dictionary) -> Dictionary:
 		town["sent"] = sent
 		moved[t] = r[t]
 	return moved
+
+## Help the player can accept after a lost battle. The offer runs the same
+## hire and transfer rules on a copy, so the price and the troop counts are
+## what acceptance would do. Troops that already wait in the garrison come
+## first and cost nothing. Only when none of them can join does the offer hire
+## recruits, with gold above the reserve and only of kinds the army has room for.
+## The kept share, the reserve and the 7-stack limit apply as usual, and the
+## automation switches stay as the player set them.
+## Returns {} when no troops would join the army.
+static func help_offer(state: Dictionary) -> Dictionary:
+	var trial := _trial(state)
+	var hired := {}
+	var joined := call_reinforcements(trial)
+	if joined.is_empty():
+		trial = _trial(state)
+		hired = _hire_for_army(trial)
+		if hired.is_empty():
+			return {}
+		joined = call_reinforcements(trial)
+		if joined.is_empty():
+			return {}
+	var stay := {}
+	for t in trial["town"]["garrison"]:
+		if int(trial["town"]["garrison"][t]) > 0:
+			stay[t] = int(trial["town"]["garrison"][t])
+	return {"hire": hired, "cost": int(state["gold"]) - int(trial["gold"]), "join": joined,
+		"stay": stay, "gold_after": int(trial["gold"])}
+
+## Carries out an offer from help_offer() and returns the troops that joined.
+## Charges nothing and moves nothing unless the town would still give exactly
+## this offer, so a second tap or an old panel cannot buy twice.
+static func accept_help(state: Dictionary, offer: Dictionary) -> Dictionary:
+	if offer.is_empty() or help_offer(state) != offer:
+		return {}
+	for t in offer["hire"]:
+		if not hire(state, t, int(offer["hire"][t]), true):
+			return {}
+	return call_reinforcements(state)
+
+static func _trial(state: Dictionary) -> Dictionary:
+	return {"gold": int(state["gold"]), "town": state["town"].duplicate(true), "army": state["army"].duplicate(true)}
+
+## Hires like recruit_all(), but skips kinds that could not join a full army.
+static func _hire_for_army(state: Dictionary) -> Dictionary:
+	var town: Dictionary = state["town"]
+	var kinds := []
+	for a in state["army"]:
+		kinds.append(a["type"])
+	var bought := {}
+	var types: Array = town["pool"].keys()
+	types.sort_custom(func(a, b): return Creatures.t(a)["tier"] > Creatures.t(b)["tier"])
+	for t in types:
+		if not t in kinds:
+			if kinds.size() >= 7:
+				continue
+		var n := mini(int(town["pool"][t]), spendable(state) / int(Creatures.t(t)["cost"]))
+		if hire(state, t, n, true):
+			bought[t] = n
+			if not t in kinds:
+				kinds.append(t)
+	return bought

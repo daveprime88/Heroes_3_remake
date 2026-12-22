@@ -27,6 +27,7 @@ const Tactics := preload("res://tests/balance_tactics.gd")
 ##   town:       "assisted" opts in to all three tasks for comparison with
 ##               previous balance runs. "manual" orders troops before a
 ##               trip to a signal post. "idle" never spends gold on town.
+##               "help" accepts only the offer on the defeat screen.
 ##   combat:     "auto" for quick combat, or "careful" for the hand-played tactics in
 ##               balance_tactics.gd.
 ##   max_attempts: losses in a row at one fight before the player gives up.
@@ -300,6 +301,14 @@ func _fight(object_id: String) -> bool:
 		return true
 	lost_to[object_id] = attempt
 	fetched_since_loss = false
+	if profile["town"] == "help":
+		var offer := Town.help_offer(game.state)
+		var moved := Town.accept_help(game.state, offer)
+		if not moved.is_empty():
+			reinforce_calls += 1
+			for count in moved.values():
+				troops_called += int(count)
+			say("Get help for %d gold. %s" % [offer["cost"], moved])
 	if attempt >= int(profile["max_attempts"]):
 		gave_up = object_id
 	return false

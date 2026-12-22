@@ -17,6 +17,11 @@ const FX := preload("res://ui/battle_fx.gd")
 const Spellbook := preload("res://ui/spellbook.gd")
 const R := 50.0
 const STEP_TIME := 0.09
+const FLOAT_RISE := 40.0
+const FLOAT_TIME := 1.1
+## Font sizes the hint steps down through to stay within two lines. Three lines
+## would make the bottom bar taller than its band on a 1280-wide screen.
+const INFO_SIZES := [19, 17, 15]
 
 ## How each creature fights on screen. `scale` sizes the art, `hit` picks the
 ## impact effect, `shot` the projectile and `tint` the colour of its effects.
@@ -72,6 +77,16 @@ var _acting_id := -1
 var _pending_deaths := {}
 var _hero_cast := 0.0
 var _so := Vector2.ZERO
+## The round, mana and number of log lines that the screen has shown. The rules
+## run ahead of the animation, so the HUD reads these until playback ends.
+var _shown_round := 0
+var _shown_mana := 0
+var _log_seen := 0
+var _fast := false
+## Stacks that still have a turn in the shown round, as far as the screen has shown.
+var _waiting: Array = []
+## The hint text and width that _fit_info() last measured.
+var _info_fit := ""
 
 var sel_cell := Vector2i(-1, -1)
 var sel_target := -1
@@ -111,6 +126,7 @@ func setup(b: Battle, obj_id: String) -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_fast = Sound.fast_battles
 	_build_ui()
 	fx.setup_ambient(terrain)
 	for s in battle.stacks:
@@ -162,6 +178,8 @@ func _build_ui() -> void:
 	bottom.offset_right = -16
 	bottom.offset_top = -72
 	bottom.offset_bottom = -10
+	# If the bar ever needs more height, it grows up into the field, never off the screen.
+	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(bottom)
 	_btn_wait = UI.button("Wait", func(): _command({"t": "wait"}), 100)
 	_btn_defend = UI.button("Defend", func(): _command({"t": "defend"}), 110)
@@ -188,7 +206,10 @@ func _build_ui() -> void:
 	bottom.add_child(_btn_speed)
 	_update_speed_label()
 
-	_log_label = UI.label("", 16, UI.INK, true)
+	_log_label = UI.label("", 16)
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_log_label.clip_text = true
+	_log_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_log_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_log_label.offset_left = 24
 	_log_label.offset_right = -24
@@ -254,22 +275,64 @@ func _update_objective() -> void:
 		_objective.text = txt
 		_objective.add_theme_color_override("font_color", UI.INK if ward > 0 else Color(1.0, 0.7, 0.45))
 
+## Shrinks the hint's font until the text fits in two lines at the hint's width.
+## The text is measured off the label: a trial size on the label itself would
+## stretch the label to that size's height and leave it there.
+func _fit_info() -> void:
+	var key := "%s|%d" % [_info.text, int(_info.size.x)]
+	if key == _info_fit or _info.size.x <= 0.0:
+		return
+	_info_fit = key
+	var plate := _info.get_theme_stylebox("normal")
+	var font := _info.get_theme_font("font")
+	var fit: int = INFO_SIZES.back()
+	for fs in INFO_SIZES:
+		var para := TextParagraph.new()
+		para.width = _info.size.x - plate.get_margin(SIDE_LEFT) - plate.get_margin(SIDE_RIGHT)
+		para.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+		para.add_string(_info.text, font, fs)
+		if para.get_line_count() <= 2:
+			fit = fs
+			break
+	if _info.get_theme_font_size("font_size") != fit:
+		_info.add_theme_font_size_override("font_size", fit)
+
+## The battle resolves before its animations play. Reveal an event's lines
+## together, so Starfall and its casualties appear at the same instant.
+func _reveal_log(count: int) -> void:
+	if count == _log_seen:
+		return
+	_log_seen = count
+	_refresh_log()
+
+func _refresh_log() -> void:
+	var lines := battle.log_lines.slice(maxi(0, _log_seen - 2), _log_seen)
+	var text := "  ·  ".join(lines)
+	var font := _log_label.get_theme_font("font")
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	if lines.size() > 1 and width > size.x - 48:
+		text = lines.back()
+	_log_label.text = text
+	if _log_panel.visible:
+		_log_text.text = "\n".join(battle.log_lines.slice(maxi(0, _log_seen - 60), _log_seen))
+
 func _toggle_log() -> void:
 	_log_panel.visible = not _log_panel.visible
-	_log_text.text = "\n".join(battle.log_lines.slice(-60))
+	_refresh_log()
 	_log_panel.reset_size()
 	_log_panel.position = (size - _log_panel.size) / 2
 
 func _speed() -> float:
-	return 2.2 if Sound.fast_battles else 1.0
+	return 2.2 if _fast else 1.0
 
 func _toggle_speed() -> void:
-	Sound.fast_battles = not Sound.fast_battles
+	_fast = not _fast
+	Sound.fast_battles = _fast
 	Sound.save_settings()
 	_update_speed_label()
 
 func _update_speed_label() -> void:
-	_btn_speed.text = "Speed ×2" if Sound.fast_battles else "Speed ×1"
+	_btn_speed.text = "Speed ×2" if _fast else "Speed ×1"
 
 # --- Geometry ------------------------------------------------------------
 
@@ -376,13 +439,14 @@ func _process(delta: float) -> void:
 		_banner_t -= delta
 	for f in _floaters:
 		f["t"] += delta
-	_floaters = _floaters.filter(func(f): return f["t"] < 1.1)
+	_floaters = _floaters.filter(func(f): return f["t"] < FLOAT_TIME)
 	for id in disp:
 		var d: Dictionary = disp[id]
 		d["flash"] = maxf(0.0, d["flash"] - delta * 3.0)
 		d["white"] = maxf(0.0, d["white"] - delta * 7.0)
 		d["bump"] = maxf(0.0, d["bump"] - delta * 4.0)
 	_update_objective()
+	_fit_info()
 	_hero_cast = maxf(0.0, _hero_cast - delta * 1.6 * _speed())
 	if fx.shake > 0.0 and not Sound.reduced_motion:
 		_so = Vector2(sin(_time * 93.0), cos(_time * 71.0)) * fx.shake
@@ -397,8 +461,13 @@ func _after_events() -> void:
 		return
 	_playing = false
 	_acting_id = -1
+	_shown_round = battle.round_no
+	_shown_mana = int(battle.hero["mana"])
 	_sync_all()
 	_refresh_hud()
+	_reveal_log(battle.log_lines.size())
+	if battle.outcome != "":
+		_info.text = "Victory!" if battle.outcome == "win" else "The army falls back."
 	if battle.outcome != "" and not _result_shown:
 		_result_shown = true
 		await get_tree().create_timer(0.5 / _speed()).timeout
@@ -413,18 +482,30 @@ func _play_next() -> void:
 	var sp := _speed()
 	var reduced := Sound.reduced_motion
 	_anim = create_tween()
+	# Death can precede its spell in the record. Reveal the hit in the
+	# animation callback and the outcome only after playback finishes.
+	if not e["t"] in ["attack", "spell", "death", "end"]:
+		_reveal_log(e["log_end"])
 	match e["t"]:
 		"round":
 			# The same countdown as Battle._new_round(), for the shown ward.
 			for id in disp:
 				if e["n"] > 1 and disp[id]["ward"] > 0:
 					disp[id]["ward"] -= 1
+			_shown_round = e["n"]
+			_acting_id = -1
+			_waiting = []
+			for s in battle.stacks:
+				if disp[s["id"]]["count"] > 0:
+					_waiting.append(s["id"])
+			_refresh_hud()
 			_banner = "Round %d" % e["n"]
 			_banner_t = 0.7 / sp
 			_anim.tween_interval(0.35 / sp)
 		"turn":
 			_acting_id = e["id"]
-			_refresh_hud(e["id"])
+			_waiting.erase(e["id"])
+			_refresh_hud()
 			var who := battle.stack_by_id(e["id"])
 			var shown := Creatures.group_text(who["type"], disp[e["id"]]["count"])
 			if who["side"] == "enemy":
@@ -441,6 +522,8 @@ func _play_next() -> void:
 		"attack":
 			_animate_attack(e, sp, reduced)
 		"spell":
+			_shown_mana -= int(Creatures.SPELLS[e["spell"]]["cost"])
+			_refresh_counters()
 			_animate_spell(e, sp, reduced)
 		"death":
 			if _killed_by_next_spell(e["id"]):
@@ -457,6 +540,8 @@ func _play_next() -> void:
 				fx.add("dome", _feet(e["id"]), 0.5, Color(0.55, 0.8, 1.0, 0.9), R * 0.75)
 			_anim.tween_interval(0.25 / sp)
 		"wait":
+			# A stack that waits acts again later in the round.
+			_waiting.append(e["id"])
 			_float(disp[e["id"]]["pos"], "Wait", UI.DIM)
 			_anim.tween_interval(0.2 / sp)
 		"morale":
@@ -553,6 +638,8 @@ func _animate_attack(e: Dictionary, sp: float, reduced: bool) -> void:
 			_float(a["pos"] + Vector2(0, -R * 0.5), "+%d" % drained, UI.GREEN)
 		if Creatures.has_trait(att["type"], "slow") and e["count"] > 0:
 			_float(t["pos"] + Vector2(0, R * 0.5), "Slowed", UI.BLUE)
+		_reveal_log(e["log_end"])
+		_refresh_hud()
 		_impact_fx(e, look, dir, drained, reduced)
 	if e["kind"] == "ranged":
 		var from: Vector2 = a["pos"] + Vector2(a["face"] * R * 0.3, -R * 0.85)
@@ -580,7 +667,7 @@ func _animate_attack(e: Dictionary, sp: float, reduced: bool) -> void:
 		_anim.tween_callback(func(): a["face"] = _rest_face(att))
 		return
 	if e["kind"] == "retaliate":
-		_float(a["pos"] + Vector2(0, -R * 1.6), "Strikes back", UI.DIM)
+		_float(a["pos"], "Strikes back", UI.DIM)
 	if reduced:
 		_anim.tween_interval(0.1 / sp)
 		_anim.tween_callback(impact)
@@ -714,6 +801,8 @@ func _animate_spell(e: Dictionary, sp: float, reduced: bool) -> void:
 			_float(disp[e["target"]]["pos"], Creatures.SPELLS[spell]["name"], UI.BLUE)
 			if spell == "ward":
 				disp[e["target"]]["ward"] = 2
+		_reveal_log(e["log_end"])
+		_refresh_hud()
 	if reduced:
 		for id in ids:
 			fx.add("glow", _chest(id), 0.45, Color(tint, 0.9), R * 0.9)
@@ -822,8 +911,34 @@ func _projectile_pos() -> Vector2:
 	var v: float = _projectile["t"]
 	return (_projectile["from"] as Vector2).lerp(_projectile["to"], v) + Vector2(0, -sin(v * PI) * _projectile["arc"])
 
+## Positions are baselines in field pixels. Leave room for the entire rise
+## and the largest type, even on the top row directly under the turn order.
 func _float(pos: Vector2, text: String, color: Color) -> void:
-	_floaters.append({"pos": pos + Vector2(0, -R * 1.2), "text": text, "color": color, "t": 0.0})
+	var font := get_theme_default_font()
+	var margin := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x / 2.0 + 8.0
+	var top := 72.0 + font.get_ascent(32) + FLOAT_RISE
+	var bottom := size.y - 112.0 - font.get_descent(32)
+	var y := pos.y - R * 1.2
+	if y < top:
+		y = pos.y + R * 2.1
+	var start := Vector2(clampf(pos.x, margin, size.x - margin), clampf(y, top, bottom))
+	# A counterattack often lands while the damage number is still rising.
+	# Reserve separate lines for messages above adjacent hexes.
+	for i in range(6):
+		var clear := true
+		for f in _floaters:
+			var other: Vector2 = _floating_position(f)
+			if absf(other.x - start.x) < margin + f["margin"] and absf(other.y - start.y) < 37.0:
+				clear = false
+				break
+		if clear:
+			break
+		start.y = clampf(start.y + (39.0 if y < size.y * 0.5 else -39.0), top, bottom)
+	_floaters.append({"pos": start, "margin": margin, "text": text, "color": color, "t": 0.0})
+
+func _floating_position(f: Dictionary) -> Vector2:
+	var rise := 0.0 if Sound.reduced_motion else FLOAT_RISE * float(f["t"]) / FLOAT_TIME
+	return f["pos"] - Vector2(0, rise)
 
 ## Finishes every pending animation at once and shows the true state.
 func _skip() -> void:
@@ -832,6 +947,9 @@ func _skip() -> void:
 	_projectile = {}
 	_stars = []
 	_pending_deaths.clear()
+	_floaters.clear()
+	_banner_t = 0.0
+	_so = Vector2.ZERO
 	fx.clear()
 	_ev_i = battle.events.size()
 	_after_events()
@@ -862,6 +980,11 @@ func _command(cmd: Dictionary) -> void:
 	if not _can_act() and cmd.get("t") != "auto":
 		return
 	_clear_selection()
+	# A cast leaves the same stack active. Wait adds it back to the queue
+	# when the wait animation starts.
+	_acting_id = battle.active_id
+	_waiting = battle.upcoming(battle.stacks.size() * 2)
+	_waiting.erase(battle.active_id)
 	if battle.apply(cmd):
 		Game.record_command(cmd)
 		_info.text = "Tap anywhere to skip to your next decision."
@@ -877,7 +1000,9 @@ func _quick() -> void:
 		_info.text = "Tap Quick combat again: the army fights the rest of the battle on its own."
 		return
 	_auto_armed = false
-	Sound.fast_battles = true
+	# Quick combat speeds up this fight. Only the speed button changes
+	# the player's preference for the next battle.
+	_fast = true
 	_update_speed_label()
 	_command({"t": "auto"})
 
@@ -1143,9 +1268,15 @@ func _tap_spell(st: Dictionary) -> void:
 	_pv = {"target": st["id"], "text": label, "color": color}
 
 ## Android Back. Closes the spellbook or the log, or cancels a chosen target, a
-## spell forecast or an armed Quick combat. It never gives an order. Returns
+## spell forecast or an armed Quick combat. After the battle it declines a help
+## offer and otherwise leaves the result open. It never gives an order. Returns
 ## false when there is nothing to close.
 func handle_back() -> bool:
+	if _help_panel:
+		_close_help()
+		return true
+	if _result_panel:
+		return true
 	if _spell_popup:
 		_close_spells()
 		return true
@@ -1172,14 +1303,40 @@ func _describe(s: Dictionary) -> String:
 
 # --- HUD -----------------------------------------------------------------
 
-func _refresh_hud(active_override: int = -1) -> void:
+## The turn order while events play: the acting stack, the turns still to play
+## in the shown round, then the stacks on screen that have no turn left in the
+## record. Those keep their slot, so the bar never shows a coming death or the
+## end of the battle before the field does.
+func _shown_order(slots: int) -> Array:
+	var ids := []
+	if _acting_id >= 0 and disp[_acting_id]["count"] > 0:
+		ids.append(_acting_id)
+	var j := _ev_i
+	while j < battle.events.size() and battle.events[j]["t"] != "round":
+		if battle.events[j]["t"] == "turn" and not ids.has(battle.events[j]["id"]):
+			ids.append(battle.events[j]["id"])
+		j += 1
+	# The record stops at the player's next decision, so the rules' queue is the rest of this round.
+	if j >= battle.events.size():
+		for id in battle.upcoming(slots):
+			if not ids.has(id):
+				ids.append(id)
+	for id in _waiting:
+		if not ids.has(id) and disp[id]["count"] > 0:
+			ids.append(id)
+	return ids.slice(0, slots)
+
+func _refresh_counters() -> void:
+	_round_label.text = "Round %d" % _shown_round
+	_mana_label.text = "Mana %d" % _shown_mana
+
+func _refresh_hud() -> void:
 	for c in _order_row.get_children():
+		_order_row.remove_child(c)
 		c.queue_free()
 	# The objective chip takes the room of two turn-order slots.
 	var slots := 7 if _objective else 9
-	var ids := battle.upcoming(slots)
-	if active_override >= 0 and (ids.is_empty() or ids[0] != active_override):
-		ids.push_front(active_override)
+	var ids := _shown_order(slots) if _playing else battle.upcoming(slots)
 	for i in range(mini(ids.size(), slots)):
 		var s := battle.stack_by_id(ids[i])
 		var box := PanelContainer.new()
@@ -1195,13 +1352,12 @@ func _refresh_hud(active_override: int = -1) -> void:
 		box.add_theme_stylebox_override("panel", st)
 		var h := UI.hbox(2)
 		h.add_child(UI.troop_icon(s["type"], 40))
-		var l := UI.label(str(s["count"]), 16)
+		var l := UI.label(str(disp[s["id"]]["count"]), 16)
 		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		h.add_child(l)
 		box.add_child(h)
 		_order_row.add_child(box)
-	_round_label.text = "Round %d" % battle.round_no
-	_mana_label.text = "Mana %d" % int(battle.hero["mana"])
+	_refresh_counters()
 	var can := _can_act()
 	for b in [_btn_wait, _btn_defend, _btn_spell, _btn_auto]:
 		b.disabled = not can
@@ -1213,8 +1369,6 @@ func _refresh_hud(active_override: int = -1) -> void:
 		if sel_kind == "" and spell_mode == "":
 			var hint := "Shoot an enemy, or move." if battle.can_shoot(a) else "Tap an enemy to attack, or a glowing hex to move."
 			_info.text = "Your turn: %s. %s" % [_name(a), hint]
-	var lines := battle.log_lines.slice(-2)
-	_log_label.text = "  ·  ".join(lines)
 
 # --- Drawing -------------------------------------------------------------
 
@@ -1275,12 +1429,12 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO)
 	var font := get_theme_default_font()
 	for f in _floaters:
-		var k: float = f["t"] / 1.1
+		var k: float = f["t"] / FLOAT_TIME
 		var col: Color = f["color"]
 		col.a = 1.0 - k * k
 		# Numbers pop in large, then settle while they rise.
-		var fs := int(24 + 8 * maxf(0.0, 1.0 - f["t"] / 0.15))
-		var pos: Vector2 = f["pos"] + Vector2(0, -40 * k)
+		var fs := 24 if reduced else int(24 + 8 * maxf(0.0, 1.0 - f["t"] / 0.15))
+		var pos := _floating_position(f)
 		var w := font.get_string_size(f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		draw_string_outline(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 7, Color(0, 0, 0, col.a))
 		draw_string(font, pos - Vector2(w / 2, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
@@ -1677,11 +1831,27 @@ func _draw_banner(font: Font) -> void:
 
 # --- Result --------------------------------------------------------------
 
+## The result of the finished battle, kept so the panel can be rebuilt.
+var _res := {}
+var _result_panel: Control
+## The help offer under review. Empty when the review panel is closed.
+var _help_offer := {}
+var _help_panel: Control
+## Troops that joined after the player accepted help. One help per defeat.
+var _helped := {}
+
 func _show_result() -> void:
 	var res := Game.finish_battle(battle)
 	if res.is_empty():
 		return
 	Sound.sfx("victory" if res["outcome"] == "win" else "defeat")
+	_res = res
+	_build_result()
+
+func _build_result() -> void:
+	if _result_panel:
+		_result_panel.queue_free()
+	var res := _res
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(620, 0)
 	var win: bool = res["outcome"] == "win"
@@ -1699,12 +1869,63 @@ func _show_result() -> void:
 		col.add_child(UI.label("Your troops and mana are back to their strength before the fight.", 18, UI.DIM, true))
 		if not res.get("reinforced", {}).is_empty():
 			col.add_child(UI.label("Hester sent reinforcements. " + _losses_text(res["reinforced"]) + " joined your army.", 19, UI.GREEN, true))
+		if not _helped.is_empty():
+			col.add_child(UI.label(_losses_text(_helped) + " joined your army.", 19, UI.GREEN, true))
 	var row := UI.hbox(12)
 	if not win:
 		row.add_child(UI.button("Try again", func(): done.emit({"retry": object_id}), 200))
+		if _helped.is_empty() and not Town.help_offer(Game.state).is_empty():
+			row.add_child(UI.button("Get help", _open_help, 180))
 	row.add_child(UI.button("Continue" if win else "Back to the map", func(): done.emit(res), 220))
 	col.add_child(row)
-	add_child(UI.overlay(UI.panel(col), 0.55))
+	_result_panel = UI.overlay(UI.panel(col), 0.55)
+	add_child(_result_panel)
+
+## Shows what help would cost and who would join or stay. Nothing changes
+## until the player accepts.
+func _open_help() -> void:
+	var offer := Town.help_offer(Game.state)
+	if offer.is_empty() or _help_panel or not _helped.is_empty():
+		return
+	_help_offer = offer
+	var hiring: bool = not offer["hire"].is_empty()
+	var col := UI.vbox(10)
+	col.custom_minimum_size = Vector2(620, 0)
+	col.add_child(UI.label("Help from Saltmere", 30, UI.GOLD))
+	if hiring:
+		col.add_child(UI.label("No troops are ready in town. Hester can hire some with gold above your %d reserve." % int(Game.state["town"]["reserve"]), 19, UI.INK, true))
+		col.add_child(UI.label("Hire: " + _losses_text(offer["hire"]), 20))
+		col.add_child(UI.label("Cost: %d gold. You keep %d." % [offer["cost"], offer["gold_after"]], 20, UI.GOLD))
+	else:
+		col.add_child(UI.label("These troops are ready in town. Sending them is free.", 19, UI.INK, true))
+	col.add_child(UI.label("Join your army: " + _losses_text(offer["join"]), 20, UI.GREEN, true))
+	col.add_child(UI.label("Stay in town: " + _losses_text(offer["stay"]), 20, UI.INK, true))
+	var row := UI.hbox(12)
+	row.add_child(UI.button("Hire and send" if hiring else "Send them", _accept_help, 220))
+	row.add_child(UI.button("Not now", _close_help, 180))
+	col.add_child(row)
+	_help_panel = UI.overlay(UI.panel(col), 0.35)
+	add_child(_help_panel)
+
+func _close_help() -> void:
+	if _help_panel:
+		_help_panel.queue_free()
+		_help_panel = null
+	_help_offer = {}
+
+## Buys and moves only what the panel showed, then saves. A second tap or a
+## changed town gets nothing.
+func _accept_help() -> void:
+	if _help_offer.is_empty() or not _helped.is_empty():
+		return
+	var offer := _help_offer
+	_close_help()
+	var moved := Town.accept_help(Game.state, offer)
+	if not moved.is_empty():
+		_helped = moved
+		Game.save()
+		Game.changed.emit()
+	_build_result()
 
 func _losses_text(d: Dictionary) -> String:
 	if d.is_empty():

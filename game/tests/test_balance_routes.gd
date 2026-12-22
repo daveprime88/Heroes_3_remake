@@ -42,3 +42,12 @@ func test_both_heroes_can_finish_under_manual_town_control() -> void:
 			check(player.troops_called >= 8, "the player hired and collected the first group")
 			for task in ["auto_build", "auto_recruit", "auto_send"]:
 				eq(game.state["town"][task], false, task + " stayed off")
+
+## On this route the starting army can lose at the breakwater. The player
+## can accept help there without turning on any of the steward's jobs.
+func test_a_manual_player_can_finish_with_help_only_after_defeat() -> void:
+	var p = _play("guardian", "bram", "defeat_help", 8)
+	eq(game.state["ending"], "beacon", "the boats return")
+	check(p.troops_called > 0, "the player used the help offer")
+	for task in ["auto_send", "auto_build", "auto_recruit"]:
+		eq(game.state["town"][task], false, task + " stays off")

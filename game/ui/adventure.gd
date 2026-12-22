@@ -422,7 +422,9 @@ func _refresh() -> void:
 	var waiting := Progression.pending_levels(Game.state) > 0
 	_xp_bar.set_meta("ink", UI.GOLD if waiting else UI.INK)
 	var xp_text := ("%d xp to level %d" % [nxt, lvl + 1]) if nxt > 0 else "Highest level"
-	_set_bar(_xp_bar, xp - base, (xp - base + nxt) if nxt > 0 else 1, "Level-up waiting" if waiting else xp_text)
+	if waiting:
+		xp_text = "Level %d reached" % lvl if int(Game.state["lanterns"]) >= 3 else "Level-up waiting"
+	_set_bar(_xp_bar, xp - base, (xp - base + nxt) if nxt > 0 else 1, xp_text)
 	var names: Array = []
 	for sp in st["spells"]:
 		names.append(Creatures.SPELLS[sp]["name"])

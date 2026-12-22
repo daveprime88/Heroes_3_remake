@@ -270,3 +270,492 @@ func test_moth_ward_follows_the_shown_round() -> void:
 	bs._update_objective()
 	check(bs._objective.text.ends_with("Ward: 3 rounds"), "objective after the round banner: " + bs._objective.text)
 	_close(bs)
+
+## A started battle on a screen inside a host of `size` with the game's theme,
+## so the layout uses that size and the game's fonts, not the test window's.
+func _screen_sized(data: Dictionary, size: Vector2) -> Control:
+	var b := Battle.new()
+	b.setup(data)
+	b.start()
+	var host := Control.new()
+	host.theme = UI.theme()
+	host.size = size
+	game.get_tree().root.add_child(host)
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, "glade_wisps")
+	host.add_child(bs)
+	_finish(bs)
+	return bs
+
+func _close_sized(bs: Control) -> void:
+	var host := bs.get_parent()
+	game.get_tree().root.remove_child(host)
+	host.free()
+
+## Where the bottom bar settles once its containers sort: its band, grown to
+## the height its contents need, in the direction the bar grows. The tests run
+## without frames, so this sorts the bar and runs one _process() by hand.
+func _settled_bar(bs: Control) -> Rect2:
+	var bar: Control = bs._btn_wait.get_parent()
+	bar.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	bs._info.update_minimum_size()
+	bs._process(0.0)
+	# The label caches its minimum size until the next frame, which never comes here.
+	bs._info.update_minimum_size()
+	var band := Rect2(bar.position, bar.size)
+	var h := maxf(band.size.y, bar.get_combined_minimum_size().y)
+	var top := band.position.y if bar.grow_vertical == Control.GROW_DIRECTION_END else band.end.y - h
+	return Rect2(band.position.x, top, band.size.x, h)
+
+## A tapped Briar Scout's description needs three lines at 19 px on a
+## 1280×720 screen. A three-line hint would make the bottom bar 95 px tall and
+## push it and every button 23 px past the bottom edge. The hint steps down to
+## a smaller font, so the bar keeps its band at the bottom of the screen.
+func test_long_hint_keeps_the_bottom_bar_on_a_1280_screen() -> void:
+	var data := _data([{"type": "briar_scout", "count": 9}, {"type": "quay_guard", "count": 14}], [{"type": "fog_wisp", "count": 6}])
+	var bs := _screen_sized(data, Vector2(1280, 720))
+	bs._info.text = bs._describe(bs.battle.stack_by_id(0))
+	var bar := _settled_bar(bs)
+	check(Rect2(0, 0, 1280, 720).encloses(bar), "the bottom bar %s stays on a 1280×720 screen" % bar)
+	check(bar.size.y <= 66.0, "the bar keeps its height: %d px" % bar.size.y)
+	check(bs._info.get_line_count() <= 2, "the hint takes %d lines" % bs._info.get_line_count())
+	_close_sized(bs)
+
+## A hint too long for two lines even at the smallest size makes the bar taller.
+## The bar then grows up into the field and keeps its 10 px gap at the bottom.
+func test_bottom_bar_grows_up_not_off_the_screen() -> void:
+	var bs := _screen_sized(_data([{"type": "quay_guard", "count": 14}], [{"type": "fog_wisp", "count": 6}]), Vector2(1280, 720))
+	var long: String = bs._describe(bs.battle.stack_by_id(0))
+	bs._info.text = " ".join([long, long, long])
+	var bar := _settled_bar(bs)
+	check(bar.size.y > 66.0, "the test text needs a taller bar: %d px" % bar.size.y)
+	check(Rect2(0, 0, 1280, 720).encloses(bar), "the taller bar %s stays on screen" % bar)
+	eq(bar.end.y, 710.0, "bottom edge of the taller bar")
+	_close_sized(bs)
+
+## The speed button changes its own label and the playback speed. It moves no
+## control: the bars, the buttons and the board keep their rectangles.
+func test_speed_toggle_moves_nothing() -> void:
+	var sound: Node = game.get_node("/root/Sound")
+	var was_fast: bool = sound.fast_battles
+	var was_path: String = sound.settings_path
+	sound.settings_path = "user://test_battle_screen_settings.json"
+	sound.fast_battles = false
+	var bs := _screen_sized(_data([{"type": "quay_guard", "count": 14}], [{"type": "fog_wisp", "count": 6}]), Vector2(1280, 720))
+	bs._update_speed_label()
+	var rects := func() -> Array:
+		var out := [bs.field_origin]
+		for bar in [bs._order_row.get_parent(), bs._btn_wait.get_parent()]:
+			bar.notification(Container.NOTIFICATION_SORT_CHILDREN)
+			out.append(bar.get_global_rect())
+		for c in [bs._btn_wait, bs._btn_defend, bs._btn_spell, bs._btn_auto, bs._btn_speed, bs._info]:
+			out.append(c.get_global_rect())
+		return out
+	var before: Array = rects.call()
+	bs._btn_speed.pressed.emit()
+	eq(bs._btn_speed.text, "Speed ×2", "label after the toggle")
+	eq(bs._speed(), 2.2, "playback speed after the toggle")
+	eq(rects.call(), before, "rectangles after the toggle")
+	bs._btn_speed.pressed.emit()
+	eq(bs._btn_speed.text, "Speed ×1", "label after the second toggle")
+	_close_sized(bs)
+	DirAccess.remove_absolute(sound.settings_path)
+	sound.settings_path = was_path
+	sound.fast_battles = was_fast
+
+## The busiest top bar in the game's own breakwater battle: seven turn-order
+## slots, the moth objective and a two-digit round, with a grown army of
+## three-digit stacks. It fits a 1280-wide screen, so the Log button stays on it.
+func test_busiest_top_bar_fits_a_1280_screen() -> void:
+	var data := _data([{"type": "quay_guard", "count": 114}, {"type": "briar_scout", "count": 109},
+		{"type": "hillrunner", "count": 104}, {"type": "bell_warden", "count": 102}, {"type": "moth_swarm", "count": 20}],
+		World.object_by_id("lantern_breakwater")["army"])
+	data["protect"] = "moth_swarm"
+	var bs := _screen_sized(data, Vector2(1280, 720))
+	bs._update_objective()
+	bs._round_label.text = "Round 12"
+	eq(bs._order_row.get_child_count(), 7, "turn-order slots beside the objective")
+	var need: float = bs._order_row.get_parent().get_combined_minimum_size().x
+	check(need <= 1280.0 - 32.0, "the top bar needs %d px of 1248" % need)
+	_close_sized(bs)
+
+## Advances the playback by one sixtieth of a second, the way a frame would,
+## so tween callbacks such as a blow's impact run as they do in the game.
+func _step(bs: Control) -> void:
+	bs._anim.custom_step(1.0 / 60.0)
+
+## The round and mana that the events from `start` up to the screen's
+## position show, starting from `round` and `mana`.
+func _shown_by_events(bs: Control, start: int, round: int, mana: int) -> Array:
+	for j in range(start, bs._ev_i):
+		var e: Dictionary = bs.battle.events[j]
+		if e["t"] == "round":
+			round = e["n"]
+		elif e["t"] == "spell":
+			mana -= int(Creatures.SPELLS[e["spell"]]["cost"])
+	return [round, mana]
+
+## Quick combat resolves the whole fight in the rules at once. While it plays,
+## the round label, the mana, the log strip and the turn order follow the
+## events shown so far: no later round, spent mana or Victory line before its
+## event plays. At the end they match the rules' final state and losses.
+func test_quick_combat_hud_follows_the_shown_events() -> void:
+	var data := _data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}, {"type": "hillrunner", "count": 4}],
+		[{"type": "fog_wisp", "count": 8}, {"type": "coal_sprite", "count": 4}])
+	var bs := _screen(data)
+	var round: int = bs.battle.round_no
+	var mana := int(bs.battle.hero["mana"])
+	var first_line_count: int = bs.battle.log_lines.size()
+	var saw_hit := false
+	var start: int = bs.battle.events.size()
+	bs._quick()
+	bs._quick()
+	check(bs.battle.outcome != "", "the rules finish the fight at once")
+	check(bs.battle.round_no > round, "the fight lasts more than the shown round")
+	var spells := 0
+	for e in bs.battle.events.slice(start):
+		spells += 1 if e["t"] == "spell" else 0
+	check(spells > 0, "quick combat casts a spell, so the mana check means something")
+	var frames := 0
+	while bs._playing and frames < 20000:
+		_step(bs)
+		frames += 1
+		var want := _shown_by_events(bs, start, round, mana)
+		var at := "at event %d of %d" % [bs._ev_i, bs.battle.events.size()]
+		if not bs._playing:
+			break
+		eq(bs._round_label.text, "Round %d" % want[0], "round label " + at)
+		eq(bs._mana_label.text, "Mana %d" % want[1], "mana label " + at)
+		var last: Dictionary = bs.battle.events[bs._ev_i - 1]
+		check(bs._log_seen <= int(last["log_end"]), "no future lines " + at)
+		check(not bs._log_label.text.contains("Victory!"), "no early outcome " + at)
+		if bs._log_seen > first_line_count and bs._log_label.text.contains("damage"):
+			saw_hit = true
+		check(bs._log_label.text.ends_with(bs.battle.log_lines[bs._log_seen - 1]), "the latest line is visible " + at)
+		for id in bs._shown_order(9):
+			check(bs.disp[id]["count"] > 0, "turn order lists stack %d after it fell on screen %s" % [id, at])
+		if not failures.is_empty():
+			break
+	check(not bs._playing, "playback ends")
+	check(saw_hit, "the log reports damage before Quick combat finishes")
+	eq(bs._round_label.text, "Round %d" % bs.battle.round_no, "round label at the end")
+	eq(bs._mana_label.text, "Mana %d" % int(bs.battle.hero["mana"]), "mana label at the end")
+	check(bs._log_label.text.ends_with("Victory!") or bs._log_label.text.ends_with("The army falls back."), "log strip at the end: " + bs._log_label.text)
+	var shown_losses := {}
+	for s in bs.battle.stacks:
+		eq(bs.disp[s["id"]]["count"], s["count"], "shown count of stack %d at the end" % s["id"])
+		var lost: int = s["start_count"] - bs.disp[s["id"]]["count"]
+		if lost > 0:
+			var side: Dictionary = shown_losses.get(s["side"], {})
+			side[s["type"]] = side.get(s["type"], 0) + lost
+			shown_losses[s["side"]] = side
+	eq(shown_losses.get("player", {}), bs.battle.losses("player"), "player losses on screen and in the result")
+	eq(shown_losses.get("enemy", {}), bs.battle.losses("enemy"), "enemy losses on screen and in the result")
+	_close(bs)
+
+## A stack that falls before its turn keeps its turn-order slot until the field
+## shows it fall, so the bar does not give away a coming death.
+func test_turn_order_keeps_a_stack_until_it_falls_on_screen() -> void:
+	var data := _data([{"type": "hillrunner", "count": 20}], [{"type": "fog_wisp", "count": 1}, {"type": "fog_wisp", "count": 40}])
+	data["hero"]["spells"] = []
+	var bs := _screen(data, {1: Vector2i(4, 3)})
+	var start: int = bs.battle.events.size()
+	bs._command({"t": "auto"})
+	var fell := -1
+	var acted := false
+	for j in range(start, bs.battle.events.size()):
+		var e: Dictionary = bs.battle.events[j]
+		if e["t"] == "death" and e["id"] == 1:
+			fell = j
+			break
+		acted = acted or (e["t"] == "turn" and e["id"] == 1)
+	check(fell >= 0, "the single wisp falls in this fight")
+	check(not acted, "the single wisp falls before its turn")
+	var frames := 0
+	while bs._playing and bs.disp[1]["count"] > 0 and frames < 20000:
+		check(bs._shown_order(9).has(1), "the wisp keeps its slot at event %d" % bs._ev_i)
+		_step(bs)
+		frames += 1
+	check(bs.disp[1]["count"] == 0, "the field shows the wisp fall")
+	check(not bs._shown_order(9).has(1), "the wisp leaves the turn order once it falls on screen")
+	_close(bs)
+
+## Speed changes only how long playback takes. The same fight at ×1 and ×2
+## shows the same round, mana, log strip and counts after every event, and ×2
+## plays it about 2.2 times as fast.
+func test_speed_changes_only_the_timing() -> void:
+	var sound: Node = game.get_node("/root/Sound")
+	var was_fast: bool = sound.fast_battles
+	var shown := {}
+	var took := {}
+	for fast in [false, true]:
+		sound.fast_battles = fast
+		var bs := _screen(_data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}],
+			[{"type": "fog_wisp", "count": 8}, {"type": "coal_sprite", "count": 4}]))
+		bs._command({"t": "auto"})
+		var states := []
+		var t := 0.0
+		var last := -1
+		while bs._playing and t < 600.0:
+			bs._anim.custom_step(1.0 / 120.0)
+			t += 1.0 / 120.0
+			if bs._ev_i != last:
+				last = bs._ev_i
+				var counts := []
+				for s in bs.battle.stacks:
+					counts.append(bs.disp[s["id"]]["count"])
+				states.append([bs._ev_i, bs._round_label.text, bs._mana_label.text, bs._log_label.text, counts])
+		check(not bs._playing, "playback ends at fast=%s" % fast)
+		shown[fast] = states
+		took[fast] = t
+		_close(bs)
+	sound.fast_battles = was_fast
+	eq(shown[true], shown[false], "what the screen shows at ×2 and ×1")
+	var ratio: float = took[false] / took[true]
+	check(ratio > 1.9 and ratio < 2.3, "×1 takes %.2f s and ×2 %.2f s, a ratio of %.2f" % [took[false], took[true], ratio])
+
+# --- Help after a defeat ---------------------------------------------------
+
+## A lost battle against the glade wisps. `prepare` changes the game before
+## the checkpoint, so the defeat restores its town and army.
+func _lost_screen(prepare: Callable) -> Control:
+	game.new_game("guardian", 5)
+	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["gold"] = 1500
+	prepare.call(game.state)
+	var b: Battle = game.begin_battle("glade_wisps")
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, "glade_wisps")
+	bs.size = Vector2(1280, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	b.outcome = "lose"
+	bs._show_result()
+	return bs
+
+func _find(node: Node, cls: String, text: String) -> Node:
+	if node.is_class(cls) and not node.is_queued_for_deletion() and String(node.get("text")) == text:
+		return node
+	for c in node.get_children():
+		var hit := _find(c, cls, text)
+		if hit:
+			return hit
+	return null
+
+func _texts(node: Node) -> Array:
+	var out := []
+	if node is Label:
+		out.append(node.text)
+	for c in node.get_children():
+		out += _texts(c)
+	return out
+
+func _town(state: Dictionary) -> Dictionary:
+	return {"gold": state["gold"], "army": state["army"].duplicate(true), "town": state["town"].duplicate(true)}
+
+## Ready troops: the review shows who joins and stays. Not now and Back
+## decline without a change. Send them moves the troops once.
+func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
+	var bs := _lost_screen(func(s):
+		s["town"]["garrison"] = {"quay_guard": 8}
+		s["town"]["keep"] = "quarter")
+	var before := _town(game.state)
+	var help: Button = _find(bs._result_panel, "Button", "Get help")
+	check(help != null, "the defeat panel offers help")
+	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry stays")
+	check(_find(bs._result_panel, "Button", "Back to the map") != null, "the map stays")
+	help.pressed.emit()
+	eq(_town(game.state), before, "opening the review changes nothing")
+	var shown := _texts(bs._help_panel)
+	check("These troops are ready in town. Sending them is free." in shown, "free transfer: %s" % [shown])
+	check("Join your army: 6 Quay Guards" in shown, "troops that join: %s" % [shown])
+	check("Stay in town: 2 Quay Guards" in shown, "troops that stay: %s" % [shown])
+	(_find(bs._help_panel, "Button", "Not now") as Button).pressed.emit()
+	check(bs._help_panel == null, "Not now closes the review")
+	eq(_town(game.state), before, "Not now changes nothing")
+	bs._open_help()
+	check(bs.handle_back(), "Back closes the review")
+	check(bs._help_panel == null, "the review is closed after Back")
+	eq(_town(game.state), before, "Back changes nothing")
+	check(bs.handle_back(), "Back on the result panel is handled")
+	eq(_town(game.state), before, "Back on the result panel changes nothing")
+	bs._open_help()
+	(_find(bs._help_panel, "Button", "Send them") as Button).pressed.emit()
+	eq(game.state["army"], [{"type": "quay_guard", "count": 7}], "six guards joined")
+	eq(game.state["town"]["garrison"], {"quay_guard": 2}, "two guards stay")
+	eq(game.state["gold"], 1500, "no gold spent")
+	var after := _town(game.state)
+	bs._accept_help()
+	bs._open_help()
+	eq(_town(game.state), after, "a second acceptance does nothing")
+	check(bs._help_panel == null, "help is offered once per defeat")
+	check("6 Quay Guards joined your army." in _texts(bs._result_panel), "the panel says who joined")
+	check(_find(bs._result_panel, "Button", "Get help") == null, "the help button is gone")
+	var emitted := []
+	bs.done.connect(func(r): emitted.append(r))
+	(_find(bs._result_panel, "Button", "Try again") as Button).pressed.emit()
+	eq(emitted, [{"retry": "glade_wisps"}], "Try again retries the battle")
+	_close(bs)
+
+## No ready troops: the review gives the hire, the full cost and the gold
+## left. Acceptance charges that amount above the reserve and saves.
+func test_defeat_can_hire_help_above_the_reserve_and_saves() -> void:
+	var bs := _lost_screen(func(s):
+		s["town"]["pool"] = {"quay_guard": 8}
+		s["town"]["garrison"] = {})
+	var before := _town(game.state)
+	bs._open_help()
+	var shown := _texts(bs._help_panel)
+	check("No troops are ready in town. Hester can hire some with gold above your 500 reserve." in shown, "hire reason: %s" % [shown])
+	check("Hire: 8 Quay Guards" in shown, "the hire: %s" % [shown])
+	check("Cost: 480 gold. You keep 1020." in shown, "the cost: %s" % [shown])
+	check("Join your army: 8 Quay Guards" in shown, "troops that join: %s" % [shown])
+	check("Stay in town: none" in shown, "troops that stay: %s" % [shown])
+	eq(_town(game.state), before, "the review buys nothing")
+	bs.handle_back()
+	eq(_town(game.state), before, "Back buys nothing")
+	bs._open_help()
+	var path := "user://help_after_defeat_test.json"
+	game.save_path = path
+	game.save_enabled = true
+	(_find(bs._help_panel, "Button", "Hire and send") as Button).pressed.emit()
+	game.save_enabled = false
+	eq(game.state["gold"], 1020, "charged the quoted cost")
+	eq(game.state["army"], [{"type": "quay_guard", "count": 9}], "eight guards joined")
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and int(saved.get("gold", 0)) == 1020, "the save holds the purchase")
+	game.delete_save()
+	game.save_path = game.SAVE_PATH
+	var after := _town(game.state)
+	bs._accept_help()
+	eq(_town(game.state), after, "a second acceptance charges nothing")
+	_close(bs)
+
+## Without ready troops or spare gold the panel keeps its plain choices.
+func test_defeat_without_possible_help_has_no_help_button() -> void:
+	var bs := _lost_screen(func(s):
+		s["gold"] = 520
+		s["town"]["garrison"] = {})
+	check(_find(bs._result_panel, "Button", "Get help") == null, "no help button")
+	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry")
+	check(_find(bs._result_panel, "Button", "Back to the map") != null, "back to the map")
+	_close(bs)
+
+## All six entries stay readable before the hero learns them. The pictures
+## show a preview on hover and release, while aiming costs no mana.
+func test_illustrated_book_separates_browsing_aiming_and_casting() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}]))
+	var sound := game.get_node("/root/Sound")
+	var still: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	bs._btn_spell.pressed.emit()
+	var book: Control = bs._spell_popup.find_child("Spellbook", true, false)
+	eq(book.cards.size(), 6, "every spell has an entry")
+	for label in ["Offensive", "Defensive", "Buffs", "Modifiers"]:
+		check(_find(book, "Label", label) != null, "the book has a " + label + " section")
+	for key in Creatures.SPELLS:
+		var card: Button = book.cards[key]
+		eq(card.accessibility_name, Creatures.SPELLS[key]["name"], "spell name " + key)
+		eq(card.action_mode, BaseButton.ACTION_MODE_BUTTON_RELEASE, "the player can drag off " + key)
+		check(not card.keep_pressed_outside, key + " is cancelled outside the card")
+		check(card.get_node("Illustration").spell == key, key + " has its own image")
+		eq(book._description(key).count("."), 2, key + " has two sentences")
+		eq(int(card.position.x > 600), int(key in ["ember", "starfall", "glimmer"]), key + " page")
+	check(book.cards["ward"].disabled and book.cards["ward"].accessibility_description.contains("Lamp Study"), "how to learn Ward")
+	check(book.cards["mend"].disabled and book.cards["mend"].accessibility_description.contains("full health"), "a heal cannot be wasted")
+	var bolt: Button = book.cards["ember"]
+	check(not bolt.disabled and bolt.accessibility_description.contains("26 damage"), "damage uses the current Power")
+	var image := bolt.get_node("Illustration")
+	bolt.mouse_entered.emit()
+	check(image._active and image._loop, "hover repeats the preview")
+	bolt.mouse_exited.emit()
+	check(not image._loop, "leaving lets the preview finish")
+	bolt.pressed.emit()
+	eq(bs.spell_mode, "ember", "release selects the target mode")
+	eq(bs.battle.commands.size(), 0, "choosing spends no mana")
+	var enemy: Vector2 = bs._px(bs.battle.stack_by_id(1)["pos"])
+	_tap(bs, enemy)
+	eq(bs.battle.hero["mana"], 30, "preview spends nothing")
+	_tap(bs, enemy)
+	_finish(bs)
+	eq(bs.battle.hero["mana"], 26, "one cast spends four mana")
+	check(not bs._btn_spell.disabled, "the book can be read after a cast")
+	bs._open_spells()
+	book = bs._spell_popup.find_child("Spellbook", true, false)
+	check(book.cards["ember"].disabled and book.cards["ember"].accessibility_description.contains("next round"), "no second cast")
+	check(bs.handle_back() and bs._spell_popup == null, "Back leaves the book without a command")
+	sound.reduced_motion = still
+	_close(bs)
+
+## A hero short of mana can still read every spell and see why a cast is
+## unavailable. Reading the book leaves the current order intact.
+func test_book_explains_costs_at_zero_mana() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}])
+	data["hero"]["mana"] = 0
+	var bs := _screen(data)
+	bs._open_spells()
+	var book: Control = bs._spell_popup.find_child("Spellbook", true, false)
+	for key in data["hero"]["spells"]:
+		var b: Button = book.cards[key]
+		check(b.disabled and b.accessibility_description.contains("Not enough mana"), key + " is readable and unavailable")
+	bs.handle_back()
+	check(bs._can_act() and bs.battle.commands.is_empty(), "the player retains control")
+	_close(bs)
+
+## A unit that dies to Ember Bolt remains in the log and on the field
+## until impact. Opening the log during the flight cannot spoil the result.
+func test_log_and_count_reveal_the_same_spell_hit() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 1}, {"type": "fog_wisp", "count": 8}])
+	var bs := _screen(data)
+	bs._command({"t": "spell", "spell": "ember", "target": 1})
+	bs._toggle_log()
+	check(not bs._log_text.text.contains("Ember Bolt"), "opening the log before the spell lands")
+	var frames := 0
+	while bs._playing and frames < 300:
+		_step(bs)
+		frames += 1
+		eq(bs._log_text.text.contains("Ember Bolt"), bs.disp[1]["count"] == 0, "log and casualties on frame %d" % frames)
+		if not failures.is_empty():
+			break
+	check(not bs._playing and bs._log_label.text.contains("Ember Bolt"), "the hit stays in the log")
+	_close(bs)
+
+## A player may use Quick combat once and still want time to study the
+## next battle. Only explicitly pressing Speed changes that preference.
+func test_quick_combat_keeps_the_next_battle_at_the_chosen_speed() -> void:
+	var sound := game.get_node("/root/Sound")
+	var old: bool = sound.fast_battles
+	sound.fast_battles = false
+	var data := _data([{"type": "quay_guard", "count": 15}], [{"type": "fog_wisp", "count": 2}])
+	var bs := _screen(data)
+	bs._quick()
+	bs._quick()
+	eq(bs._btn_speed.text, "Speed ×2", "this battle plays quickly")
+	_finish(bs)
+	_close(bs)
+	bs = _screen(data)
+	eq(bs._btn_speed.text, "Speed ×1", "the next battle uses the saved preference")
+	_close(bs)
+	sound.fast_battles = old
+
+## Counterattacks near the north edge leave both messages below the turn
+## order for their entire rise. The bottom row stays above the log.
+func test_top_and_bottom_hits_stay_in_the_field() -> void:
+	var data := _data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}])
+	for width in [1280, 1560, 1600]:
+		var bs := _screen_sized(data, Vector2(width, 720))
+		bs._layout()
+		bs._float(bs._px(Vector2i(1, 0)), "Strikes back", UI.DIM)
+		bs._float(bs._px(Vector2i(2, 0)), "Lucky! -14", UI.RED)
+		bs._float(bs._px(Vector2i(5, Hex.ROWS - 1)), "Defend", UI.BLUE)
+		var font := bs.get_theme_default_font()
+		for age in [0.0, 0.5, 1.099]:
+			var points := []
+			for f in bs._floaters:
+				f["t"] = age
+				var p: Vector2 = bs._floating_position(f)
+				check(p.y - font.get_ascent(32) >= 66.0 and p.y + font.get_descent(32) <= 612.0, "field baseline %s at %d" % [p, width])
+				points.append(p)
+			check(absf(points[0].y - points[1].y) >= 36, "two lines above adjacent units")
+		_close_sized(bs)

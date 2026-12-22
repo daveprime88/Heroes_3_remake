@@ -1147,6 +1147,36 @@ func test_a_needs_picture_rings_the_needed_building() -> void:
 	eq(ts.vista.focus_key, "briar", "the Briar Range is ringed in Saltmere")
 	_close()
 
+## In a closer look, a tap on the words of a "Needs the" row opens the needed
+## building's look, as a tap on its picture does. Each tap opens one look.
+func test_a_tap_on_the_needs_words_in_a_closer_look_opens_the_needed_building() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("buildings")
+	for i in range(3):
+		await game.get_tree().process_frame
+	for part in ["words", "picture"]:
+		ts.open_building("stables")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var first: Control = ts._dialog
+		var target: Control = first.find_child("Picture_briar", true, false)
+		if part == "words":
+			for n in first.find_children("*", "Label", true, false):
+				if (n as Label).text.begins_with("Needs the Briar Range"):
+					target = n
+		check(target != null, "the closer look has the %s of the needs row" % part)
+		await _tap_on(target)
+		check(ts._dialog != null and ts._dialog != first, "a tap on the %s opens a new look" % part)
+		check(_all_text(ts._dialog).contains("Briar Range") and not _all_text(ts._dialog).contains("Needs the Briar Range"),
+			"a tap on the %s opens the Briar Range look" % part)
+		eq(ts.vista.focus_key, "briar", "a tap on the %s rings the Briar Range" % part)
+		eq(ts.get_children().filter(func(n): return n is Control and String(n.get_meta("look", "")) == "CloserLook" and not n.is_queued_for_deletion()).size(),
+			1, "a tap on the %s leaves one closer look" % part)
+		ts.handle_back()
+		ts._close_dialog()
+	_close()
+
 ## A tap on a card outside its pictures and buttons rings the building in
 ## Saltmere and leaves the list where it is.
 func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:

@@ -89,3 +89,17 @@ BOTTOM LEFT: Tailwind. Seen from the side, a tiny chestnut horse and a single cl
 BOTTOM RIGHT: Glimmer. One beautiful luminous bright ice-blue silky moth with long flowing wing tails and violet eyespots viewed from above, outspread symmetrical wings centred over the flame of a single blue candle on a shadowy wooden table by a window looking onto a misty harbour at deep twilight. A delicate ring of silver motes round the moth. Brilliant cyan and deep purple.
 Enforce the geometric grid of 2 columns, 3 rows strictly. Make each wide little painting attractive and readable on its own.
 ```
+
+## Town building pictures
+
+No new painting was made for the town screen. `BUILDINGS` in the [Godot loader](../game/assets/art/art.gd) crops one 3:2 rectangle from an existing painting for each of the 12 buildings, and no two buildings share a rectangle. Nine crops come from `saltmere.png`, so most pictures match the place that the town screen rings in the panorama.
+
+Three buildings use other paintings, because the panorama has no clear subject for them:
+
+| Building | Source | Why |
+| --- | --- | --- |
+| Bell Tower | `homecoming.png`, the stone bell tower on the right | The panorama's bell sits inside the Town Hall's tower, so a crop of it repeats the Town Hall picture. |
+| Hill Stables | `homecoming.png`, the hillside cottages, with the Hillrunner from `troops.png` in front | The panorama's stables are a small house beside the windmill and show no horse. |
+| Briar Range | `harbour.png`, the misty wooded hills, with the Briar Scout from `troops.png` in front | The panorama's range is an arcade that looks like the Town Hall's cloister. |
+
+`game/ui/building_picture.gd` draws the crop and, where the table names one, the creature in front with a soft shadow. It also draws the state of the building on the picture. The gold coins for income are the gold pile from `journey.png`. The small icons for gold, strengths, morale, sight and growth are drawn in code by `game/ui/town_icon.gd`.

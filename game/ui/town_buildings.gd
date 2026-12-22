@@ -44,15 +44,9 @@ static func line(key: String, town: Dictionary) -> String:
 	return benefit(key)["line"]
 
 ## How many troops a troop building that is not built yet has ready to hire
-## as soon as it stands: one week of recruits, as the rules count a week in
-## this town. Zero for any other building.
+## as soon as it stands. The rules give the number. Zero for any other building.
 static func first_recruits(town: Dictionary, key: String) -> int:
-	var b: Dictionary = Town.BUILDINGS[key]
-	if not b.has("unit") or town["built"].has(key):
-		return 0
-	var sim := town.duplicate(true)
-	sim["built"][key] = true
-	return int(Town.weekly_growth(sim).get(b["unit"], 0))
+	return Town.recruits_when_built(town, key)
 
 ## What the building gives: {kind, value, line} and, by kind, `unit`,
 ## `spells` or `icon`. Kinds: unit, income, spells, icon.

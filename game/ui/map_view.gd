@@ -538,10 +538,12 @@ var draw_usec := 0
 func _draw() -> void:
 	var t0 := Time.get_ticks_usec()
 	var v := _view_tiles()
-	_draw_reach()
-	_draw_starfog(v)
 	_draw_bridge()
 	_draw_causeway()
+	# The reach line shows on the bridge and the causeway, where a walk can
+	# end, and stays under the starry fog.
+	_draw_reach()
+	_draw_starfog(v)
 	_draw_market()
 	_draw_buildings()
 	_draw_harbour_boats()

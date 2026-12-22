@@ -313,3 +313,28 @@ func test_morning_report_lists_the_night() -> void:
 	eq(DayChange.report(news, {"quay_guard": 8}), ["You earned 950 gold.", "New recruits wait in Saltmere: 8 Quay Guards.",
 		"Hester built the Town Hall.", "Hester hired 4 Quay Guards for the garrison."], "report")
 	eq(DayChange.report(["Day 3: +500 gold."], {}), ["You earned 500 gold."], "a quiet night")
+
+## The morning report as pictures: the gold adds up, the new recruits and
+## Hester's hires each become one group of troops, and a building becomes its
+## key and name. News with no picture stays a line.
+func test_morning_report_items() -> void:
+	const DayChange := preload("res://ui/day_change.gd")
+	var news := ["The salt mine sent 200 gold.", "Day 8: +750 gold.", "A new week. Fresh recruits wait at the dwellings.",
+		"Hester built the Town Hall. +250 gold each day.", "Hester hired 4 Quay Guards for the garrison.",
+		"Hester hired 3 Briar Scouts for the garrison.", "Something new happened."]
+	eq(DayChange.items(news, {"quay_guard": 8, "briar_scout": 6}), [
+		{"kind": "gold", "amount": 950},
+		{"kind": "recruits", "troops": {"quay_guard": 8, "briar_scout": 6}},
+		{"kind": "built", "key": "hall", "name": "Town Hall"},
+		{"kind": "hired", "troops": {"quay_guard": 4, "briar_scout": 3}},
+		{"kind": "text", "text": "Something new happened."}], "items")
+	eq(DayChange.items(["Day 3: +500 gold."], {}), [{"kind": "gold", "amount": 500}], "a quiet night")
+	check(not DayChange.has_news([{"kind": "gold", "amount": 500}]), "a night with only gold has no other news")
+	check(DayChange.has_news(DayChange.items(news, {})), "a busy night has news")
+
+## The hint line puts all of Hester's hires in one sentence, so a busy night
+## fits.
+func test_news_summary_joins_the_hires() -> void:
+	var s := Journey.news_summary(["Day 8: +500 gold.", "Hester hired 4 Quay Guards for the garrison.",
+		"Hester hired 3 Briar Scouts for the garrison.", "Hester hired 2 Hillrunners for the garrison."], 8)
+	eq(s, "Day 8  ·  +500 gold  ·  Hester hired 4 Quay Guards, 3 Briar Scouts, 2 Hillrunners.", "summary")

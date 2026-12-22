@@ -333,6 +333,10 @@ func _confirm_guard(o: Dictionary) -> void:
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
 		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
+	# The first guard panel explains Not yet, beside the button.
+	var tip: String = adventure.take_guard_hint() if is_instance_valid(adventure) else ""
+	if tip != "":
+		col.add_child(UI.label(tip, 20, UI.GOLD, true))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.
 	var h := {}

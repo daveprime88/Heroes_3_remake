@@ -26,13 +26,27 @@ const PANEL_MAX := 344.0
 const HINT := "Tap a place to see the way. Tap it again to go."
 ## One-sentence hints for a beginner. Each shows once on the hint line, after
 ## the first walk, and the save records it. HINT is the first hint of all.
+## The guard hint shows inside the panel that asks Fight or Not yet.
 const HINTS := {
-	"guard": "Your army will fight them, but you can choose Not yet to leave first.",
+	"guard": "Choose Not yet to walk away and come back later.",
 	"end_day": "You are out of moves, so tap End day to rest until morning.",
 	"town": "Saltmere has gold to spend, so tap Town to build or hire troops.",
 }
 const FRAME_GOLD := Color(0.86, 0.68, 0.36)
 const FRAME_DARK := Color(0.3, 0.19, 0.08)
+## A walk that passes this close to a candle with an unseen memory names the
+## candle once on the hint line, in tiles each way.
+const CANDLE_NOTICE := 2
+## Map taps wait this long after the change of day ends, in milliseconds.
+const TAP_GRACE_MS := 350
+## Seconds a coin takes to fly to the gold figure, and the gap between coins.
+const COIN_FLIGHT := 0.6
+const COIN_GAP := 0.07
+## The height of the row of lanterns and candles in the sidebar.
+const TRACKER_H := 32.0
+## The tallest the minimap grows. On a wide screen the look buttons take the
+## width it leaves, so the lanterns and candles fit under the army.
+const MINIMAP_MAX_H := 136.0
 
 var map: Control
 var minimap: Control
@@ -98,6 +112,23 @@ var _portrait_key := ""
 var _day_change: Control
 var _moves_shown := -1.0
 var _moves_fill: Tween
+## Three lanterns and four candle memories under the army.
+var _tracker: Control
+## The small gold dot on the Town button: something in town can be bought.
+var _town_dot: Control
+## The gold the counter last settled on, the place on screen where the next
+## gold comes from, and the coins in flight to the counter.
+var _gold_last := -1
+var _gold_from := Vector2(-1, -1)
+var _coin_layer: Control
+var _coins: Array = []
+var _coin_t := 0.0
+var _gold_before := 0
+var _gold_after := 0
+var _gold_flash := 0.0
+## True from the start of a night until the change of day shows, so the
+## night's gold waits for morning.
+var _night := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -144,6 +175,11 @@ func _ready() -> void:
 	add_child(_toast)
 
 	_build_sidebar()
+	_coin_layer = Control.new()
+	_coin_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_coin_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_coin_layer.draw.connect(_draw_coins)
+	add_child(_coin_layer)
 	resized.connect(_layout)
 	_layout()
 	Game.changed.connect(_refresh)
@@ -192,17 +228,17 @@ func _build_sidebar() -> void:
 	decor.draw.connect(func(): _draw_side_decor(decor))
 	_side.resized.connect(decor.queue_redraw)
 
-	var col := UI.vbox(6)
+	var col := UI.vbox(5)
 	_side.add_child(col)
 
 	# The minimap, with the two look buttons beside it.
 	var mrow := UI.hbox(6)
 	minimap = Minimap.new()
 	minimap.map = map
-	minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	minimap.look_requested.connect(func(px): look_at_world(px, false))
 	mrow.add_child(minimap)
 	var looks := UI.vbox(6)
+	looks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	looks.add_child(_icon_button("Hero", "hero", func(): look_at_hero()))
 	looks.add_child(_icon_button("Goal", "goal", func(): look_at_goal()))
 	mrow.add_child(looks)
@@ -270,6 +306,15 @@ func _build_sidebar() -> void:
 	_army_strip.gui_input.connect(_army_input)
 	col.add_child(_army_strip)
 
+	# The lanterns lit so far and the candle memories seen.
+	_tracker = Control.new()
+	_tracker.custom_minimum_size = Vector2(0, TRACKER_H)
+	_tracker.mouse_filter = Control.MOUSE_FILTER_STOP
+	_tracker.tooltip_text = "Lanterns lit and candle memories seen"
+	_tracker.draw.connect(_draw_tracker)
+	_tracker.gui_input.connect(_tracker_input)
+	col.add_child(_tracker)
+
 	# The journey or reinforcement action. It shows only when it applies.
 	var acol := UI.vbox(6)
 	_action_text = UI.label("", 16, UI.INK, true)
@@ -311,6 +356,21 @@ func _build_sidebar() -> void:
 		buttons.add_child(b)
 		if pair[0] == "Town":
 			_town_btn = b
+			_town_dot = Control.new()
+			_town_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_town_dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+			_town_dot.offset_left = -22
+			_town_dot.offset_right = -4
+			_town_dot.offset_top = 4
+			_town_dot.offset_bottom = 22
+			_town_dot.visible = false
+			_town_dot.draw.connect(func():
+				var c := _town_dot.size / 2.0
+				_town_dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
+				_town_dot.draw_circle(c, 7.5, FRAME_DARK, true, -1.0, true)
+				_town_dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
+				_town_dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
+			b.add_child(_town_dot)
 	_end_day_btn = UI.button("End day", _end_day)
 	_end_day_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buttons.add_child(_end_day_btn)
@@ -404,17 +464,26 @@ func _layout() -> void:
 	# The minimap keeps the world's shape in the width left by the look buttons.
 	var inner := _panel_w - 24.0
 	var mw := inner - (UI.TOUCH + 6) - 6
-	minimap.custom_minimum_size = Vector2(0, roundf((mw - 12.0) * World.HEIGHT / World.WIDTH + 12.0))
+	var mh := roundf((mw - 12.0) * World.HEIGHT / World.WIDTH + 12.0)
+	if mh > MINIMAP_MAX_H:
+		mh = MINIMAP_MAX_H
+		mw = roundf((mh - 12.0) * World.WIDTH / World.HEIGHT + 12.0)
+	minimap.custom_minimum_size = Vector2(mw, mh)
 
 # --- Refresh -------------------------------------------------------------
 
 func _process(delta: float) -> void:
 	map.set_reach_wanted(not day_changing() and not _overlay_open())
-	_glow_town()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+	_advance_coins(delta)
+	# A story choice can pay gold without a change signal, so the counter
+	# checks the treasury itself.
+	if not Game.state.is_empty() and _gold_last >= 0 and int(Game.state["gold"]) != _gold_last and not day_changing():
+		_refresh()
 	_since_side += delta
+	_glow_town(_since_side >= 0.033)
 	if _since_side < 0.033:
 		return
 	_since_side = 0.0
@@ -464,7 +533,7 @@ func _refresh() -> void:
 	var day := int(Game.state["day"])
 	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
 	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200
-	_gold.text = "%s gold" % _thousands(int(Game.state["gold"]))
+	_refresh_gold()
 	var to_week := 7 - ((day - 1) % 7)
 	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
 	_income.text = "+%s a day" % _thousands(income)
@@ -475,6 +544,8 @@ func _refresh() -> void:
 	_refresh_companions()
 	_end_day_btn.text = "Rest anyway" if _end_day_armed else "End day"
 	_update_action()
+	_town_dot.visible = Game.town_can_spend()
+	_tracker.queue_redraw()
 	minimap.queue_redraw()
 	_route_marks.queue_redraw()
 
@@ -680,6 +751,10 @@ func _rest(short: bool = false) -> String:
 	var growth := Town.weekly_growth(Game.state["town"])
 	if day_change_scale > 0.0:
 		_moves_shown = mp_before
+		_night = true
+	else:
+		# Without the change of day, the day's gold comes from Saltmere.
+		_gold_from = _screen_at(World.TOWN)
 	var news := Game.end_day()
 	day_ended.emit(news)
 	_show_day_change(news, growth, short)
@@ -700,13 +775,30 @@ func _show_day_change(news: Array, growth: Dictionary, short: bool) -> void:
 		return
 	var day := int(Game.state["day"])
 	var dc: Control = DayChange.new()
-	dc.setup(day, DayChange.report(news, growth), (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
+	dc.setup(day, DayChange.items(news, growth), (day - 1) % 7 == 0, short, Sound.reduced_motion, day_change_scale)
 	dc.morning.connect(_fill_moves)
+	dc.morning.connect(_morning_gold)
 	dc.finished.connect(_on_day_changed)
 	_day_change = dc
 	add_child(dc)
+	_night = false
 	map.set_reach_wanted(false)
 	_refresh()
+
+## Morning sends the night's gold from the report's coin to the counter.
+func _morning_gold(seconds: float) -> void:
+	if Game.state.is_empty() or _day_change == null or not is_instance_valid(_day_change):
+		return
+	var gold := int(Game.state["gold"])
+	if gold <= _gold_last:
+		return
+	var from: Vector2 = _day_change.coin_point()
+	if seconds > 0.0 and from.x >= 0.0:
+		_fly_gold(get_global_transform().affine_inverse() * from, _gold_last, gold)
+	else:
+		_gold_flash = 1.0
+	_gold_last = gold
+	_refresh_gold()
 
 ## Morning fills the Moves bar from last night's moves to full.
 func _fill_moves(seconds: float) -> void:
@@ -726,6 +818,8 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
+	# A double tap that skips the night must not walk with its second tap.
+	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
 	_refresh()
 
 ## Returns once the change of day has ended, or at once when none shows.
@@ -960,6 +1054,8 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	var met: Dictionary = {}
 	var spotted: Array = []
 	var replans := 0
+	# The first candle with an unseen memory that the walk passes close to.
+	var noticed := ""
 	while walked < route["path"].size():
 		var step: Vector2i = route["path"][walked]
 		# A route leads through a guard's tile only when the guard holds the
@@ -1000,6 +1096,8 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			map.follow_hero()
 		prev = step
 		walked += 1
+		if noticed == "":
+			noticed = candle_near(step)
 		if r == "guard":
 			stopped = "guard"
 			met = Game.guard_near(step)
@@ -1018,23 +1116,24 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			return
 		"guard":
 			journey = {}
-			var advice := "Fight now, or back away."
-			if Game.hint_shown("move") and not Game.hint_shown("guard"):
-				Game.mark_hint("guard")
-				advice = HINTS["guard"]
-			_say(summary, "Guards ahead: %s. %s" % [_lower(map.describe(met)), advice])
+			# The panel that asks Fight or Not yet carries the guard hint.
+			_say(summary, "Guards ahead: %s. Fight now, or back away." % _lower(map.describe(met)))
 			_refresh()
 			reached.emit("@battle:" + String(met["id"]), met)
 			return
 	journey = {}
 	_say(summary, HINT)
-	_offer_hint(summary)
 	_refresh()
 	# Use the object the walk was heading for once the hero stands next to it.
+	# What it opens or says replaces the hint line, so no hint is offered then.
+	var used := ""
 	if not target.is_empty() and Game.object_visible(target):
 		var d: Vector2i = target["pos"] - Game.hero_pos()
 		if absi(d.x) <= 1 and absi(d.y) <= 1:
-			_use_object(target)
+			used = _use_object(target)
+	if used == "" and not _overlay_open():
+		if not _name_candle(summary, noticed):
+			_offer_hint(summary)
 
 ## The walk stopped before the goal. The journey keeps the goal, and the map
 ## keeps showing the rest of the way. `expected` holds the guards the player
@@ -1072,17 +1171,22 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 		_say(summary, "Something stands in the way. On a new way, arrival at %s %s." % [journey["label"], when])
 	_refresh()
 
-func _use_object(obj: Dictionary) -> void:
+## Uses `obj` and returns what `Game.interact()` returned. An empty result
+## means that nothing opened and the hint line kept its text.
+func _use_object(obj: Dictionary) -> String:
 	_end_day_armed = false
+	if obj.get("type", "") == "gold":
+		_gold_from = _screen_at(obj["pos"])
 	var r := Game.interact(obj)
 	if Game.state["town"].get("auto_send", false):
 		if r == "@reinforce":
 			_call_troops("the signal post")
-			return
+			return r
 		if r == "@town":
 			_call_troops("Saltmere")
 	reached.emit(r, obj)
 	_refresh()
+	return r
 
 func _call_troops(place: String) -> void:
 	if place == "":
@@ -1115,11 +1219,14 @@ func _offer_hint(summary: String) -> void:
 	_say(summary, HINTS[key])
 
 ## After the town hint, the Town button has a gold frame and pulses until the
-## player opens the town. With reduced motion the frame holds still.
-func _glow_town() -> void:
+## player opens the town. With reduced motion the frame holds still. The pulse
+## changes only when `tick` is true, at the sidebar's 30 frames a second.
+func _glow_town(tick: bool = true) -> void:
 	if _town_btn == null or Game.state.is_empty():
 		return
 	var on := Game.hint_shown("town") and not Game.hint_shown("town_opened")
+	if on == _town_glow and not tick:
+		return
 	if on != _town_glow:
 		_town_glow = on
 		for s in ["normal", "hover", "pressed"]:
@@ -1176,3 +1283,249 @@ func _draw_route_marks() -> void:
 		_route_marks.draw_rect(r, Color(0.95, 0.88, 0.7))
 		_route_marks.draw_rect(r, FRAME_DARK, false, 1.5)
 		_route_marks.draw_string(font, r.position + Vector2(8, 16), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.27, 0.17, 0.08))
+
+# --- Candle memories -----------------------------------------------------------
+
+## The id of a candle within CANDLE_NOTICE tiles of `cell` whose memory the
+## player has not seen and that the hint line has not named, or "". The
+## candle that the goal already points at is left out.
+func candle_near(cell: Vector2i) -> String:
+	var goal: Vector2i = Game.objective()["pos"]
+	for o in Game.visible_objects():
+		if o["type"] != "candle" or Game.flag("memory_" + o["id"]) or Game.hint_shown("near_" + o["id"]):
+			continue
+		var p: Vector2i = o["pos"]
+		if p == goal or not Game.is_explored(p):
+			continue
+		if absi(p.x - cell.x) <= CANDLE_NOTICE and absi(p.y - cell.y) <= CANDLE_NOTICE:
+			return o["id"]
+	return ""
+
+## Names the candle `id` on the hint line once. Returns false when there is
+## no candle to name.
+func _name_candle(summary: String, id: String) -> bool:
+	if id == "" or Game.hint_shown("near_" + id):
+		return false
+	Game.mark_hint("near_" + id)
+	var house: String = World.FAMILIES.get(id, {}).get("house", "")
+	var where := (" on the %s steps" % house) if house != "" else ""
+	_say(summary, "A blue candle burns%s, close by. Tap it to see a memory." % where)
+	return true
+
+## The number of candle memories seen, of all the candles on the map.
+func memories_seen() -> Vector2i:
+	var seen := 0
+	var all := 0
+	for o in World.OBJECTS:
+		if o["type"] == "candle":
+			all += 1
+			if Game.flag("memory_" + o["id"]):
+				seen += 1
+	return Vector2i(seen, all)
+
+## The one-time guard hint for the panel that asks Fight or Not yet. Taking
+## it marks it as shown, so only the first panel carries it.
+func take_guard_hint() -> String:
+	if Game.state.is_empty() or Game.hint_shown("guard"):
+		return ""
+	Game.mark_hint("guard")
+	return HINTS["guard"]
+
+# --- Lanterns and candles in the sidebar -----------------------------------------
+
+## The share of the tracker's width that the lanterns take. The candles take
+## the rest.
+const TRACKER_SPLIT := 0.48
+
+func _draw_tracker() -> void:
+	if Game.state.is_empty():
+		return
+	var w := _tracker.size.x
+	var h := _tracker.size.y
+	var split := w * TRACKER_SPLIT
+	var lit := int(Game.state["lanterns"])
+	var lw := split / 3.0
+	for i in range(3):
+		_draw_lantern_icon(Vector2(lw * (i + 0.5), h / 2.0), h, i < lit)
+	_tracker.draw_line(Vector2(split, 6), Vector2(split, h - 6), Color(FRAME_GOLD, 0.35), 1.0)
+	var mem := memories_seen()
+	var cw := (w - split) / maxf(1.0, mem.y)
+	var seen := 0
+	for o in World.OBJECTS:
+		if o["type"] != "candle":
+			continue
+		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), h / 2.0), h, Game.flag("memory_" + o["id"]))
+		seen += 1
+
+## A hanging lantern `h` pixels tall, centred on `c`. A lit one glows gold.
+func _draw_lantern_icon(c: Vector2, h: float, lit: bool) -> void:
+	var s := h / 40.0
+	var glass := Color(1.0, 0.82, 0.4) if lit else Color(0.2, 0.25, 0.38)
+	var metal := FRAME_GOLD if lit else Color(0.42, 0.42, 0.48)
+	if lit:
+		for k in range(4):
+			_tracker.draw_circle(c + Vector2(0, 2) * s, (18.0 - k * 3.5) * s, Color(1.0, 0.75, 0.3, 0.07 + k * 0.05), true, -1.0, true)
+	_tracker.draw_arc(c + Vector2(0, -15) * s, 3.5 * s, PI, TAU, 10, metal, 1.6 * s, true)
+	var cap := PackedVector2Array([c + Vector2(-8, -9) * s, c + Vector2(0, -14) * s, c + Vector2(8, -9) * s])
+	_tracker.draw_colored_polygon(cap, metal)
+	var body := Rect2(c + Vector2(-6, -9) * s, Vector2(12, 17) * s)
+	_tracker.draw_rect(body, glass)
+	if lit:
+		var flame := c + Vector2(0, 1) * s
+		_tracker.draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -6) * s, flame + Vector2(3, 1) * s,
+			flame + Vector2(0, 4) * s, flame + Vector2(-3, 1) * s]), Color(1.0, 0.97, 0.8))
+	_tracker.draw_rect(body, metal, false, 1.5 * s)
+	_tracker.draw_line(c + Vector2(0, -9) * s, c + Vector2(0, 8) * s, Color(metal, 0.7), 1.0 * s)
+	_tracker.draw_rect(Rect2(c + Vector2(-8, 8) * s, Vector2(16, 4) * s), metal)
+
+## A candle `h` pixels tall, centred on `c`. A candle whose memory the player
+## saw burns with a gold flame. Another one is unlit.
+func _draw_candle_icon(c: Vector2, h: float, seen: bool) -> void:
+	var s := h / 40.0
+	if seen:
+		for k in range(3):
+			_tracker.draw_circle(c + Vector2(0, -9) * s, (12.0 - k * 3.0) * s, Color(1.0, 0.75, 0.3, 0.1 + k * 0.08), true, -1.0, true)
+	var wax := Color(0.86, 0.9, 1.0) if seen else Color(0.36, 0.42, 0.56)
+	_tracker.draw_rect(Rect2(c + Vector2(-4, -4) * s, Vector2(8, 16) * s), wax)
+	_tracker.draw_rect(Rect2(c + Vector2(-4, -4) * s, Vector2(8, 16) * s), Color(0.08, 0.06, 0.05, 0.8), false, 1.0)
+	_tracker.draw_rect(Rect2(c + Vector2(-7, 12) * s, Vector2(14, 3) * s), Color(0.55, 0.42, 0.24) if seen else Color(0.32, 0.3, 0.3))
+	_tracker.draw_line(c + Vector2(0, -4) * s, c + Vector2(0, -7) * s, Color(0.1, 0.08, 0.06), 1.2 * s)
+	if seen:
+		var f := c + Vector2(0, -11) * s
+		_tracker.draw_colored_polygon(PackedVector2Array([f + Vector2(0, -6) * s, f + Vector2(3, 1) * s,
+			f + Vector2(0, 4) * s, f + Vector2(-3, 1) * s]), Color(1.0, 0.8, 0.35))
+		_tracker.draw_circle(f + Vector2(0, 1) * s, 1.4 * s, Color(1, 0.97, 0.8), true, -1.0, true)
+
+var _tracker_press := Vector2(-1, -1)
+
+## A tap on the lanterns shows the goal. A tap on the candles counts the
+## memories seen. Neither tap ever walks.
+func _tracker_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	if event.pressed:
+		_tracker_press = event.position
+		return
+	if _tracker_press.x < 0.0 or event.position.distance_to(_tracker_press) >= 24.0:
+		return
+	_tracker_press = Vector2(-1, -1)
+	Sound.sfx("tap")
+	if event.position.x < _tracker.size.x * TRACKER_SPLIT:
+		show_goal()
+	else:
+		var mem := memories_seen()
+		_info.text = "Candle memories seen: %d of %d. Tap a blue candle on the map to see one." % [mem.x, mem.y]
+
+## Shows the goal and its way, as Goal does, but a second tap here never walks.
+func show_goal() -> void:
+	_goal_armed = false
+	look_at_goal()
+	_goal_armed = false
+	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), _info.text]
+
+# --- Gold to the counter ---------------------------------------------------------
+
+## The middle of a map tile on this screen.
+func _screen_at(cell: Vector2i) -> Vector2:
+	return map.position + map.cell_center(cell) - map.cam
+
+## The gold figure in the sidebar on this screen.
+func _gold_point() -> Vector2:
+	var r: Rect2 = _gold.get_global_rect()
+	var font := _gold.get_theme_font("font")
+	var tw := font.get_string_size(_gold.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _gold.get_theme_font_size("font_size")).x
+	return get_global_transform().affine_inverse() * (r.position + Vector2(minf(tw, r.size.x) / 2.0, r.size.y / 2.0))
+
+## Updates the gold figure. More gold than the counter showed flies in as
+## coins from where it came from. The figure counts up as the coins land.
+## During the change of day the figure waits for morning, until
+## `_morning_gold()` sends the night's gold.
+func _refresh_gold() -> void:
+	var gold := int(Game.state["gold"])
+	if _gold_last < 0:
+		_gold_last = gold
+	elif gold != _gold_last and _day_change == null and not _night:
+		if gold > _gold_last:
+			var from: Vector2 = _gold_from if _gold_from.x >= 0.0 else map.position + map.hero_px - map.cam
+			_fly_gold(from, _gold_last, gold)
+		else:
+			_coins = []
+		_gold_last = gold
+	_gold_from = Vector2(-1, -1)
+	var shown := _gold_last
+	if not _coins.is_empty():
+		var landed := 0
+		for c in _coins:
+			if _coin_t >= float(c["t0"]) + COIN_FLIGHT:
+				landed += 1
+		shown = _gold_before + (_gold_after - _gold_before) * landed / _coins.size()
+	_gold.text = "%s gold" % _thousands(shown)
+	var k := clampf(_gold_flash, 0.0, 1.0)
+	_gold.add_theme_color_override("font_color", UI.GOLD.lerp(Color(1.0, 1.0, 0.86), k))
+
+## Sends a few coins from `from` to the gold figure. With reduced motion the
+## figure changes at once and lights up for a moment.
+func _fly_gold(from: Vector2, before: int, after: int) -> void:
+	if Sound.reduced_motion or not is_inside_tree():
+		_coins = []
+		_gold_flash = 1.0
+		return
+	if not _coins.is_empty():
+		before = _gold_before
+	_coins = []
+	_coin_t = 0.0
+	_gold_before = before
+	_gold_after = after
+	var n := clampi((after - before) / 100, 3, 8)
+	var to := _gold_point()
+	for i in range(n):
+		var jitter := Vector2(sin(i * 2.4) * 16.0, cos(i * 1.7) * 10.0)
+		_coins.append({"from": from + jitter, "to": to, "t0": i * COIN_GAP})
+	move_child(_coin_layer, -1)
+	_coin_layer.queue_redraw()
+
+## True while coins fly to the counter.
+func coins_flying() -> bool:
+	return not _coins.is_empty()
+
+func _advance_coins(delta: float) -> void:
+	if _gold_flash > 0.0:
+		_gold_flash = maxf(0.0, _gold_flash - delta * 2.0)
+		if not Game.state.is_empty():
+			_refresh_gold()
+	if _coins.is_empty():
+		return
+	var before_landed := _landed()
+	_coin_t += delta
+	if _landed() > before_landed:
+		_gold_flash = 0.6
+	if _coin_t >= float(_coins.back()["t0"]) + COIN_FLIGHT:
+		_coins = []
+		_gold_flash = 1.0
+	_refresh_gold()
+	_coin_layer.queue_redraw()
+
+func _landed() -> int:
+	var n := 0
+	for c in _coins:
+		if _coin_t >= float(c["t0"]) + COIN_FLIGHT:
+			n += 1
+	return n
+
+func _draw_coins() -> void:
+	for c in _coins:
+		var k := (_coin_t - float(c["t0"])) / COIN_FLIGHT
+		if k < 0.0 or k >= 1.0:
+			continue
+		var a: Vector2 = c["from"]
+		var b: Vector2 = c["to"]
+		var e := k * k * (3.0 - 2.0 * k)
+		# Each coin rises first, then drops onto the figure.
+		var top := (a + b) / 2.0 + Vector2(0, -minf(160.0, a.distance_to(b) * 0.35))
+		var p := a.lerp(top, e).lerp(top.lerp(b, e), e)
+		var r := 9.0 + 3.0 * sin(k * PI)
+		_coin_layer.draw_circle(p + Vector2(1, 2), r, Color(0, 0, 0, 0.35), true, -1.0, true)
+		_coin_layer.draw_circle(p, r, Color(0.62, 0.42, 0.12), true, -1.0, true)
+		_coin_layer.draw_circle(p - Vector2(0, 1), r - 1.5, Color(1.0, 0.8, 0.36), true, -1.0, true)
+		_coin_layer.draw_arc(p, r * 0.6, 0, TAU, 16, Color(0.62, 0.42, 0.12), 1.5, true)
+		_coin_layer.draw_circle(p + Vector2(-r * 0.35, -r * 0.4), r * 0.2, Color(1, 0.97, 0.8), true, -1.0, true)

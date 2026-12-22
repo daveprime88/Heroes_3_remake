@@ -759,8 +759,9 @@ func test_end_day_hint_when_the_hero_is_out_of_moves() -> void:
 	eq(adv._info.text, adv.HINT, "the End day hint shows once")
 	_kill()
 
-## The first walk that meets guards says that the army will fight and that
-## the player can leave first. The next guards get the plain line.
+## The first panel that asks Fight or Not yet explains Not yet, beside the
+## button, where the dark backdrop does not dim it. The next panel has no
+## hint. The hint line under the panel names the guards both times.
 func test_guard_hint_at_the_first_guards() -> void:
 	_new_save("guardian", 42)
 	game.state["hero"]["pos"] = [8, 6]
@@ -770,18 +771,22 @@ func test_guard_hint_at_the_first_guards() -> void:
 	await _continue_game()
 	var adv: Control = main.adventure
 	await _walk_to(Vector2i(8, 3))
-	check(adv._info.text.begins_with("Guards ahead: "), "the line names the guards: " + adv._info.text)
-	check(adv._info.text.contains(adv.HINTS["guard"]), "the guard hint: " + adv._info.text)
-	check(_saved()["hints"].get("guard", false), "the save records the guard hint")
+	check(adv._info.text.begins_with("Guards ahead: ") and adv._info.text.contains("Fight now, or back away."),
+		"the line names the guards: " + adv._info.text)
 	var not_yet := _button_in(main, "Not yet")
 	check(not_yet != null, "the guard panel offers Not yet")
 	if not_yet == null:
 		return
+	var panel: Node = not_yet.get_parent().get_parent()
+	var hint_in_panel: Array = panel.find_children("*", "Label", true, false).filter(func(l): return l.text == adv.HINTS["guard"])
+	eq(hint_in_panel.size(), 1, "the guard hint is in the panel")
+	check(_saved()["hints"].get("guard", false), "the save records the guard hint")
 	not_yet.pressed.emit()
 	await _frames()
 	await _walk_to(Vector2i(7, 7))
 	await _walk_to(Vector2i(8, 3))
-	check(adv._info.text.contains("Fight now, or back away."), "the guard hint shows once: " + adv._info.text)
+	check(adv._info.text.contains("Fight now, or back away."), "the line names the guards again: " + adv._info.text)
+	eq(_labels_with(adv.HINTS["guard"]), 0, "the guard hint shows once")
 	_kill()
 
 ## A save from before hints existed loads, starts with every hint still to

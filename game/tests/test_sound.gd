@@ -6,6 +6,9 @@ extends "res://tests/test_case.gd"
 ## real time, also with the Dummy driver.
 
 const SoundScript := preload("res://autoload/sound.gd")
+const Adventure := preload("res://ui/adventure.gd")
+const BattleScreen := preload("res://ui/battle_screen.gd")
+const TownScreen := preload("res://ui/town_screen.gd")
 const TEST_SETTINGS := "user://test_sound_settings.json"
 const STEP := 1.0 / 60.0
 const SILENT := -150.0
@@ -516,18 +519,11 @@ func test_homecoming_keeps_the_reprise_under_the_painting() -> void:
 		eq(playing.get_ref(), voice.player.get_stream_playback(), "same player on the last page")
 	await _done(s)
 
-func _at(x: int, y := 10, lanterns := 0) -> Dictionary:
-	return {"hero": {"pos": [x, y]}, "lanterns": lanterns}
-
-## Makes `track` playable with another track's audio, so a test can hear an
-## area change before the new files exist. After they exist, it still works.
-func _stand_in(s: Node, track: String, audio := "town") -> void:
-	s._found[track] = true
-	s._cache[SoundScript.DIR + track + ".ogg"] = load(SoundScript.DIR + audio + ".ogg")
+func _at(x: int, y := 10, day := 1) -> Dictionary:
+	return {"hero": {"pos": [x, y]}, "day": day}
 
 ## The map, the town and the battle each pick the planned track. The map
-## follows the area of the hero, the town the lit lanterns, and the battle its
-## field.
+## follows the area of the hero, the town the day, and the battle its field.
 func test_each_mode_and_state_picks_its_track() -> void:
 	var map := {
 		"town": "map", "candle_steps": "map", "glade_wisps": "map", "lantern_market": "map", "bram": "map",
@@ -542,8 +538,12 @@ func test_each_mode_and_state_picks_its_track() -> void:
 	eq(SoundScript.track_for("map", _at(15, 3), "", 0), "map_2", "map track on the east tile of the marsh")
 	eq(SoundScript.track_for("map", _at(15, 10), "", 0), "map_2", "map track just over the bridge")
 	eq(SoundScript.track_for("map", _at(25, 10), "", 1), "map_3", "map track on the east tile of the tide road")
-	for lit in range(4):
-		eq(SoundScript.track_for("town", _at(2, 10, lit)), ["town", "town_2", "town_3", "town_3"][lit], "town track with %d lanterns" % lit)
+	var by_day := ["town", "town_2", "town_3", "town", "town_2", "town_3", "town"]
+	for day in range(1, 8):
+		eq(SoundScript.track_for("town", _at(2, 10, day)), by_day[day - 1], "town track on day %d" % day)
+	eq(SoundScript.track_for("town", {}), "town", "town track without a day")
+	# Lit lanterns do not change the town track.
+	eq(SoundScript.track_for("town", {"day": 1, "lanterns": 2}), "town", "town track on day 1 with two lanterns")
 	var fields := {"glade": "battle_2", "meadow": "battle_2", "market": "battle_3", "shore": "battle", "": "battle"}
 	for terrain in fields:
 		eq(SoundScript.track_for("battle", {}, terrain), fields[terrain], "battle track on '%s'" % terrain)
@@ -584,7 +584,6 @@ func test_border_margin_stops_a_flip_on_one_step() -> void:
 	eq(SoundScript.map_area(30, 0), 2, "a jump across both borders lands in the harbour")
 	_clean_settings()
 	var s := _sound()
-	_stand_in(s, "map_2")
 	s.music_for("map", _at(13))
 	_run_for(s, 1.0)
 	var playback: WeakRef = weakref(_voice(s, "map").player.get_stream_playback())
@@ -596,12 +595,11 @@ func test_border_margin_stops_a_flip_on_one_step() -> void:
 	eq(_voice(s, "map_2"), null, "map_2 never starts")
 	await _done(s)
 
-## Walking over the bridge crossfades from the first map track to the second.
-## Walking back crossfades again.
+## Walking over the bridge crossfades from the first map track to the second
+## over AREA_FADE seconds. Walking back crossfades again.
 func test_area_change_crossfades() -> void:
 	_clean_settings()
 	var s := _sound()
-	_stand_in(s, "map_2")
 	s.music_for("map", _at(12))
 	_run_for(s, 1.0)
 	var first = _voice(s, "map")
@@ -610,17 +608,65 @@ func test_area_change_crossfades() -> void:
 	eq(s._current, "map_2", "track one column past the river")
 	var second = _voice(s, "map_2")
 	check(second != null, "map_2 starts")
-	_run_for(s, 0.3)
-	check(first.gain > 0.0 and first.gain < 1.0, "map fades out, at %.2f after 0.3 s" % first.gain)
-	check(second.gain > 0.0 and second.gain < 1.0, "map_2 fades in, at %.2f after 0.3 s" % second.gain)
-	_run_for(s, 1.0)
+	_run_for(s, 0.8)
+	check(first.gain > 0.5 and first.gain < 1.0, "map fades out slowly, at %.2f after 0.8 s" % first.gain)
+	check(second.gain > 0.0 and second.gain < 0.5, "map_2 fades in slowly, at %.2f after 0.8 s" % second.gain)
+	_run_for(s, SoundScript.AREA_FADE)
 	eq(_playing_music(s), ["map_2"], "music players after the crossfade")
 	eq(second.gain, 1.0, "map_2 level after the crossfade")
 	check(absf(second.player.volume_db - SoundScript.MUSIC_TRIM_DB["map"]) < 0.01, "map_2 plays at the map trim")
 	s.music_for("map", _at(12))
 	eq(s._current, "map", "track back over the river")
-	_run_for(s, 1.5)
+	_run_for(s, SoundScript.AREA_FADE + 0.1)
 	eq(_playing_music(s), ["map"], "music players after walking back")
+	await _done(s)
+
+## An area change keeps the summed power of the two tunes at one track's, so
+## the level neither dips nor swells. Half way, each tune is 3 dB down.
+func test_area_change_keeps_the_power_steady() -> void:
+	_clean_settings()
+	var s := _sound()
+	var trim: float = SoundScript.MUSIC_TRIM_DB["map"]
+	s.music_for("map", _at(12))
+	_run_for(s, 1.0)
+	s.music_for("map", _at(15))
+	var worst := [0.0]
+	var power := func() -> float:
+		var sum := 0.0
+		for v in s._music:
+			if v.name != "":
+				sum += pow(db_to_linear(v.player.volume_db - trim), 2.0)
+		return sum
+	_run_for(s, SoundScript.AREA_FADE / 2.0, func(): worst[0] = maxf(worst[0], absf(power.call() - 1.0)))
+	for name in ["map", "map_2"]:
+		check(absf(_voice(s, name).player.volume_db - (trim - 3.01)) < 0.2, "%s at %.2f dB half way" % [name, _voice(s, name).player.volume_db])
+	_run_for(s, SoundScript.AREA_FADE, func(): worst[0] = maxf(worst[0], absf(power.call() - 1.0)))
+	check(worst[0] < 0.03, "summed power stays within 3%% of one track (worst %.3f)" % worst[0])
+	# A screen change after the walk fades as before, in 0.8 s.
+	s.music("town")
+	_run_for(s, SoundScript.FADE_IN + 0.05)
+	eq(_playing_music(s), ["town"], "music players 0.85 s after the town opens")
+	await _done(s)
+
+## A town screen opened during a walk keeps the town track. The walk's steps
+## ask for the map track only while a map track plays.
+func test_map_step_follows_the_area_only_on_the_map() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.map_step(_at(4))
+	eq(s._current, "", "a step before any music starts nothing")
+	s.music_for("map", _at(4))
+	s.map_step(_at(15))
+	eq(s._current, "map_2", "a step over the river changes the map track")
+	s.music_for("town", _at(15))
+	for x in [16, 17, 30]:
+		s.map_step(_at(x))
+	eq(s._current, "town", "steps under the town screen keep the town track")
+	s.music_for("map", _at(30))
+	eq(s._current, "map_3", "closing the town plays the hero's area")
+	s.music_for("battle", {}, "glade")
+	s.map_step(_at(30))
+	eq(s._current, "battle_2", "a step during a battle keeps the battle track")
 	await _done(s)
 
 ## A track whose file is missing plays the first track of its mode. When that
@@ -630,10 +676,10 @@ func test_missing_track_falls_back_to_the_first() -> void:
 	var s := _sound()
 	for track in ["map_2", "map_3", "town_2", "town_3", "battle_2", "battle_3"]:
 		s._found[track] = false
-	s.music_for("town", _at(2, 10, 0))
+	s.music_for("town", _at(2, 10, 1))
 	_run_for(s, 1.0)
 	var playback: WeakRef = weakref(_voice(s, "town").player.get_stream_playback())
-	s.music_for("town", _at(2, 10, 2))
+	s.music_for("town", _at(2, 10, 3))
 	eq(s._current, "town", "town_3 without its file plays")
 	eq(playback.get_ref(), _voice(s, "town").player.get_stream_playback(), "the town track does not restart")
 	for mode in SoundScript.TRACKS:
@@ -660,12 +706,11 @@ func test_new_tracks_use_the_trim_of_their_mode() -> void:
 func test_same_track_twice_does_not_restart() -> void:
 	_clean_settings()
 	var s := _sound()
-	_stand_in(s, "town_2")
-	s.music_for("town", _at(2, 10, 1))
+	s.music_for("town", _at(2, 10, 2))
 	_run_for(s, 1.0)
 	var town = _voice(s, "town_2")
 	var playback: WeakRef = weakref(town.player.get_stream_playback())
-	s.music_for("town", _at(2, 10, 1))
+	s.music_for("town", _at(2, 10, 2))
 	_run_for(s, 0.5)
 	eq(playback.get_ref(), town.player.get_stream_playback(), "same town playback after a second call")
 	eq(town.gain, 1.0, "town level after a second call")
@@ -698,3 +743,133 @@ func test_every_mode_track_exists_and_loops() -> void:
 			check(ResourceLoader.exists(path), "%s exists" % path)
 			if ResourceLoader.exists(path):
 				check(FileAccess.get_file_as_string(path + ".import").contains("loop=true"), "%s.import has loop=true" % path)
+
+## Returning from a town visit or a battle plays the map tune on from where it
+## stopped, so the player does not hear its opening bars again and again. The
+## town tune does the same. A battle starts its tune from the first bar.
+func test_map_and_town_tracks_play_on_from_where_they_stopped() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music_for("map", _at(4))
+	_run_for(s, 1.0)
+	await _wait(0.6)
+	s.music_for("town", _at(4))
+	_run_for(s, 1.0)
+	eq(_voice(s, "map"), null, "the map tune stops under the town")
+	var stopped: float = s._resume_at.get("map", 0.0)
+	check(stopped > 0.4, "the map tune stopped at %.2f s" % stopped)
+	await _wait(0.4)
+	s.music_for("battle", {}, "shore")
+	_run_for(s, 1.0)
+	check(s._resume_at.get("town", 0.0) > 0.2, "the town tune stopped at %.2f s" % s._resume_at.get("town", 0.0))
+	s.sfx("victory")
+	_run_for(s, 1.0)
+	eq(s._resume_at.has("battle"), false, "a battle tune keeps no place")
+	s.music_for("map", _at(4))
+	var map = _voice(s, "map")
+	var at: float = map.player.get_playback_position()
+	check(absf(at - stopped) < 0.1, "the map tune plays on from %.2f s (at %.2f s)" % [stopped, at])
+	s.music_for("battle", {}, "shore")
+	var battle = _voice(s, "battle")
+	check(battle.player.get_playback_position() < 0.1, "the next battle starts its tune from the start")
+	await _done(s)
+
+## The title music clears the places and the map area of the last game, so a
+## new or loaded game starts the same way as after a fresh app start.
+func test_title_music_forgets_the_last_game() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music_for("map", _at(4))
+	_run_for(s, 1.0)
+	s.music_for("map", _at(15))
+	_run_for(s, SoundScript.AREA_FADE + 0.1)
+	check(s._resume_at.has("map"), "the map tune's place is kept within a game")
+	eq(s._map_area, 1, "map area before the title")
+	s.music("title")
+	eq(s._map_area, -1, "map area after the title")
+	check(s._resume_at.is_empty(), "no places kept after the title")
+	s.music_for("map", _at(14))
+	eq(s._current, "map_2", "a load on the bridge plays the same track as after a fresh start")
+	await _done(s)
+
+## Each fight asks for the track of its battlefield: battle_2 in the glade and
+## the meadows, battle_3 in the market square and battle on the shore.
+func test_each_battle_asks_for_its_track() -> void:
+	var want := {
+		"glade_wisps": "battle_2", "bridge_sentries": "battle_2", "mill_drakes": "battle_2",
+		"moth_guard": "battle_2", "lantern_mill": "battle_2", "lantern_market": "battle_3",
+		"harbour_storm": "battle", "lantern_breakwater": "battle",
+	}
+	for id in want:
+		check(not World.object_by_id(id).is_empty(), "%s is on the map" % id)
+		var bs: Control = BattleScreen.new()
+		bs.setup(null, id)
+		eq(SoundScript.track_for("battle", {}, bs.terrain), want[id], "battle track for %s" % id)
+		bs.free()
+
+## The real Sound node, with its music stopped and its memory cleared.
+func _quiet_real() -> Node:
+	var real: Node = game.get_tree().root.get_node("Sound")
+	for v in real._music:
+		real._stop(v)
+	real._current = ""
+	real._map_area = -1
+	real._resume_at.clear()
+	return real
+
+func _holder() -> Control:
+	var h := Control.new()
+	h.theme = UI.theme()
+	h.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(h)
+	return h
+
+## A walk in the adventure screen changes the map track at the river. A town
+## screen that opens during a walk keeps the town track to the end of the walk.
+func test_adventure_walk_follows_the_area_and_keeps_the_town() -> void:
+	var real := _quiet_real()
+	for open_town in [false, true]:
+		game.new_game("guardian", 77)
+		game.state["pending_story"] = ""
+		game.state["companion"] = "odile"
+		game.state["done"]["bridge_sentries"] = true
+		game.set_flag("bridge_mended")
+		game.state["hero"]["mp"] = 99
+		game.state["hero"]["pos"] = [11, 10]
+		game._reveal_around(Vector2i(11, 10))
+		var h := _holder()
+		var adv: Control = Adventure.new()
+		adv.walk_step_time = 0.05
+		adv.day_change_scale = 0.0
+		h.add_child(adv)
+		await game.get_tree().process_frame
+		eq(real._current, "map", "track at the start of the walk")
+		var route: Dictionary = game.find_path(Vector2i(11, 10), Vector2i(18, 10))
+		check(route["path"].size() == 7, "a 7-step route over the bridge")
+		adv._walk(route["path"], route["costs"], {})
+		if open_town:
+			await _wait(0.12)
+			check(adv.map.walking, "the hero still walks when the town opens")
+			real.music_for("town", game.state)
+		var until := Time.get_ticks_msec() + 3000
+		while adv.map.walking and Time.get_ticks_msec() < until:
+			await game.get_tree().process_frame
+		eq(game.hero_pos(), Vector2i(18, 10), "the hero reaches the far side")
+		eq(real._current, "town" if open_town else "map_2", "track after the walk, town open: %s" % open_town)
+		h.free()
+	_quiet_real()
+
+## The town screen asks for the day's track when it opens.
+func test_town_screen_plays_the_day_track() -> void:
+	var real := _quiet_real()
+	for day in range(1, 5):
+		game.new_game("guardian", 5)
+		game.state["pending_story"] = ""
+		game.state["day"] = day
+		var h := _holder()
+		var ts: Control = TownScreen.new()
+		ts.at_town = true
+		h.add_child(ts)
+		eq(real._current, ["town", "town_2", "town_3", "town"][day - 1], "town track on day %d" % day)
+		h.free()
+	_quiet_real()

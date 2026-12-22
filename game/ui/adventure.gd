@@ -987,7 +987,7 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			stopped = r
 			break
 		Sound.sfx("step", 0.15)
-		Sound.music_for("map", Game.state)
+		Sound.map_step(Game.state)
 		if step_time > 0.0 and is_inside_tree():
 			var tw := create_tween()
 			tw.tween_property(map, "hero_px", map.cell_center(step), step_time)

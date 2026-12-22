@@ -4,6 +4,8 @@ extends Node
 ## Music loops in res://assets/audio/. Each ending plays its opening once
 ## before repeating the reprise at the offset stored in the Ogg import. The
 ## map, the town and the battle ask music_for() for one of their three tracks.
+## A map or town track that comes back plays on from where it stopped, until
+## the title music plays again.
 ## Effects: step, pickup, turn, build, lantern, melee, arrow, spell, defend,
 ## victory, defeat, level, tap (.wav).
 ##
@@ -61,6 +63,11 @@ const STING_STOPS_MUSIC := {"victory": true, "defeat": true, "level": false, "la
 
 const FADE_IN := 0.8
 const FADE_OUT := 0.6
+# A change of map area crossfades over this many seconds at equal power, so
+# the level holds steady while one area's tune gives way to the next.
+const AREA_FADE := 2.5
+# Modes whose tracks play on from where they stopped when they come back.
+const RESUME_MODES := ["map", "town"]
 const STING_STOP_FADE := 0.3
 const STING_DISMISS := 0.35
 const DUCK_GAIN := 0.35 # about -9 dB
@@ -97,6 +104,9 @@ class Voice:
 	var target := 0.0
 	var rate := 1.0 # gain change per second
 	var trim_db := 0.0
+	# true: the amplitude is sin(gain * PI / 2), so two voices whose gains sum
+	# to one keep a constant power. false: the amplitude is the gain.
+	var power := false
 
 var settings_path := SETTINGS_PATH
 
@@ -120,6 +130,8 @@ var _cache := {}
 var _current := ""
 # The map area whose track played last, or -1 before the first map visit.
 var _map_area := -1
+# Where each map and town track stopped, in seconds, by track name.
+var _resume_at := {}
 # Whether the file of each optional track exists, by track name.
 var _found := {}
 var _duck := 1.0
@@ -180,14 +192,26 @@ func _stream(name: String, ext: String) -> AudioStream:
 
 ## Crossfades to the track of `mode` ("map", "town" or "battle") that fits the
 ## game `state`. A battle passes its battlefield `terrain`. The track keeps
-## playing if it stays the same.
+## playing if it stays the same. A change of map area while a map track plays
+## takes AREA_FADE seconds.
 func music_for(mode: String, state: Dictionary, terrain := "") -> void:
 	if _released or not is_node_ready():
 		return
 	var track := track_for(mode, state, terrain, _map_area)
 	if mode == "map":
+		var on_map := _first_of_mode(_current) == "map"
 		_map_area = TRACKS["map"].find(track)
+		if on_map:
+			_crossfade(track, AREA_FADE, AREA_FADE, true)
+			return
 	music(track)
+
+## The map track for the hero's area after one step of a walk. It does nothing
+## unless a map track plays, so a town screen that opens during a walk keeps
+## the town track.
+func map_step(state: Dictionary) -> void:
+	if _first_of_mode(_current) == "map":
+		music_for("map", state)
 
 ## The track of `mode` for the game `state`. For the map, `last_area` is the
 ## area whose track played last, or -1. For a battle, `terrain` names the field.
@@ -197,7 +221,10 @@ static func track_for(mode: String, state: Dictionary, terrain := "", last_area 
 			var pos = state.get("hero", {}).get("pos", [World.START.x, World.START.y])
 			return TRACKS["map"][map_area(int(pos[0]), last_area)]
 		"town":
-			return TRACKS["town"][clampi(int(state.get("lanterns", 0)), 0, 2)]
+			# Town music changes each day: town on day 1, town_2 on day 2,
+			# town_3 on day 3, then town again. A game lasts about seven days,
+			# so each track gets two or three of them.
+			return TRACKS["town"][posmod(int(state.get("day", 1)) - 1, TRACKS["town"].size())]
 		"battle":
 			return BATTLE_TRACKS.get(terrain, TRACKS["battle"][0])
 	return mode
@@ -240,7 +267,14 @@ func _playable(name: String) -> String:
 
 ## Crossfades to a music track. Calling it with the track already playing does
 ## nothing. A mode track whose file is missing plays the mode's first track.
+## A track outside the modes, such as the title, makes the next game start its
+## map and town tracks from their beginnings.
 func music(name: String) -> void:
+	_crossfade(name, FADE_IN, FADE_OUT, false)
+
+## music() with its own fade times. With `equal_power`, the fades keep the
+## summed power of the voices steady, as a long crossfade between two tunes needs.
+func _crossfade(name: String, fade_in: float, fade_out: float, equal_power: bool) -> void:
 	# The main test runner calls into screens before this node is ready.
 	if _released or not is_node_ready():
 		return
@@ -248,6 +282,9 @@ func music(name: String) -> void:
 	if name == _current:
 		return
 	_current = name
+	if _first_of_mode(name) == "":
+		_map_area = -1
+		_resume_at.clear()
 	# A new scene: stings that still ring bow out quickly.
 	for v in _stings:
 		_fade_out(v, STING_DISMISS)
@@ -259,13 +296,25 @@ func music(name: String) -> void:
 		var s := _stream(name, "ogg")
 		if s != null:
 			incoming = _quietest(_music)
-			_start(incoming, name, s, music_trim_db(name))
+			_start(incoming, name, s, music_trim_db(name), _resume_at.get(name, 0.0))
 	for v in _music:
+		_set_power(v, equal_power)
 		if v == incoming:
-			_fade(v, 1.0, FADE_IN)
+			_fade(v, 1.0, fade_in)
 		else:
-			_fade_out(v, FADE_OUT)
+			_fade_out(v, fade_out)
 	_apply_voices()
+
+## Switches the fade curve of a voice and keeps its present level.
+func _set_power(v: Voice, on: bool) -> void:
+	if v.power == on:
+		return
+	v.gain = asin(clampf(v.gain, 0.0, 1.0)) * 2.0 / PI if on else sin(v.gain * PI / 2.0)
+	v.power = on
+
+## The amplitude of a voice, from its gain and its fade curve.
+func _amplitude(v: Voice) -> float:
+	return sin(v.gain * PI / 2.0) if v.power else v.gain
 
 func sfx(name: String, pitch_jitter := 0.0) -> void:
 	_sfx_at(name, pitch_jitter, Time.get_ticks_msec())
@@ -326,18 +375,27 @@ func _quietest(voices: Array[Voice]) -> Voice:
 			best = v
 	return best
 
-func _start(v: Voice, name: String, s: AudioStream, trim_db: float) -> void:
+## Starts `s` on voice `v`, silent, at `from` seconds into the stream.
+func _start(v: Voice, name: String, s: AudioStream, trim_db: float, from := 0.0) -> void:
+	_remember(v)
 	v.player.stop()
 	v.player.stream = s
 	v.name = name
 	v.gain = 0.0
 	v.target = 0.0
 	v.trim_db = trim_db
+	v.power = false
 	v.player.volume_db = SILENT_DB
-	v.player.play()
+	v.player.play(from)
 	v.player.stream_paused = _app_paused
 
+## Stores where a map or town track stops, so it can play on from there.
+func _remember(v: Voice) -> void:
+	if v.name != "" and v.player.playing and _first_of_mode(v.name) in RESUME_MODES:
+		_resume_at[v.name] = v.player.get_playback_position()
+
 func _stop(v: Voice) -> void:
+	_remember(v)
 	v.player.stop()
 	# Dropping the stream lets the engine free the playback now.
 	v.player.stream = null
@@ -378,9 +436,9 @@ func _advance(delta: float) -> void:
 
 func _apply_voices() -> void:
 	for v in _music:
-		v.player.volume_db = _level_db(v.gain * _duck, v.trim_db)
+		v.player.volume_db = _level_db(_amplitude(v) * _duck, v.trim_db)
 	for v in _stings:
-		v.player.volume_db = _level_db(v.gain, v.trim_db)
+		v.player.volume_db = _level_db(_amplitude(v), v.trim_db)
 
 func _level_db(gain: float, trim_db: float) -> float:
 	if gain <= 0.0001:

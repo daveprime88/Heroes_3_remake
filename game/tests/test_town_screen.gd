@@ -602,12 +602,14 @@ func test_hero_book_previews_every_spell_without_an_order() -> void:
 		for key in Creatures.SPELLS:
 			var card: Button = book.cards[key]
 			check(not card.disabled, key + " is available in the guide")
+			check(not book._description(key).contains("Tap it"), key + " describes a battle tap in the guide: " + book._description(key))
 			card.pressed.emit()
 			var picture := card.get_node("Illustration")
 			eq(picture.is_processing(), not still, key + " respects reduced motion")
 			check(card.get_global_rect().encloses(picture.get_global_rect()), key + " has a framed picture")
 			for n in card.find_children("*", "Label", false, false):
 				check(card.get_global_rect().encloses(n.get_global_rect()), key + " text fits on the page " + n.text)
+				check(n.get_line_count() <= n.get_visible_line_count(), key + " shows every line of " + n.text)
 		check(ts.handle_back(), "Back closes the guide")
 		eq(ts.page, "hero", "Back keeps the hero page open")
 		eq(game.snapshot(), saved, "browsing never changes the save")

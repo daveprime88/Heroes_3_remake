@@ -877,6 +877,23 @@ func test_a_press_on_an_army_card_reaches_the_scroll() -> void:
 			tree.root.push_input(e)
 		eq(got.size(), 1, "presses on an army card that reach the scroll")
 	sheet.free()
+
+## An army card in the hero sheet says each special ability once. The trait
+## lines explain it, so a creature with a trait shows no blurb that repeats it.
+func test_army_card_says_each_ability_once() -> void:
+	for t in ["quay_guard", "hillrunner", "bell_warden", "briar_scout"]:
+		var card: Control = load("res://ui/hero_sheet.gd")._stack_card(t, 5)
+		var texts := []
+		for l in card.find_children("*", "Label", true, false):
+			texts.append((l as Label).text)
+		var all := "\n".join(texts)
+		if Creatures.t(t)["traits"].is_empty():
+			check(all.contains(Creatures.t(t)["blurb"]), "%s: the blurb describes it: %s" % [t, all])
+		else:
+			check(not all.contains(Creatures.t(t)["blurb"]), "%s: the blurb repeats a trait line: %s" % [t, all])
+		eq(all.count("Strikes back after every melee attack"), 1 if Creatures.has_trait(t, "steadfast") else 0, "%s: lines about striking back" % t)
+		card.free()
+
 ## The hero column of the sheet holds more than the screen when the hero has
 ## a skill and a companion. Its scroll bar shows, so the player sees that the
 ## Skills below the fold can be scrolled into view.

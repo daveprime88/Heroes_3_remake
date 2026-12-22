@@ -179,6 +179,9 @@ static func _stack_card(type_key: String, count: int) -> HBoxContainer:
 	for tr in t["traits"]:
 		if TRAITS.has(tr):
 			txt.add_child(UI.label("· " + TRAITS[tr], 16, UI.BLUE, true))
-	txt.add_child(UI.label(String(t["blurb"]), 16, UI.DIM, true))
+	# A blurb names a creature's traits in short, so it shows only when no
+	# trait line says the same.
+	if t["traits"].is_empty():
+		txt.add_child(UI.label(String(t["blurb"]), 16, UI.DIM, true))
 	row.add_child(txt)
 	return row

@@ -88,7 +88,10 @@ func _description(key: String) -> String:
 		"mend": return "Restore up to %d health. Fallen troops can return if one survives." % amount
 		"ward": return "One allied stack takes 40% less damage from attacks. Lasts through next round."
 		"haste": return "Move up to 3 extra hexes for two rounds. Gain 3 speed in the next turn order."
-		"ember": return "Deal %d damage to one enemy stack. Tap it to preview the losses." % amount
+		"ember":
+			if not _battle:
+				return "Deal %d damage to one enemy stack. In battle, tap a target to see the losses first." % amount
+			return "Deal %d damage to one enemy stack. Tap it to preview the losses." % amount
 		"starfall": return "Deal %d damage to each enemy stack. See all losses before you cast." % amount
 		"glimmer": return "Mark one enemy stack. Your next attack on it ignores its defence."
 	return ""

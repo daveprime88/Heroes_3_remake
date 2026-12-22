@@ -452,7 +452,9 @@ static func hearths_page(state: Dictionary) -> Dictionary:
 	if lit.size() < cold.size():
 		text += " Your gold covers %s." % _COUNT_WORDS[lit.size()]
 	var what := "the %s %s" % [_house_list(lit), "hearth" if lit.size() == 1 else "hearths"]
-	if lit.size() == cold.size() and lit.size() > 1:
+	if lit.size() == cold.size() and lit.size() == 2:
+		what = "both hearths"
+	elif lit.size() == cold.size() and lit.size() > 2:
 		what = "all %s hearths" % _COUNT_WORDS[lit.size()]
 	return {"who": "hester", "text": text, "choices": [
 		{"text": "Light %s (%d gold, %s)" % [what, cost, _gold_left(state, cost)], "effect": "hearths:" + ",".join(lit)},

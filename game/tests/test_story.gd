@@ -284,6 +284,9 @@ func test_hester_offers_only_what_spends_gold() -> void:
 	page = World.hearths_page(game.state)
 	check(String(page["text"]).contains("Quill hearth is still cold"), "one hearth: " + String(page["text"]))
 	check(String(page["choices"][0]["text"]).begins_with("Light the Quill hearth (300 gold"), "one hearth choice")
+	game.state["homes"] = {"candle_steps": true, "candle_pell": true}
+	page = World.hearths_page(game.state)
+	check(String(page["choices"][0]["text"]).begins_with("Light both hearths (600 gold"), "two hearths: " + String(page["choices"][0]["text"]))
 
 ## The chest says what each choice gives in this save, also when it is found
 ## late: after the inn stands, or with too little experience for a level.

@@ -496,6 +496,8 @@ func show_levelup() -> void:
 # --- Town ----------------------------------------------------------------
 
 func show_town(at_town: bool, at_post: bool = false) -> void:
+	# The Town button stops glowing once the player has seen the town.
+	Game.mark_hint("town_opened")
 	if at_town:
 		# Resting in town restores mana.
 		Game.state["hero"]["mana"] = Game.stats()["max_mana"]

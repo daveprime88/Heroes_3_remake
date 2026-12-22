@@ -1,6 +1,8 @@
 extends Node
 ## Opens each story choice and the ending in set story states and saves
 ## screenshots, so a reviewer can check that text and choices fit the screen.
+## It starts with the opening: each hero's intro pages, the map after them,
+## and each hint on the map. Pass --only=opening to stop after those.
 ##
 ## It needs a window, because headless runs do not render. Run from the game
 ## folder, for example at the Pixel 6a logical size:
@@ -12,11 +14,14 @@ var out := "user://story_shots"
 var game: Node
 var main: Control
 var shot_i := 0
+var only := ""
 
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			out = arg.substr(6)
+		elif arg.begins_with("--only="):
+			only = arg.substr(7)
 	DirAccess.make_dir_recursive_absolute(out)
 	OS.low_processor_usage_mode = false
 	game = get_node("/root/Game")
@@ -68,10 +73,54 @@ func _story_page(key: String, part: String, name: String) -> void:
 	d.queue_free()
 	await get_tree().process_frame
 
+## Walks the hero to `cell` without waiting between steps.
+func _walk(cell: Vector2i) -> void:
+	var adv: Control = main.adventure
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), cell, true)
+	await adv._walk(found["path"], found["costs"], found.get("target", {}))
+	await _wait(0.3)
+
+## Each intro page for both heroes, the map that follows, and each hint.
+func _opening() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		await _scene(cls, func(): pass)
+		main.story("intro")
+		await _wait(0.2)
+		var d := _dialogue()
+		for i in d.pages.size():
+			d.index = i
+			d._show()
+			await shot("opening_%s_page%d" % [cls, i + 1])
+		d._close("")
+		await shot("opening_%s_map" % cls)
+	await _scene("guardian", func(): game.state["hero"]["mp"] = 60)
+	await _walk(Vector2i(6, 9))
+	await shot("hint_town")
+	await _scene("spellcaster", func(): pass)
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(6, 9), true)
+	game.state["hero"]["mp"] = int(found["costs"].back())
+	await _walk(Vector2i(6, 9))
+	await shot("hint_end_day")
+	await _scene("guardian", func():
+		game.state["hero"]["pos"] = [8, 6]
+		game._reveal_around(Vector2i(8, 6))
+		game.state["hero"]["mp"] = 60)
+	await _walk(Vector2i(8, 3))
+	await _wait(0.7)
+	await shot("hint_guard")
+
 func _run() -> void:
 	await _wait(0.5)
+	await _opening()
+	if only == "opening":
+		print("story shots done")
+		Sound.release_and_quit()
+		return
 	await _scene("guardian", func(): pass)
-	await _story_page("intro", "counted every family", "intro_wren")
+	await _story_page("memory_arden", "counted every family", "candle_memory_wren")
+	await _scene("spellcaster", func(): pass)
+	await _story_page("moth", "eleven years", "moth_thea")
 	main._candle("candle_steps")
 	await shot("candle_glimmer_choice")
 	_dialogue().queue_free()

@@ -84,6 +84,7 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 		"ending": "",
 		"guess": "",
 		"homes": {},
+		"hints": {},
 		"stats": {"started": Time.get_unix_time_from_system()},
 	}
 	_state_replaced()
@@ -245,7 +246,7 @@ func _read_state(file: String):
 
 ## Returns "" if the rules can run on `s`, or the first key that would stop
 ## them. Numbers may be ints or floats, because JSON keeps no integer type.
-## Saves from before guess and homes existed have neither key.
+## Saves from before guess, homes and hints existed have none of those keys.
 static func _check_state(s, in_checkpoint := false) -> String:
 	if not s is Dictionary:
 		return "the top level"
@@ -267,6 +268,8 @@ static func _check_state(s, in_checkpoint := false) -> String:
 		return "guess"
 	if s.has("homes") and not s["homes"] is Dictionary:
 		return "homes"
+	if s.has("hints") and not s["hints"] is Dictionary:
+		return "hints"
 	var hero: Dictionary = s["hero"]
 	if not hero.get("class") is String or not Progression.CLASSES.has(hero["class"]) or not hero.get("name") is String:
 		return "hero.class"
@@ -431,6 +434,50 @@ func flag(name: String) -> bool:
 
 func set_flag(name: String) -> void:
 	state["flags"][name] = true
+
+# --- Hints ---------------------------------------------------------------
+
+## True if the map has given the hint `key`. Saves from before hints existed
+## have no "hints" key, so every hint is still to come.
+func hint_shown(key: String) -> bool:
+	return state.get("hints", {}).get(key, false)
+
+## Records that the map gave the hint `key`, so it never shows again.
+func mark_hint(key: String) -> void:
+	if state.is_empty() or hint_shown(key):
+		return
+	var hints: Dictionary = state.get("hints", {})
+	hints[key] = true
+	state["hints"] = hints
+	save()
+
+## True if Saltmere can pay for a building, or for one troop waiting to be hired.
+## A purchase in town may spend the reserve, so the whole treasury counts.
+func town_can_spend() -> bool:
+	var town: Dictionary = state["town"]
+	var gold := int(state["gold"])
+	for k in Town.BUILDINGS:
+		if Town.can_build(town, k) and int(Town.BUILDINGS[k]["cost"]) <= gold:
+			return true
+	for t in town["pool"]:
+		if int(town["pool"][t]) > 0 and int(Creatures.t(t)["cost"]) <= gold:
+			return true
+	return false
+
+## True if the hero cannot pay for a step onto any open tile next to them.
+## A hero with no open tile around them is not out of moves.
+func out_of_moves() -> bool:
+	var here := hero_pos()
+	var mp := int(state["hero"]["mp"])
+	var open := false
+	for d in DIRS8:
+		var p: Vector2i = here + d
+		if not _on_map(p) or not passable(p):
+			continue
+		open = true
+		if step_cost(here, p) <= mp:
+			return false
+	return open
 
 # --- Map -----------------------------------------------------------------
 

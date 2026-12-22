@@ -58,7 +58,9 @@ func _layout() -> void:
 	_painting.size = source * maxf(size.x / source.x, size.y / source.y)
 	# Keep the two people at the right of the homecoming visible at 16:9.
 	_painting.position = (size - _painting.size) * Vector2(0.92 if _morning else 0.58, 0.5)
-	_box.offset_right = maxf(516, size.x * (0.372 if _morning else 0.42))
+	# The ending's column is as wide on the desktop as on a phone, so its
+	# longest recap still fits the height.
+	_box.offset_right = maxf(565.0 if _morning else 516.0, size.x * (0.372 if _morning else 0.42))
 	column.custom_minimum_size.x = minf(490.0, _box.offset_right - 75)
 	_lights.queue_redraw()
 

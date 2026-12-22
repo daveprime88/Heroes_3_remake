@@ -1204,3 +1204,33 @@ func test_begin_from_the_hero_choice_opens_the_intro() -> void:
 	eq(main.get_children().filter(func(c): return c.has_meta("title") or c.has_meta("closable")).size(), 0,
 		"the title and the hero choice are gone")
 	_kill()
+
+## At the desktop size, the ending column keeps a margin above and below in
+## its longest case: the beacon, Bram, all four hearths and upgrades waiting.
+func test_the_longest_ending_fits_at_the_desktop_size() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		_kill()
+		game.new_game(cls, 99)
+		game.state["pending_story"] = ""
+		game.state["lanterns"] = 3
+		game.state["ending"] = "beacon"
+		game.state["companion"] = "bram" if cls == "guardian" else "odile"
+		game.state["battles_won"] = 12
+		game.state["day"] = 14
+		game.state["homes"] = {"candle_steps": true, "candle_pell": true, "candle_morrow": true, "candle_quill": true}
+		for id in World.FAMILIES:
+			game.set_flag("memory_" + id)
+		game.state["hero"]["xp"] = 720
+		main = Main.new()
+		main.size = Vector2(1280, 720)
+		game.get_tree().root.add_child(main)
+		main.show_ending()
+		await _frames(4)
+		var page: Control = main.screen
+		page.size = Vector2(1280, 720)
+		await _frames(2)
+		var col: Control = page.column
+		var top: float = col.position.y + (col.get_parent() as Control).position.y
+		check(top >= 16.0 and top + col.size.y <= page.size.y - 16.0,
+			"%s: the ending column fits with a margin at %s: %d to %d" % [cls, page.size, int(top), int(top + col.size.y)])
+	_kill()

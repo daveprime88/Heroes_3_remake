@@ -157,9 +157,9 @@ func _run() -> void:
 	await _story_page("ferryman", "still you came as a friend", "callum_right_guess")
 	game.state["guess"] = "hester"
 	await _story_page("ferryman", "Hester would have", "callum_answers_guess")
-	for part in ["first frost", "So I asked the moths", "warm hand", "climbed up"]:
+	for part in ["first frost", "So I held out my hand", "warm hand", "climbed up"]:
 		await _story_page("ferryman", part, "callum")
-	await _story_page("lantern3_before", "Callum crossed", "breakwater_odile")
+	await _story_page("lantern3_before", "Callum carried", "breakwater_odile")
 	game.set_flag("ferryman")
 	game.state["gold"] = 700
 	await _story_page("ferryman", "still cold", "hester_hearths")
@@ -178,7 +178,7 @@ func _run() -> void:
 	game.glimmer_candle("candle_morrow")
 	await _story_page("ending", "Maisie Arden", "homecoming_ready_home")
 	game.state["guess"] = "families"
-	for part in ["come back in secret", "Bridge held", "every family I counted out", "old memories"]:
+	for part in ["no more secrets", "proper quay", "every family I counted out", "old memories"]:
 		await _story_page("ending", part, "ending_wren")
 	game.state["hero"]["xp"] = 720
 	main.show_ending()

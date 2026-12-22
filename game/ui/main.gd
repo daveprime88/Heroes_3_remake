@@ -273,9 +273,9 @@ func _choose_hero() -> void:
 	if screen is Harbour:
 		var page := screen as Harbour
 		page.column.hide()
-		choose.tree_exiting.connect(func():
-			if is_instance_valid(page):
-				page.column.show())
+		# A method, not a lambda: when Begin frees the title first, the engine
+		# drops this connection instead of calling a lambda with a freed page.
+		choose.tree_exiting.connect(page.column.show)
 	choose.set_meta("closable", true)
 	add_child(choose)
 

@@ -1024,18 +1024,34 @@ func _texts_in(node: Node, text: String) -> int:
 			n += 1
 	return n
 ## A save from before hints existed, already past the first day, still hears
-## about a candle whose memory is unseen. Recording that name keeps the
-## beginner hints shown.
+## about a candle whose memory is unseen. A walk past the candle names it on
+## the hint line. Recording that name keeps the beginner hints shown.
 func test_an_old_save_past_day_one_still_names_a_candle() -> void:
-	_new_save("guardian", 44)
+	_new_save("spellcaster", 44)
+	game.set_flag("moth")
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.state["guess"] = "callum"
+	game.set_flag("memory_candle_pell")
+	game.state["hero"]["pos"] = [31, 5]
+	game.state["hero"]["mp"] = 60
+	for cell in [Vector2i(31, 5), Vector2i(31, 8)]:
+		game._reveal_around(cell)
 	game.state.erase("hints")
 	game.state["day"] = 5
 	game.save()
-	check(not game.hint_shown("near_arden"), "the candle name is still to come")
+	check(not game.hint_shown("near_candle_morrow"), "the candle name is still to come")
 	check(game.hint_shown("town"), "the town hint counts as shown")
-	game.mark_hint("near_arden")
-	check(game.hint_shown("near_arden"), "the candle name is recorded")
-	var hints: Dictionary = _saved()["hints"]
+	await _continue_game()
+	var adv: Control = main.adventure
+	check(adv != null and _dialogue() == null, "the old save opens the map with no scene")
+	if adv == null:
+		return
+	await _walk_to(Vector2i(31, 8))
+	eq(game.hero_pos(), Vector2i(31, 8), "the walk reaches its end")
+	check(adv._info.text.contains("Morrow steps"), "the hint line names the candle: " + adv._info.text)
+	check(game.hint_shown("near_candle_morrow"), "the candle name is recorded")
+	var hints: Dictionary = _saved().get("hints", {})
 	for k in game.BEGINNER_HINTS:
 		check(hints.get(k, false), "the save keeps the %s hint as shown" % k)
 	check(game.hint_shown("town") and game.hint_shown("guard"), "the beginner hints stay shown")
@@ -1171,4 +1187,56 @@ func test_the_ledger_scene_ends_with_the_compass_toast() -> void:
 		return
 	await _finish(d, "guess_callum")
 	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast")
+	_kill()
+
+## Begin on the hero choice replaces the title with the map and the intro.
+## The title and the hero choice close in the same frame. Closing them in that
+## order logs no engine error, which the test runner would report.
+func test_begin_from_the_hero_choice_opens_the_intro() -> void:
+	await _fresh_main()
+	main.show_title()
+	await _frames()
+	main._choose_hero()
+	await _frames()
+	var begin := _button_in(main, "Begin as")
+	check(begin != null, "the hero choice offers Begin")
+	if begin == null:
+		return
+	begin.pressed.emit()
+	await _frames(4)
+	check(main.adventure != null and is_instance_valid(main.adventure), "Begin opens the map")
+	var d := _dialogue()
+	check(d != null and _read(d).contains("all three harbour lanterns went dark"), "Begin opens the intro")
+	eq(main.get_children().filter(func(c): return c.has_meta("title") or c.has_meta("closable")).size(), 0,
+		"the title and the hero choice are gone")
+	_kill()
+
+## At the desktop size, the ending column keeps a margin above and below in
+## its longest case: the beacon, Bram, all four hearths and upgrades waiting.
+func test_the_longest_ending_fits_at_the_desktop_size() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		_kill()
+		game.new_game(cls, 99)
+		game.state["pending_story"] = ""
+		game.state["lanterns"] = 3
+		game.state["ending"] = "beacon"
+		game.state["companion"] = "bram" if cls == "guardian" else "odile"
+		game.state["battles_won"] = 12
+		game.state["day"] = 14
+		game.state["homes"] = {"candle_steps": true, "candle_pell": true, "candle_morrow": true, "candle_quill": true}
+		for id in World.FAMILIES:
+			game.set_flag("memory_" + id)
+		game.state["hero"]["xp"] = 720
+		main = Main.new()
+		main.size = Vector2(1280, 720)
+		game.get_tree().root.add_child(main)
+		main.show_ending()
+		await _frames(4)
+		var page: Control = main.screen
+		page.size = Vector2(1280, 720)
+		await _frames(2)
+		var col: Control = page.column
+		var top: float = col.position.y + (col.get_parent() as Control).position.y
+		check(top >= 16.0 and top + col.size.y <= page.size.y - 16.0,
+			"%s: the ending column fits with a margin at %s: %d to %d" % [cls, page.size, int(top), int(top + col.size.y)])
 	_kill()

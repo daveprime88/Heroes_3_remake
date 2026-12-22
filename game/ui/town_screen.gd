@@ -832,13 +832,14 @@ func _missing_gold(n: int) -> Control:
 ## Calls `cb` on a tap: a press and a release close together, both on the
 ## control and on the screen. A swipe that starts here scrolls the page and
 ## calls nothing. A tap that a picture inside already answered with a look
-## calls nothing either.
+## calls nothing either: that look replaced the dialog that holds `c`, or
+## opened over the page.
 func _tappable(c: Control, cb: Callable) -> void:
 	c.mouse_filter = Control.MOUSE_FILTER_PASS
 	var tap := Tap.new()
 	_taps.append(tap)
 	c.gui_input.connect(func(e: InputEvent):
-		if tap.feed(e) and _dialog == null:
+		if tap.feed(e) and (_dialog == null or _dialog.is_ancestor_of(c)):
 			cb.call())
 
 ## Highlights a building in the painting and on its card, and scrolls its

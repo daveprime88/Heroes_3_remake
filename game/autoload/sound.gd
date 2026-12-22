@@ -104,9 +104,13 @@ class Voice:
 	var target := 0.0
 	var rate := 1.0 # gain change per second
 	var trim_db := 0.0
-	# true: the amplitude is sin(gain * PI / 2), so two voices whose gains sum
-	# to one keep a constant power. false: the amplitude is the gain.
+	# true: the amplitude is scale * sin(gain * PI / 2), so two voices whose
+	# gains sum to one keep a constant power. false: the amplitude is the gain.
 	var power := false
+	# With `power`, the share of the outgoing power that this voice carries.
+	# An area crossfade that starts during another fades every outgoing voice
+	# on one curve, so their summed power is that of one voice.
+	var scale := 1.0
 
 var settings_path := SETTINGS_PATH
 
@@ -285,12 +289,14 @@ func _crossfade(name: String, fade_in: float, fade_out: float, equal_power: bool
 	if _first_of_mode(name) == "":
 		_map_area = -1
 		_resume_at.clear()
-	# A new scene: stings that still ring bow out quickly.
-	for v in _stings:
-		_fade_out(v, STING_DISMISS)
+	# A new scene: stings that still ring bow out quickly. A walk into the
+	# next map area is no new scene.
+	if not equal_power:
+		for v in _stings:
+			_fade_out(v, STING_DISMISS)
 	var incoming: Voice = null
 	for v in _music:
-		if v.name == name and v.player.playing:
+		if v.name == name and _sounding(v):
 			incoming = v # still fading out, so it fades back in from its level
 	if incoming == null:
 		var s := _stream(name, "ogg")
@@ -299,22 +305,39 @@ func _crossfade(name: String, fade_in: float, fade_out: float, equal_power: bool
 			_start(incoming, name, s, music_trim_db(name), _resume_at.get(name, 0.0))
 	for v in _music:
 		_set_power(v, equal_power)
+	# With equal power, the outgoing voices fade out together on the curve
+	# that mirrors the incoming voice, so their summed power falls as the
+	# incoming power rises, also when an earlier crossfade still runs.
+	var left := 1.0 - incoming.gain if equal_power and incoming != null else 1.0
+	var mirror := sin(left * PI / 2.0)
+	for v in _music:
 		if v == incoming:
 			_fade(v, 1.0, fade_in)
+		elif equal_power and v.name != "" and mirror > 0.001:
+			v.scale = _amplitude(v) / mirror
+			v.gain = left
+			_fade(v, 0.0, fade_out)
 		else:
 			_fade_out(v, fade_out)
 	_apply_voices()
 
-## Switches the fade curve of a voice and keeps its present level.
+## True if the voice holds a track, also while the app is paused.
+func _sounding(v: Voice) -> bool:
+	return v.name != "" and (v.player.playing or v.player.stream_paused)
+
+## Switches the fade curve of a voice and keeps its present level. The whole
+## level moves into the gain, and the scale goes back to one.
 func _set_power(v: Voice, on: bool) -> void:
-	if v.power == on:
+	if v.power == on and v.scale == 1.0:
 		return
-	v.gain = asin(clampf(v.gain, 0.0, 1.0)) * 2.0 / PI if on else sin(v.gain * PI / 2.0)
+	var amp := clampf(_amplitude(v), 0.0, 1.0)
+	v.gain = asin(amp) * 2.0 / PI if on else amp
 	v.power = on
+	v.scale = 1.0
 
 ## The amplitude of a voice, from its gain and its fade curve.
 func _amplitude(v: Voice) -> float:
-	return sin(v.gain * PI / 2.0) if v.power else v.gain
+	return v.scale * sin(v.gain * PI / 2.0) if v.power else v.gain
 
 func sfx(name: String, pitch_jitter := 0.0) -> void:
 	_sfx_at(name, pitch_jitter, Time.get_ticks_msec())
@@ -371,7 +394,7 @@ func _quietest(voices: Array[Voice]) -> Voice:
 	for v in voices:
 		if v.name == "":
 			return v
-		if v.gain < best.gain:
+		if _amplitude(v) < _amplitude(best):
 			best = v
 	return best
 
@@ -385,13 +408,14 @@ func _start(v: Voice, name: String, s: AudioStream, trim_db: float, from := 0.0)
 	v.target = 0.0
 	v.trim_db = trim_db
 	v.power = false
+	v.scale = 1.0
 	v.player.volume_db = SILENT_DB
 	v.player.play(from)
 	v.player.stream_paused = _app_paused
 
 ## Stores where a map or town track stops, so it can play on from there.
 func _remember(v: Voice) -> void:
-	if v.name != "" and v.player.playing and _first_of_mode(v.name) in RESUME_MODES:
+	if _sounding(v) and _first_of_mode(v.name) in RESUME_MODES:
 		_resume_at[v.name] = v.player.get_playback_position()
 
 func _stop(v: Voice) -> void:
@@ -402,6 +426,7 @@ func _stop(v: Voice) -> void:
 	v.name = ""
 	v.gain = 0.0
 	v.target = 0.0
+	v.scale = 1.0
 
 func _fade(v: Voice, target: float, seconds: float) -> void:
 	v.target = target

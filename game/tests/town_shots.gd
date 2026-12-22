@@ -1,0 +1,138 @@
+extends Node
+## Renders the town screen in set states and saves screenshots, so a reviewer
+## can check the painting, the panel and the restored lights without playing.
+##
+## It needs a window, because headless runs do not render. Run from the game
+## folder at each landscape size, for example:
+##   Godot --path . --resolution 1600x720 --audio-driver Dummy \
+##     --rendering-method gl_compatibility --script res://tests/town_shots_main.gd \
+##     -- --out=/tmp/town_shots
+## Add --still to render with reduced motion. Add --inset=left,top,right,bottom
+## to shrink the screen the way Android safe margins do. It never writes a save.
+
+const TownScreen := preload("res://ui/town_screen.gd")
+
+var out := "user://town_shots"
+var game: Node
+var holder: Control
+var ts: Control
+var tag := ""
+var inset := Vector4.ZERO
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--out="):
+			out = arg.substr(6)
+		if arg.begins_with("--inset="):
+			var p := arg.substr(8).split(",")
+			inset = Vector4(float(p[0]), float(p[1]), float(p[2]), float(p[3]))
+		if arg == "--still":
+			get_node("/root/Sound").reduced_motion = true
+	DirAccess.make_dir_recursive_absolute(out)
+	OS.low_processor_usage_mode = false
+	game = get_node("/root/Game")
+	game.save_enabled = false
+	game.save_path = "user://town_shots_save.json"
+	var vs := get_viewport().get_visible_rect().size
+	tag = "%dx%d" % [int(vs.x - inset.x - inset.z), int(vs.y - inset.y - inset.w)]
+	if inset != Vector4.ZERO:
+		tag += "_inset"
+
+	_run.call_deferred()
+
+func _open(at_town: bool, at_post: bool, setup: Callable) -> void:
+	if ts:
+		ts.queue_free()
+		await get_tree().process_frame
+	game.new_game("guardian", 1234)
+	game.state["pending_story"] = ""
+	setup.call()
+	ts = TownScreen.new()
+	ts.at_town = at_town
+	ts.at_post = at_post
+	holder.add_child(ts)
+
+func shot(name: String, wait: float = 1.2) -> void:
+	await get_tree().create_timer(wait).timeout
+	await RenderingServer.frame_post_draw
+	var img := get_tree().root.get_texture().get_image()
+	var path := "%s/%s_%s.png" % [out, tag, name]
+	img.save_png(path)
+	print("shot ", path, " ", img.get_size())
+
+## Day one: nothing restored but the barracks.
+func _start() -> void:
+	game.state["gold"] = 1500
+
+## The end of the adventure: every lantern, building and family home.
+func _restored() -> void:
+	game.state["day"] = 24
+	game.state["town"]["last_day"] = 24
+	game.state["gold"] = 4200
+	game.state["lanterns"] = 3
+	game.state["mines"] = 1
+	for k in Town.BUILDINGS:
+		Town.restore(game.state["town"], k)
+	game.state["homes"] = {"candle_steps": true, "candle_pell": true, "candle_quill": true, "candle_morrow": true}
+	game.state["town"]["garrison"] = {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}
+	game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
+	game.state["hero"]["xp"] = 500
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "leadership"], "pick": "attack"},
+		{"level": 3, "offers": ["spell:haste", "fortune"], "pick": "spell:haste"},
+		{"level": 4, "offers": ["power", "defense"], "pick": "power"},
+		{"level": 5, "offers": ["spell:starfall", "knowledge"], "pick": "spell:starfall"}]
+	game.state["hero"]["artifacts"] = ["compass"]
+
+## Midway: the first lantern lit, a few buildings and one home.
+func _midway() -> void:
+	game.state["day"] = 9
+	game.state["town"]["last_day"] = 9
+	game.state["gold"] = 1200
+	game.state["lanterns"] = 1
+	for k in ["hall", "market", "inn"]:
+		Town.restore(game.state["town"], k)
+	game.state["homes"] = {"candle_steps": true}
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+
+func _run() -> void:
+	holder = Control.new()
+	holder.theme = UI.theme()
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.offset_left = inset.x
+	holder.offset_top = inset.y
+	holder.offset_right = -inset.z
+	holder.offset_bottom = -inset.w
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	add_child(holder)
+
+	await _open(false, false, _start)
+	await shot("01_start_steward", 2.0)
+	ts.show_page("buildings")
+	ts.focus_building("inn")
+	await shot("02_start_buildings")
+	game.state["gold"] = 1200
+	ts.request_build("inn")
+	await shot("03_reserve_question", 0.6)
+	ts.handle_back()
+
+	await _open(true, false, _midway)
+	await shot("04_midway_steward", 2.0)
+
+	await _open(true, false, _restored)
+	await shot("05_restored_steward", 2.0)
+	ts.show_page("troops")
+	await shot("06_restored_troops")
+	ts._scroll.scroll_vertical = 100000
+	await shot("06b_restored_troops_send", 0.5)
+	ts.show_page("hero")
+	await shot("07_restored_hero")
+	ts._scroll.scroll_vertical = 1100
+	await shot("07b_restored_spellbook", 0.5)
+	ts.show_page("buildings")
+	await shot("08_restored_buildings")
+	print("town shots done")
+	Sound.release_and_quit()

@@ -183,8 +183,7 @@ func _run() -> void:
 	await press("Town")
 	await _wait(0.6)
 	await shot("town_steward")
-	var tabs: TabContainer = main.find_children("*", "TabContainer", true, false)[0]
-	tabs.current_tab = 1
+	await press("Buildings")
 	await _wait(0.3)
 	await shot("town_buildings")
 	await press("Back to the map")
@@ -194,4 +193,4 @@ func _run() -> void:
 	await shot("journal")
 	print("playtest notes: ", notes)
 	print("playtest done")
-	get_tree().quit()
+	Sound.release_and_quit()

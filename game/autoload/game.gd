@@ -92,7 +92,7 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 	state["hero"]["mana"] = s["max_mana"]
 	state["hero"]["mp"] = s["max_mp"]
 	_reveal_around(World.START)
-	add_journal("The harbour lanterns went dark a month ago. Someone leaves a blue candle on a different empty doorstep each morning.")
+	add_journal("The harbour lanterns went dark a month ago. Blue candles stand on four houses left empty by the great flood. The newest is on the Arden steps.")
 	_fresh_slot = save_path
 	save()
 	changed.emit()
@@ -877,7 +877,7 @@ func objective() -> Dictionary:
 	if not flag("moth"):
 		if not state["done"].has("candle_steps"):
 			return {"text": "Look at the blue candle on the Arden steps, north of the road.", "pos": Vector2i(6, 7)}
-		return {"text": "Follow the wax prints north to the starry glade.", "pos": Vector2i(9, 1)}
+		return {"text": "Small wax prints lead north from the steps. Follow them to the starry glade.", "pos": Vector2i(9, 1)}
 	if int(state["lanterns"]) < 1:
 		return {"text": "Take the old market road south through the thinning fog. Light the market lantern.", "pos": Vector2i(10, 19)}
 	if state["companion"] == "":
@@ -889,6 +889,10 @@ func objective() -> Dictionary:
 			return {"text": "Follow Odile across the marsh path, north-east of the town.", "pos": Vector2i(14, 3)}
 		return {"text": "Reach the mill in the north-east and light the second lantern.", "pos": Vector2i(21, 2)}
 	if not flag("ferryman"):
+		# The ledger asks who leaves the candles, so the goal names nobody until
+		# the player answers.
+		if String(state.get("guess", "")) == "":
+			return {"text": "Cross the tide road to the harbour.", "pos": Vector2i(32, 15)}
 		return {"text": "Cross the tide road to the harbour. Find Old Callum at his boat.", "pos": Vector2i(32, 15)}
 	return {"text": "Defend the moths at the end of the breakwater. Light the last lantern.", "pos": Vector2i(35, 6)}
 

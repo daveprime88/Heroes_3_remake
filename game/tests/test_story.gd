@@ -39,7 +39,8 @@ func _main_path(cls: String, comp: String, guess := "") -> String:
 func test_each_hero_has_own_lines() -> void:
 	var wren := _main_path("guardian", "bram")
 	check(wren.contains("counted every family onto Callum's ferry"), "Mote's scene gives Wren's ferry count")
-	check(wren.contains("I've waited ever since to count them home"), "Wren waits to count them home")
+	check(wren.contains("Those flames lit the quay on the flood night"), "Wren answers Mote about the flames")
+	check(not wren.contains("count them home"), "Wren does not tell of a homecoming before Callum")
 	check(wren.contains("my tally"), "Wren knows the ledger")
 	check(wren.contains("counted home"), "Wren's ending closes the count")
 	check(not wren.contains("eleven years"), "Wren never gets Thea's lines")
@@ -129,7 +130,9 @@ func test_every_clue_comes_before_it_is_needed() -> void:
 		["left empty by the great flood, eight years ago", "Eight years I kept that list"],
 		["four houses", "four candles"],
 		["blames Old Callum", "Who do you think leaves the candles?"],
-		["somebody asked my sisters and me to carry the lantern flames out to sea", "So I asked the moths"],
+		["somebody asked my sisters and me to carry the lantern flames out to sea", "asked the moths to carry"],
+		["their hand was warm", "So I held out my hand"],
+		["sailing home from the far shore", "the boats come home"],
 		["their hand was warm", "Yours is the warm hand"],
 		["the candles are mine", "Eight years I kept that list"],
 		["storm spirits brought a fog", "Storm spirits wheel over the moths"],
@@ -146,7 +149,9 @@ func test_every_clue_comes_before_it_is_needed() -> void:
 	for cls in ["guardian", "spellcaster"]:
 		for comp in ["bram", "odile"]:
 			var txt := _main_path(cls, comp)
-			for pair in common + (wren if cls == "guardian" else thea):
+			var with_comp := [["I told no one", "Callum should have asked for help"]] if comp == "bram" \
+				else [["I told no one", "Callum carried that secret alone"]]
+			for pair in common + with_comp + (wren if cls == "guardian" else thea):
 				var at := txt.find(pair[0])
 				var need := txt.find(pair[1])
 				check(need >= 0, "%s with %s meets '%s'" % [cls, comp, pair[1]])
@@ -210,7 +215,9 @@ func test_bram_and_beacon_story_path() -> void:
 		all += _texts(World.pages(k, game.state))
 	var ending := World.ending_pages(game.state)
 	all += _texts(ending)
-	check(all.contains("bram: Bridge held"), "Bram at the mill and the ending")
+	check(all.contains("bram: The bridge held"), "Bram at the mill")
+	check(all.contains("bram: Next I'll build a proper quay"), "Bram at the ending")
+	check(not all.contains("Bridge held"), "Bram says once that the bridge held")
 	check(all.contains("bram: Somebody kept this dry"), "Bram at the ledger")
 	check(all.contains("bram: Callum should have asked for help"), "Bram about Callum at the breakwater")
 	check(not all.contains("odile:"), "Odile stays in town")
@@ -231,7 +238,7 @@ func test_odile_and_flotilla_story_path() -> void:
 	check(all.contains("odile: Wet boots, as promised"), "Odile at the mill")
 	check(all.contains("Step where I step"), "Odile at the marsh")
 	check(all.contains("odile: The ink on the last page"), "Odile at the ledger")
-	check(all.contains("odile: Callum crossed the marsh"), "Odile about Callum at the breakwater")
+	check(all.contains("odile: Callum carried that secret alone"), "Odile about Callum at the breakwater")
 	check(ending.contains("odile: The marsh path will need a lantern"), "Odile at the ending")
 	check(ending.contains("scatter over the water"), "flotilla pages")
 	check(not (all + ending).contains("bram:"), "Bram stays in town")
@@ -539,3 +546,46 @@ func test_old_saves_without_hints_skip_hints_after_the_first_day() -> void:
 			eq(game.hint_shown(k), c[2], "the %s hint on day %d with %d lanterns" % [k, c[0], c[1]])
 		game.mark_hint("town")
 		eq(game.state.has("hints"), not c[2], "a hint is recorded on day %d with %d lanterns" % [c[0], c[1]])
+
+## The first journal line tells what the intro tells: the candles stand on
+## the four houses that the flood left empty, and the newest is on the Arden
+## steps. It does not say that a candle moves each morning.
+func test_the_first_journal_line_agrees_with_the_intro() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		game.new_game(cls, 52)
+		var first := String(game.state["journal"][0])
+		for part in ["lanterns went dark a month ago", "four houses left empty by the great flood", "Arden steps"]:
+			check(first.contains(part), "%s: the first journal line gives '%s': %s" % [cls, part, first])
+		for cut in ["each morning", "Each morning", "different"]:
+			check(not first.contains(cut), "%s: the first journal line leaves out '%s'" % [cls, cut])
+
+## Callum thanks the hero at the ending after every guess. Only Mote heard the
+## guess, so no ending line says that Hester knows about it.
+func test_callum_thanks_the_hero_after_every_guess() -> void:
+	for guess in ["", "callum", "hester", "families"]:
+		game.new_game("spellcaster", 53)
+		game.state["guess"] = guess
+		var line := ""
+		for p in World.pages("ending_common", game.state):
+			if p.has("guess"):
+				line = String(p["text"])
+		check(line.contains("Thank you"), "Callum thanks the hero after the '%s' guess: %s" % [guess, line])
+		if guess == "hester":
+			check(not line.contains("guessed") and not line.contains("laughs"), "Hester never hears the guess: " + line)
+
+## While the ledger asks who leaves the candles, the goal does not name Old
+## Callum. After the guess, it names him.
+func test_the_goal_keeps_the_ledger_question_open() -> void:
+	game.new_game("guardian", 54)
+	game.set_flag("moth")
+	game.state["lanterns"] = 2
+	game.state["companion"] = "bram"
+	game.set_flag("bridge_mended")
+	game.state["guess"] = ""
+	var before: String = game.objective()["text"]
+	check(not before.contains("Callum") and not before.contains("ferryman"), "the goal before the guess: " + before)
+	check(before.contains("harbour"), "the goal before the guess leads to the harbour: " + before)
+	for guess in ["callum", "hester", "families"]:
+		game.apply_effect("guess_" + guess)
+		check(String(game.objective()["text"]).contains("Old Callum"), "the goal after the '%s' guess names Old Callum" % guess)
+	eq(game.objective()["pos"], Vector2i(32, 15), "the goal points at Callum's boat")

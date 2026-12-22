@@ -10,6 +10,8 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `map.ogg` | 87.4 s, loops | "Roads in the Starry Fog". G major, 6/8. A walking tune on clarinet, an E minor fog section for oboe, then the tune on violins. |
 | `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4. Horn over a pizzicato waltz, a D minor duet for oboe and clarinet, then violins and flute. Mid-register, to leave room for interface sounds. |
 | `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, a heroic F major turn, a rising build and a full statement. |
+| `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a choir and string swell onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horn. Then the homecoming reprise loops. |
+| `flotilla.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "A Hundred Little Lights". D major, 66 bpm. An open fifth in the dark, then the moth flutter on celesta, flute, glockenspiel and harp, rising and spreading, and a boat's song on clarinet. Then the homecoming reprise loops. |
 | `victory.wav` | 8.0 s | Brass fanfare on the motif, ending on a held D major chord. |
 | `defeat.wav` | 8.5 s | The motif falls in D minor on horn and settles on a low D. |
 | `level.wav` | 3.6 s | Harp rise, the motif on glockenspiel, warm horn chord. |
@@ -24,7 +26,13 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `step.wav` | 0.3 s | A soft heel and toe on packed earth. |
 | `tap.wav` | 0.2 s | A small wooden tick for buttons. |
 
-Each asset has a Godot `.import` file. The music imports with `loop=true` and `loop_offset=0.0`. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
+Each asset has a Godot `.import` file. The music imports with `loop=true`. The four scene tracks loop from `loop_offset=0.0`. The two endings loop from `loop_offset=21.977347`, the start of bar 7, so their openings play once. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
+
+## The endings
+
+The player chooses one of two endings after the third lantern. Its track plays under the closing conversation, about 30 to 60 seconds, and then under the final painting for as long as the player stays. Each ending has its own six-bar opening, in `pieces/beacon.py` or `pieces/flotilla.py`. Both then play the same 16-bar homecoming reprise from `pieces/homecoming.py`, and only the reprise loops. The reprise is the lantern theme, shared between flute and cellos, with a dawn climax on violins and a celesta flutter that leads back to its start.
+
+The opening and the loop are mixed separately, and `engine.join_opening` joins them. The loop's reverb tail folds onto bar 7. The opening's last 0.6 s crossfades into a copy of the loop's last 0.6 s. The first pass therefore reaches bar 7 through the same audio as every repeat, so the loop start sounds the same both times. This only works because each opening ends on D major, the chord that also ends the loop.
 
 ## The lantern motif
 
@@ -36,6 +44,7 @@ One motif ties the score together. In D major it is D A B, a rising fifth and th
 | Map | Recast in 6/8 in G: G D E, then D C# D B. |
 | Town | Recast as a waltz in F: F C D, then C B C A. |
 | Battle | In D minor: D A B flat, then A G# A F E. Its heroic section plays the original theme in F major. The build section climbs through the motif's first three notes on each chord. |
+| Endings | The beacon's bells ring D and then A, the motif's rising fifth, and its horn plays D A B. The flotilla's moths are the flutter, A G# A F# and D C# D B. The shared reprise plays the full theme in D, the first half on flute and the second half on cellos. |
 | Effects | The victory fanfare rises through it, defeat sinks through it in the minor, and level, lantern, spell and pickup quote fragments. |
 
 The `E/D`, `A/G` and `G/F` chords (a major chord one step above the bass) carry the same lydian colour in the harmony.
@@ -65,9 +74,9 @@ The soundfont and the toolchain stay outside the repository.
    (cd tools/score && $PY -B render.py --out ../../game/assets/audio)
    ```
 
-   To audition one asset, render it to another folder: `$PY -B render.py --out /tmp/audition battle step`.
+   To audition one asset, render it to another folder: `$PY -B render.py --out /tmp/audition battle step`. To print each music file's loop start in seconds, run `$PY -B render.py --loop-offsets`.
 
-3. Import a copy in a scratch Godot project, check playback and copy the `.import` files back.
+3. Import a copy in a scratch Godot project, check playback and copy the `.import` files back. The script reads each ending's `loop_offset` from `render.py --loop-offsets`. Set `PY` if the toolchain's Python is not at its default path.
 
    ```sh
    tools/score/godot/import_and_check.sh
@@ -89,7 +98,8 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `notation.py` | Melody text such as `D4:1.5 A4:.5 B4:2`, chord symbols and voice leading. It checks bar lengths. |
 | `engine.py` | One MIDI file per part, rendered dry by FluidSynth. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
 | `pieces/common.py` | The theme, orchestra seating and accompaniment patterns. |
-| `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four tracks. Each docstring gives the form bar by bar. |
+| `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
+| `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
 | `effects.py`, `synth.py` | The effects: orchestral stings and synthesised foley. |
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
 | `godot/` | The isolated import and the headless playback check. |
@@ -98,14 +108,17 @@ Three techniques do most of the work against a mechanical sound. First, the sust
 
 ## Levels
 
-The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town) and -17 (battle). Every true peak is at or below -1 dBTP. Effects are set by role: frequent sounds peak low (tap -12 dBFS, step -11, turn -9) and occasional ones higher (melee -3, victory -15 LUFS). Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
+The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). In each ending, the opening is quieter than the loop: -19.7 and -18.1 LUFS for the beacon, and -21.2 and -17.8 LUFS for the flotilla. Every true peak is at or below -1 dBTP. Effects are set by role: frequent sounds peak low (tap -12 dBFS, step -11, turn -9) and occasional ones higher (melee -3, victory -15 LUFS). Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
+
+The scene tracks use Vorbis quality 0.6, about 160 kbps. The endings use quality 0.5, about 139 kbps, so the pair stays under 3 MiB (2.66 MiB). Quality 0.5 keeps the full band to 20 kHz. Its waveform signal-to-noise ratio against the master is 27 dB, 2 dB below quality 0.6.
 
 ## Verification and gaps
 
-The tests check length, loop length against the score, clipping, true peak, loudness, the loop seam, dynamic range, effect start and end, import settings and instrument ranges. The Godot script checks that each file imports, that music plays across its loop point with sound, and that effects stop by themselves.
+The tests check length, loop length against the score, clipping, true peak, loudness, the loop seam, dynamic range, effect start and end, import settings and instrument ranges. For the endings, they also check the seam at the loop start, the first pass into bar 7, each `loop_offset` against the score, and that each opening ends on the loop's last chord. The Godot script checks that each file imports, that music plays across its loop point with sound, that each ending wraps to its loop start, and that effects stop by themselves.
 
 Nobody has listened to these files yet. The composer agent cannot hear audio and judged the result from the score, measurements and spectrograms. Listen on the phones before release, and check in particular:
 
 - the balance of plucked and struck instruments (harp, celesta, pizzicato), set from measured stem loudness;
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;
-- the loudness of effects against music at the game's default volumes (music 0.7, effects 0.8).
+- the loudness of effects against music at the game's default volumes (music 0.7, effects 0.8);
+- the ending openings on a phone speaker, in particular the beam swell in the beacon's bar 3 and the quiet first bar of the flotilla.

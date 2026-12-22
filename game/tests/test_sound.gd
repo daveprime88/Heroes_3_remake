@@ -416,3 +416,22 @@ func test_release_frees_every_playback_quickly() -> void:
 	check(s._all_players().all(func(p): return not p.playing), "no sound starts after release()")
 	print("       release() freed %d playbacks in %d ms" % [refs.size(), ms])
 	await _done(s)
+
+## Continuing to the final painting keeps the same playback, so the opening
+## fanfare plays once and the quieter passage loops while the player lingers.
+func test_homecoming_keeps_the_reprise_under_the_painting() -> void:
+	_clean_settings()
+	var s := _sound()
+	for track in ["beacon", "flotilla"]:
+		s.music(track)
+		_run_for(s, 1.0)
+		var voice = _voice(s, track)
+		check(voice != null, track + " playing")
+		if voice == null:
+			continue
+		var stream: AudioStreamOggVorbis = voice.player.stream
+		check(stream.loop and absf(stream.loop_offset - 21.977347) < 0.001, "repeat from the first bar of the reprise")
+		var playing: WeakRef = weakref(voice.player.get_stream_playback())
+		s.music(track)
+		eq(playing.get_ref(), voice.player.get_stream_playback(), "same player on the last page")
+	await _done(s)

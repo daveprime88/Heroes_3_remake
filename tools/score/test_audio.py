@@ -26,8 +26,8 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
 import engine  # noqa: E402
-from notation import Chord, chord, pitch, seq, voice  # noqa: E402
-from render import EFFECTS, MUSIC  # noqa: E402
+from notation import Chord, chord, chord_at, pitch, seq, voice  # noqa: E402
+from render import EFFECTS, ENDINGS, MUSIC  # noqa: E402
 
 AUDIO = HERE.parent.parent / "game" / "assets" / "audio"
 
@@ -41,12 +41,26 @@ RANGES = {
     "horns": ("B1", "F5"), "trumpets": ("F#3", "D6"), "trombones": ("E2", "F5"),
     "harp": ("C1", "G7"), "celesta": ("C4", "C8"), "glock": ("G5", "C8"),
     "pizz": ("C1", "C7"), "timpani": ("D2", "A3"), "choir": ("E3", "A5"),
+    "bells": ("C4", "F5"), "bells_far": ("C4", "F5"),
 }
+# Unpitched parts that play on a melodic channel, so ``Part.drum`` is false.
+UNPITCHED = {"bass_drum"}
+
+# Every looping track: the four scene tracks and the two endings.
+LOOPS = MUSIC + ENDINGS
 
 
 def read(name: str) -> tuple[np.ndarray, int]:
     x, sr = sf.read(AUDIO / name, dtype="float64", always_2d=True)
     return x, sr
+
+
+def build(name: str) -> engine.Piece:
+    return importlib.import_module(f"pieces.{name}").build()
+
+
+def rms_db(y: np.ndarray) -> float:
+    return 20 * math.log10(math.sqrt(float((y ** 2).mean())))
 
 
 class MusicFiles(unittest.TestCase):
@@ -57,10 +71,10 @@ class MusicFiles(unittest.TestCase):
         A Vorbis file that decodes to a different length than the score would
         shift the loop point and click or stutter on every repeat.
         """
-        for name in MUSIC:
+        for name in LOOPS:
             with self.subTest(name):
                 x, sr = read(f"{name}.ogg")
-                piece = importlib.import_module(f"pieces.{name}").build()
+                piece = build(name)
                 expected = int(round(piece.seconds(piece.beats) * engine.SR))
                 self.assertEqual(sr, engine.SR)
                 self.assertEqual(x.shape[1], 2)
@@ -73,7 +87,7 @@ class MusicFiles(unittest.TestCase):
         The shared loudness lets the game crossfade between tracks without a
         jump in level, and it leaves room for the effects on top.
         """
-        for name in MUSIC:
+        for name in LOOPS:
             with self.subTest(name):
                 x, _ = read(f"{name}.ogg")
                 self.assertEqual(int((np.abs(x) >= 0.999).sum()), 0)
@@ -81,24 +95,45 @@ class MusicFiles(unittest.TestCase):
                 self.assertTrue(-20.0 <= engine.loudness(x) <= -16.0)
 
     def test_loop_seam_is_no_larger_than_an_ordinary_step(self):
-        """The jump from the last sample to the first is smaller than a normal step in the music.
+        """The jump from the last sample to the loop start is smaller than a normal step in the music.
 
-        The test also requires the level 0.4 s either side of the seam to
-        match within 3 dB, so the loop point does not stand out.
+        The loop start is the first sample for the scene tracks, and the
+        start of bar 7 for the endings. The test also requires the level
+        0.4 s either side of the seam to match within 3 dB, so the loop
+        point does not stand out.
         """
-        for name in MUSIC:
+        for name in LOOPS:
             with self.subTest(name):
                 x, sr = read(f"{name}.ogg")
+                start = engine.loop_start_frame(build(name))
                 steps = np.abs(np.diff(x, axis=0)).max(axis=1)
-                jump = np.abs(x[0] - x[-1]).max()
+                jump = np.abs(x[start] - x[-1]).max()
                 self.assertLess(jump, np.percentile(steps, 99.9))
                 w = int(0.4 * sr)
-                rms = lambda y: math.sqrt(float((y ** 2).mean()))  # noqa: E731
-                self.assertLess(abs(20 * math.log10(rms(x[:w]) / rms(x[-w:]))), 3.0)
+                self.assertLess(abs(rms_db(x[start:start + w]) - rms_db(x[-w:])), 3.0)
+
+    def test_ending_reaches_its_loop_start_as_a_repeat_does(self):
+        """On the first pass, each ending arrives at its loop start through the same sound as a repeat.
+
+        ``engine.join_opening`` crossfades the end of the opening into a copy
+        of the loop's last 0.6 s, so the 10 ms before the loop start must
+        match the file's last 10 ms. The difference must be at least 12 dB
+        below the signal. Vorbis noise alone sits near -27 dB, and unrelated
+        music gives a difference near 0 dB or above. The level 0.4 s before
+        the loop start must also be within 3 dB of the level after it.
+        """
+        for name in ENDINGS:
+            with self.subTest(name):
+                x, sr = read(f"{name}.ogg")
+                start = engine.loop_start_frame(build(name))
+                n = int(0.01 * sr)
+                self.assertLess(rms_db(x[start - n:start] - x[-n:]) - rms_db(x[-n:]), -12.0)
+                w = int(0.4 * sr)
+                self.assertLess(abs(rms_db(x[start - w:start]) - rms_db(x[start:start + w])), 3.0)
 
     def test_tracks_have_audible_dynamics(self):
         """Short-term loudness varies by at least 6 dB across each track, so no track is a flat drone."""
-        for name in MUSIC:
+        for name in LOOPS:
             with self.subTest(name):
                 x, sr = read(f"{name}.ogg")
                 hop = 3 * sr
@@ -148,18 +183,22 @@ class ImportSettings(unittest.TestCase):
         return cp
 
     def test_music_imports_loop_and_effects_do_not(self):
-        """Every asset has a Godot .import file. Music loops from the start, and effects never loop.
+        """Every asset has a Godot .import file. Music loops from its loop start, and effects never loop.
 
-        The .import files come from tools/score/godot/import_and_check.sh,
-        which imports a copy at the same res://assets/audio/ path.
+        The scene tracks loop from 0 s. Each ending loops from the start of
+        bar 7, and its ``loop_offset`` must match the score to 1 µs, or the
+        repeat lands off the beat. The .import files come from
+        tools/score/godot/import_and_check.sh, which imports a copy at the
+        same res://assets/audio/ path.
         """
-        for name in MUSIC:
+        for name in LOOPS:
             with self.subTest(name):
                 cp = self.parse(AUDIO / f"{name}.ogg.import")
                 self.assertEqual(cp["remap"]["importer"], '"oggvorbisstr"')
                 self.assertEqual(cp["deps"]["source_file"], f'"res://assets/audio/{name}.ogg"')
                 self.assertEqual(cp["params"]["loop"], "true")
-                self.assertEqual(float(cp["params"]["loop_offset"]), 0.0)
+                offset = engine.loop_start_frame(build(name)) / engine.SR
+                self.assertAlmostEqual(float(cp["params"]["loop_offset"]), offset, delta=1e-6)
         for name in EFFECTS:
             with self.subTest(name):
                 cp = self.parse(AUDIO / f"{name}.wav.import")
@@ -191,16 +230,38 @@ class Score(unittest.TestCase):
         self.assertIn(pitch("B0") % 12, {p % 12 for p in v})
 
     def test_every_part_stays_in_its_instrument_range(self):
-        """Every note of every music part lies in the playable range of its instrument."""
-        for name in MUSIC:
-            piece = importlib.import_module(f"pieces.{name}").build()
+        """Every note of every pitched music part lies in the playable range of its instrument.
+
+        A pitched part without an entry in RANGES fails, so a new instrument
+        cannot skip the check.
+        """
+        for name in LOOPS:
+            piece = build(name)
             for part in piece.parts:
-                if part.name not in RANGES:
+                if part.drum or part.name in UNPITCHED:
                     continue
+                self.assertIn(part.name, RANGES, f"{name} has no range for {part.name}")
                 lo, hi = (pitch(n) for n in RANGES[part.name])
                 for n in part.notes:
                     with self.subTest(piece=name, part=part.name, beat=n.t):
                         self.assertTrue(lo <= n.p <= hi, f"MIDI {n.p} outside {RANGES[part.name]}")
+
+    def test_each_ending_opens_once_then_loops_from_bar_7(self):
+        """Each ending loops from bar 7, and its opening ends on the chord that ends the loop.
+
+        ``engine.join_opening`` drops the opening's own reverb tail and lets
+        the loop's folded tail ring under bar 7 instead. That tail is the
+        loop's last chord, so it only fits if the opening ends on the same
+        chord.
+        """
+        for name in ENDINGS:
+            with self.subTest(name):
+                piece = build(name)
+                self.assertEqual(piece.loop_start, 6 * 4)
+                last_of_opening = chord_at(piece.chords, piece.loop_start - 0.5)
+                last_of_loop = chord_at(piece.chords, piece.beats - 0.5)
+                self.assertEqual((last_of_opening.pcs, last_of_opening.bass),
+                                 (last_of_loop.pcs, last_of_loop.bass))
 
 
 if __name__ == "__main__":

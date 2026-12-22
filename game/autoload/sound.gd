@@ -1,9 +1,8 @@
 extends Node
 ## Music and sound effects, with separate volume settings.
 ##
-## Files live in res://assets/audio/. Each one is optional: a missing file is
-## skipped silently, so the game runs before the score is finished.
-## Music: title, map, town, battle (.ogg, looped).
+## Music loops in res://assets/audio/. Each ending plays its opening once
+## before repeating the reprise at the offset stored in the Ogg import.
 ## Effects: step, pickup, turn, build, lantern, melee, arrow, spell, defend,
 ## victory, defeat, level, tap (.wav).
 ##
@@ -16,13 +15,18 @@ extends Node
 ## `Sound.release_and_quit()`, or the engine reports leaked playbacks.
 
 const SETTINGS_PATH := "user://settings.json"
+const DEFAULT_MUSIC := 0.7
+const DEFAULT_EFFECTS := 0.8
 const DIR := "res://assets/audio/"
 const MUSIC_BUS := "Music"
 const EFFECTS_BUS := "Effects"
 
 # Trims from the measured masters (tools/score/analyse.py). Each track lands
 # near -20 LUFS before the slider. Battle stays 0.5 dB hotter.
-const MUSIC_TRIM_DB := {"title": -2.0, "map": -1.5, "town": -1.0, "battle": -2.5}
+const MUSIC_TRIM_DB := {
+	"title": -2.0, "map": -1.5, "town": -1.0, "battle": -2.5,
+	"beacon": -1.5, "flotilla": -1.5,
+}
 # Effects sit 3 dB under their masters, to leave headroom over the score.
 const EFFECT_TRIM_DB := -3.0
 # Stings land near -20 LUFS, level with the music they replace or duck.
@@ -56,11 +60,11 @@ class Voice:
 
 var settings_path := SETTINGS_PATH
 
-var music_volume := 0.7:
+var music_volume := DEFAULT_MUSIC:
 	set(v):
 		music_volume = _unit(v, music_volume)
 		_apply_buses()
-var sfx_volume := 0.8:
+var sfx_volume := DEFAULT_EFFECTS:
 	set(v):
 		sfx_volume = _unit(v, sfx_volume)
 		_apply_buses()
@@ -123,6 +127,8 @@ func _stream(name: String, ext: String) -> AudioStream:
 	var s: AudioStream = null
 	if ResourceLoader.exists(path):
 		s = load(path)
+	if s == null:
+		push_warning("Audio file unavailable: " + path)
 	if s is AudioStreamOggVorbis:
 		s.loop = true
 	_cache[path] = s

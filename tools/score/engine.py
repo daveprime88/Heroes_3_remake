@@ -19,7 +19,7 @@ import os
 import random
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import mido
@@ -86,6 +86,7 @@ class Piece:
     beats: float                  # length of the musical content in beats
     parts: list[Part]
     loop: bool = True
+    loop_start: float = 0.0       # beat where each repeat starts; the bars before it play once
     tail: float = 6.0             # seconds rendered after the end for releases and reverb
     rt60: float = 2.4             # reverb decay time in seconds
     wet: float = 0.32             # reverb return level
@@ -301,17 +302,19 @@ def mix(piece: Piece, workers: int = 6) -> tuple[np.ndarray, dict[str, np.ndarra
 
 # --- Mastering --------------------------------------------------------------
 
-def fold_loop(x: np.ndarray, loop_len: int) -> np.ndarray:
-    """Add everything past the loop end back onto the start.
+def fold_loop(x: np.ndarray, loop_len: int, loop_start: int = 0) -> np.ndarray:
+    """Add everything past the loop end back onto the loop start.
 
-    Releases and reverb from the last bar then sound under the first bar, so
-    the loop repeats without a gap or a cut-off tail.
+    Releases and reverb from the last bar then sound under the first bar of
+    the repeat, so the loop repeats without a gap or a cut-off tail. The
+    samples before ``loop_start`` play once and receive nothing.
     """
     out = x[:loop_len].copy()
+    period = loop_len - loop_start
     rest = x[loop_len:]
     while len(rest):
-        k = min(len(rest), loop_len)
-        out[:k] += rest[:k]
+        k = min(len(rest), period)
+        out[loop_start:loop_start + k] += rest[:k]
         rest = rest[k:]
     return out
 
@@ -349,7 +352,43 @@ def master(x: np.ndarray, lufs: float, ceiling_db: float, wrap: bool) -> np.ndar
     return x
 
 
+def loop_start_frame(piece: Piece) -> int:
+    """The sample where a looping player jumps back to. Godot calls it ``loop_offset``."""
+    return int(round(piece.seconds(piece.loop_start) * SR))
+
+
+def join_opening(piece: Piece, xfade_s: float = 0.6) -> np.ndarray:
+    """Render a piece whose opening plays once before a loop.
+
+    A looping player reaches the loop start from two places: from the end
+    of the opening on the first pass, and from the loop end on every repeat.
+    Both pass through the same samples, so the notes before the loop start
+    and the notes from it on are mixed separately. The loop gets its own
+    tail folded onto its start. The opening's last ``xfade_s`` seconds
+    crossfade into a copy of the loop's last ``xfade_s`` seconds, so the
+    first pass arrives at the loop start exactly as a repeat does. The
+    opening's own tail is dropped, and the loop's folded tail stands in for
+    it, so the opening must end on the same chord as the loop.
+    """
+    def only(keep) -> np.ndarray:
+        parts = [replace(p, notes=[n for n in p.notes if keep(n.t)]) for p in piece.parts]
+        return mix(replace(piece, parts=parts))[0]
+
+    start = loop_start_frame(piece)
+    end = int(round(piece.seconds(piece.beats) * SR))
+    opening = only(lambda t: t < piece.loop_start)
+    loop = only(lambda t: t >= piece.loop_start)
+    out = fold_loop(loop, end, start)
+    out[:start] += opening[:start]
+    w = int(xfade_s * SR)
+    r = np.linspace(0.0, 1.0, w)[:, None] * (math.pi / 2)
+    out[start - w:start] += opening[start - w:start] * (np.cos(r) - 1) + out[end - w:end] * np.sin(r)
+    return out
+
+
 def render_piece(piece: Piece) -> np.ndarray:
+    if piece.loop and piece.loop_start:
+        return master(join_opening(piece), piece.lufs, piece.ceiling_db, wrap=False)
     full, _ = mix(piece)
     if piece.loop:
         loop_len = int(round(piece.seconds(piece.beats) * SR))

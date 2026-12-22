@@ -28,7 +28,7 @@ FLUTTER = "A5:.25 G#5:.25 A5:.25 F#5:.25"
 def _make(kw: dict, name: str, program: int, **defaults) -> Part:
     """Build a part from seating defaults; keyword arguments override them."""
     kw = dict(kw)
-    return Part(name, kw.pop("program", program), **{**defaults, **kw})
+    return Part(kw.pop("name", name), kw.pop("program", program), **{**defaults, **kw})
 
 
 # Gains bring each preset to a common level. MuseScore_General renders
@@ -115,6 +115,12 @@ def pizz(**kw) -> Part:
 
 def timpani(**kw) -> Part:
     return _make(kw, "timpani", 47, pan=0.05, gain_db=11, reverb=0.5, vel=(35, 110), hp=35, lp=5000)
+
+
+def bells(**kw) -> Part:
+    """Tubular bells, far back. Give a second bell its own ``name`` and ``pan``."""
+    return _make(kw, "bells", 14, pan=-0.35, gain_db=12, reverb=0.65, vel=(30, 90), hp=180,
+                 lp=6000)
 
 
 def choir(**kw) -> Part:

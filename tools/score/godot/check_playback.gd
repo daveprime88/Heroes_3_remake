@@ -2,13 +2,16 @@ extends SceneTree
 ## Plays every imported sound through Godot's dummy audio driver and checks it.
 ##
 ## Music must import as looping Ogg Vorbis, last at least 60 s, make sound
-## and keep playing past its end (the position wraps to the start). Effects
-## must import as non-looping WAV, make sound and stop by themselves.
+## and keep playing past its end. The position wraps to the start, or for an
+## ending to its loop_offset at bar 7. Effects must import as non-looping
+## WAV, make sound and stop by themselves.
 ## Exits with status 1 if a check fails. Run it headless, in a scratch
 ## project made by import_and_check.sh, not in the game checkout.
 
 const DIR := "res://assets/audio/"
 const MUSIC := ["title", "map", "town", "battle"]
+## Endings play an opening once, then loop from a later point.
+const ENDINGS := ["beacon", "flotilla"]
 const EFFECTS := ["step", "pickup", "turn", "build", "lantern", "melee", "arrow", "spell",
 	"defend", "victory", "defeat", "level", "tap"]
 
@@ -42,7 +45,7 @@ func _run() -> void:
 	root.add_child(player)
 	await process_frame
 
-	for name in MUSIC:
+	for name in MUSIC + ENDINGS:
 		var stream: AudioStream = load(DIR + name + ".ogg")
 		_check(stream is AudioStreamOggVorbis, "%s.ogg imports as AudioStreamOggVorbis" % name)
 		if not stream is AudioStreamOggVorbis:
@@ -50,12 +53,18 @@ func _run() -> void:
 		_check(stream.loop, "%s.ogg has looping on" % name)
 		var length := stream.get_length()
 		_check(length >= 60.0, "%s.ogg lasts %.2f s" % [name, length])
+		var offset: float = stream.loop_offset
+		if name in ENDINGS:
+			_check(offset > 0.0 and offset < length - 30.0,
+				"%s.ogg loops from %.3f s, after its opening" % [name, offset])
+		else:
+			_check(offset == 0.0, "%s.ogg loops from the start" % name)
 		player.stream = stream
 		player.play(length - 1.0)
 		capture.clear_buffer()
 		await create_timer(2.0).timeout
 		var position := player.get_playback_position()
-		_check(player.playing and position < 1.5,
+		_check(player.playing and position >= offset and position < offset + 1.5,
 			"%s.ogg plays across its loop point (position %.2f s after 2 s from 1 s before the end)" % [name, position])
 		var rms := _captured_rms()
 		_check(rms > 0.002, "%s.ogg makes sound across the loop point (RMS %.4f)" % [name, rms])

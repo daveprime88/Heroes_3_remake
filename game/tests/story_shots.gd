@@ -81,8 +81,13 @@ func _walk(cell: Vector2i) -> void:
 	await adv._walk(found["path"], found["costs"], found.get("target", {}))
 	await _wait(0.3)
 
-## Each intro page for both heroes, the map that follows, and each hint.
+## The title, each intro page for both heroes, the map that follows, and each
+## hint.
 func _opening() -> void:
+	main = load("res://ui/main.gd").new()
+	get_tree().root.add_child(main)
+	await _wait(0.6)
+	await shot("title")
 	for cls in ["guardian", "spellcaster"]:
 		await _scene(cls, func(): pass)
 		main.story("intro")
@@ -95,20 +100,24 @@ func _opening() -> void:
 		d._close("")
 		await shot("opening_%s_map" % cls)
 	await _scene("guardian", func(): game.state["hero"]["mp"] = 60)
-	await _walk(Vector2i(6, 9))
-	await shot("hint_town")
+	await _walk(World.object_by_id("candle_steps")["pos"])
+	await shot("candle_question_no_hint_yet")
+	_dialogue()._close("")
+	await _wait(0.3)
+	await shot("hint_town_after_leave_it")
 	await _scene("spellcaster", func(): pass)
 	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(6, 9), true)
 	game.state["hero"]["mp"] = int(found["costs"].back())
 	await _walk(Vector2i(6, 9))
-	await shot("hint_end_day")
+	await _wait(0.3)
+	await shot("hint_end_day_glow")
 	await _scene("guardian", func():
 		game.state["hero"]["pos"] = [8, 6]
 		game._reveal_around(Vector2i(8, 6))
 		game.state["hero"]["mp"] = 60)
 	await _walk(Vector2i(8, 3))
 	await _wait(0.7)
-	await shot("hint_guard")
+	await shot("guard_panel_with_hint")
 
 func _run() -> void:
 	await _wait(0.5)
@@ -118,7 +127,9 @@ func _run() -> void:
 		Sound.release_and_quit()
 		return
 	await _scene("guardian", func(): pass)
-	await _story_page("memory_arden", "counted every family", "candle_memory_wren")
+	await _story_page("memory_arden", "Maisie Arden", "candle_memory_wren")
+	for part in ["I am Mote", "their hand was warm", "counted every family", "opened the old market road"]:
+		await _story_page("moth", part, "moth_wren")
 	await _scene("spellcaster", func(): pass)
 	await _story_page("moth", "eleven years", "moth_thea")
 	main._candle("candle_steps")
@@ -138,10 +149,17 @@ func _run() -> void:
 	await _scene("spellcaster", func():
 		game.state["companion"] = "odile"
 		game.state["lanterns"] = 2)
-	await _story_page("lantern2_after", "Who do you think", "ledger_guess")
+	for part in ["tide road", "ledger", "four families", "fresh", "Who do you think"]:
+		await _story_page("lantern2_after", part, "ledger")
+	main.adventure.toast("Found the Tide Compass: %s" % Progression.ARTIFACTS["compass"]["text"])
+	await shot("compass_toast")
+	game.state["guess"] = "callum"
+	await _story_page("ferryman", "still you came as a friend", "callum_right_guess")
 	game.state["guess"] = "hester"
-	await _story_page("ferryman", "Hester?", "callum_answers_guess")
-	await _story_page("ferryman", "warm hand", "mote_remembers")
+	await _story_page("ferryman", "Hester would have", "callum_answers_guess")
+	for part in ["first frost", "So I asked the moths", "warm hand", "climbed up"]:
+		await _story_page("ferryman", part, "callum")
+	await _story_page("lantern3_before", "Callum crossed", "breakwater_odile")
 	game.set_flag("ferryman")
 	game.state["gold"] = 700
 	await _story_page("ferryman", "still cold", "hester_hearths")
@@ -159,7 +177,9 @@ func _run() -> void:
 	game.ready_home("candle_steps")
 	game.glimmer_candle("candle_morrow")
 	await _story_page("ending", "Maisie Arden", "homecoming_ready_home")
-	await _story_page("ending", "Every family I counted out", "ending_wren")
+	game.state["guess"] = "families"
+	for part in ["come back in secret", "Bridge held", "every family I counted out", "old memories"]:
+		await _story_page("ending", part, "ending_wren")
 	game.state["hero"]["xp"] = 720
 	main.show_ending()
 	await shot("ending_screen")

@@ -57,6 +57,7 @@ var _mana_bar: Control
 var _army_strip: Control
 var _comp_faces: VBoxContainer
 var _spells: Label
+var _spell_names: Array = []
 var _action: PanelContainer
 var _action_text: Label
 var _action_btn: Button
@@ -199,6 +200,7 @@ func _build_sidebar() -> void:
 	_spells.clip_text = true
 	_spells.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_spells.custom_minimum_size.x = 40
+	_spells.resized.connect(_fit_spells)
 	who.add_child(_spells)
 	hrow.add_child(who)
 	# Companions travel with the army. Their faces sit at the card's edge.
@@ -428,7 +430,8 @@ func _refresh() -> void:
 	var names: Array = []
 	for sp in st["spells"]:
 		names.append(Creatures.SPELLS[sp]["name"])
-	_spells.text = " · ".join(names)
+	_spell_names = names
+	_fit_spells()
 	var day := int(Game.state["day"])
 	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
 	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200
@@ -692,6 +695,16 @@ func _update_action() -> void:
 				_action_btn.set_meta("kind", "call")
 				_cancel_btn.visible = false
 	_action.visible = show
+
+## The hero's spells by name, or their number when the names do not fit. The
+## hero sheet lists them all.
+func _fit_spells() -> void:
+	var line := " · ".join(_spell_names)
+	var font := _spells.get_theme_font("font")
+	var px := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, _spells.get_theme_font_size("font_size")).x
+	if _spells.size.x > 0 and px > _spells.size.x:
+		line = "%d spells" % _spell_names.size()
+	_spells.text = line
 
 ## Lower-cases a leading article, so a name reads well inside a sentence.
 static func _lower(s: String) -> String:

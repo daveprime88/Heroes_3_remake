@@ -313,3 +313,16 @@ func test_odile_promise_is_about_the_crossing() -> void:
 	var txt := _texts(World.pages("lantern2_before", game.state))
 	check(txt.contains("marsh crossing"), "names the crossing")
 	check(not txt.contains("No drakes"), "no promise about the mill")
+
+## The Music credits speak to the player. They keep every licence notice from
+## the audio notes and leave out the notes meant for developers.
+func test_music_credits_keep_the_notices_without_developer_notes() -> void:
+	var settings: Control = load("res://ui/settings.gd").new()
+	var text: String = settings._credits_text("Music")
+	settings.free()
+	for dev in ["tools/score/", "in this folder", "Show them in the game", "`"]:
+		check(not text.contains(dev), "developer note '%s' on the credits page" % dev)
+	var notes := FileAccess.get_file_as_string("res://assets/audio/CREDITS.md")
+	for line in notes.split("\n"):
+		if line.begins_with("> "):
+			check(text.contains(line.substr(2)), "the notice line is kept: " + line)

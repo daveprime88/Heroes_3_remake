@@ -130,8 +130,16 @@ func _show_credits() -> void:
 func _credits_text(section: String) -> String:
 	match section:
 		"Music":
+			# The audio notes speak to developers. The page shows the quoted
+			# licence notices from them, or the whole notes if none is quoted.
 			var text := FileAccess.get_file_as_string("res://assets/audio/CREDITS.md")
-			return text.replace("# Audio credits", "The Three Lanterns").replace("> ", "").replace("\n>\n", "\n\n")
+			var notices := PackedStringArray()
+			for line in text.split("\n"):
+				if line.begins_with(">"):
+					notices.append(line.trim_prefix(">").strip_edges())
+			if notices.is_empty():
+				return text.replace("# Audio credits", "The Three Lanterns")
+			return "The Three Lanterns\n\nThe music and sound effects are original compositions for this game.\n\nThe orchestral sounds use free SoundFonts. Their licences ask the game to show these notices:\n\n" + "\n".join(notices)
 		"Typefaces":
 			return "Alegreya\n\n" + FileAccess.get_file_as_string("res://assets/fonts/Alegreya-OFL.txt") + "\n\nCinzel\n\n" + FileAccess.get_file_as_string("res://assets/fonts/Cinzel-OFL.txt")
 		"Godot":

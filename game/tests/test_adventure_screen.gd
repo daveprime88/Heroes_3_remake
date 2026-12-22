@@ -792,3 +792,19 @@ func test_fog_hint_says_walk_closer_only_when_a_walk_helps() -> void:
 			"%s cannot be seen from any reachable tile: %s" % [cell, adv._info.text])
 	_tap_cell(Vector2i(13, 3))
 	check(adv._info.text.contains("Walk closer"), "a walk brings (13, 3) into sight: " + adv._info.text)
+
+## The hero card names the spells when they fit, and gives their number when
+## they would be cut. The hero sheet lists them all.
+func test_sidebar_spells_are_never_cut() -> void:
+	for width in [1600, 1560, 1280]:
+		for learned in [[], ["mend", "ember"]]:
+			await _make("guardian", World.START, func():
+				game.set_flag("moth")
+				game.state["companion"] = "bram"
+				game.state["hero"]["learned"] = learned, width)
+			await _frames(2)
+			var l: Label = adv._spells
+			var px := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+			check(px <= l.size.x, "%d, %d spells: '%s' needs %d of %d" % [width, 2 + learned.size(), l.text, px, l.size.x])
+			var names := l.text.split(" · ")
+			check(l.text == "%d spells" % (2 + learned.size()) or names.size() == 2 + learned.size(), "%d: every spell is counted: %s" % [width, l.text])

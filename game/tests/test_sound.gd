@@ -648,6 +648,88 @@ func test_area_change_keeps_the_power_steady() -> void:
 	eq(_playing_music(s), ["town"], "music players 0.85 s after the town opens")
 	await _done(s)
 
+## A walk that crosses both borders within one area fade starts a second
+## crossfade while the first still runs. The summed power of all the tunes
+## still stays at one track's, at a normal walk and at a reduced-motion walk.
+## Walking back and forth over one border keeps it there too.
+func test_two_area_changes_in_one_fade_keep_the_power_steady() -> void:
+	var trim: float = SoundScript.MUSIC_TRIM_DB["map"]
+	for walk in [[0.1, range(3, 33)], [0.05, range(3, 33)], [0.6, [16, 12, 16, 12, 16, 12]]]:
+		_clean_settings()
+		var s := _sound()
+		s.music_for("map", _at(walk[1][0]))
+		_run_for(s, 1.0)
+		var worst := [0.0]
+		var check_power := func():
+			var sum := 0.0
+			for v in s._music:
+				if v.name != "":
+					sum += pow(db_to_linear(v.player.volume_db - trim), 2.0)
+			worst[0] = maxf(worst[0], absf(sum - 1.0))
+		for x in walk[1]:
+			s.map_step(_at(x))
+			_run_for(s, walk[0], check_power)
+		_run_for(s, SoundScript.AREA_FADE + 0.1, check_power)
+		check(worst[0] < 0.03, "%.2f s a step: summed power stays within 3%% of one track (worst %.3f)" % [walk[0], worst[0]])
+		eq(_playing_music(s), [s._current], "%.2f s a step: one tune after the walk" % walk[0])
+		await _done(s)
+
+## A walk over a border is no new scene, so a level-up or lantern sting that
+## still rings plays on, and the tune stays ducked under it.
+func test_an_area_change_keeps_a_ringing_sting() -> void:
+	for sting_name in ["level", "lantern"]:
+		_clean_settings()
+		var s := _sound()
+		s.music_for("map", _at(12))
+		_run_for(s, 1.0)
+		s._sfx_at(sting_name, 0.0, 100000)
+		_run_for(s, 0.3)
+		var sting = _voice(s, sting_name)
+		s.map_step(_at(16))
+		eq(s._current, "map_2", "the step changes the map track")
+		_run_for(s, 0.4)
+		eq(sting.name, sting_name, "the %s sting still rings after the step" % sting_name)
+		eq(sting.gain, 1.0, "the %s sting keeps its level" % sting_name)
+		eq(s._duck, SoundScript.DUCK_GAIN, "the tune stays ducked under the %s sting" % sting_name)
+		# A new scene still dismisses it.
+		s.music("town")
+		_run_for(s, SoundScript.STING_DISMISS + 0.05)
+		eq(_voice(s, sting_name), null, "the town screen dismisses the %s sting" % sting_name)
+		await _done(s)
+
+## While the app is paused, a request for a track that is fading out takes
+## that voice back. It does not start a second voice for the same track, and
+## the track plays on from its place after the resume.
+func test_a_request_while_paused_reuses_the_paused_voice() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.music_for("map", _at(12))
+	_run_for(s, 1.0)
+	await _wait(0.3)
+	s.music("town")
+	_run_for(s, 0.2)
+	var map = _voice(s, "map")
+	s.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var pos: float = map.player.get_playback_position()
+	s.music_for("map", _at(12))
+	var maps: Array = s._music.filter(func(v): return v.name == "map")
+	eq(maps.size(), 1, "one voice plays the map track")
+	check(maps[0] == map, "the paused map voice comes back")
+	s.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	_run_for(s, 1.0)
+	eq(_playing_music(s), ["map"], "music players after the resume")
+	check(map.player.get_playback_position() >= pos, "the map track plays on from %.2f s" % pos)
+	# A track that stops while the app is paused keeps its place for later.
+	s.music("town")
+	_run_for(s, 0.2)
+	await _wait(0.2)
+	s.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var at: float = _voice(s, "map").player.get_playback_position()
+	s._stop(_voice(s, "map"))
+	check(absf(float(s._resume_at.get("map", -1.0)) - at) < 0.05, "the map track keeps its place: %.2f s, stopped at %.2f s" % [float(s._resume_at.get("map", -1.0)), at])
+	s.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await _done(s)
+
 ## A town screen opened during a walk keeps the town track. The walk's steps
 ## ask for the map track only while a map track plays.
 func test_map_step_follows_the_area_only_on_the_map() -> void:

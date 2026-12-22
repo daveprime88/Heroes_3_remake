@@ -16,12 +16,26 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().set_auto_accept_quit(false)
 	show_title()
+	# The desktop packager checks the exported app in a private home. Exiting
+	# through the close handler gives the audio driver time to release streams.
+	if DisplayServer.get_name() == "headless" and "--check-startup" in OS.get_cmdline_user_args():
+		_check_startup()
+		return
 	# The scripted playtest exists only in debug runs. Exports leave out tests/.
 	for arg in OS.get_cmdline_user_args() if OS.is_debug_build() else []:
 		if arg.begins_with("--playtest=") and ResourceLoader.exists("res://tests/playtest.gd"):
 			var pt: Node = load("res://tests/playtest.gd").new()
 			get_tree().root.add_child.call_deferred(pt)
 			pt.start.call_deferred(self, arg.substr(11))
+
+func _check_startup() -> void:
+	await get_tree().create_timer(0.5).timeout
+	if screen == null or not screen.has_meta("title") or screen.size.x <= 0:
+		push_error("The title screen did not open.")
+		Sound.release_and_quit(1)
+		return
+	print("The Three Lanterns title screen is ready.")
+	_notification(NOTIFICATION_WM_CLOSE_REQUEST)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:

@@ -1,0 +1,33 @@
+The Three Lanterns for Mac
+==========================
+Version @VERSION@
+
+Someone leaves a blue candle on a different doorstep each morning.
+Find out why, and guide the homesick families back to Saltmere.
+
+Start the game
+--------------
+
+1. Open the ZIP file.
+2. Drag The Three Lanterns into Applications.
+3. Open the game from Applications.
+
+The app contains Apple silicon and Intel versions. This private build uses
+an ad hoc signature. Apple has not checked or notarised it. If macOS blocks
+the app, confirm that you have the original build before you open it.
+
+How to play
+-----------
+
+Click a place once to see the route. Click again to walk there.
+Drag the map to look around. Look for a blue candle north of the road.
+In a fight, click an enemy to preview the attack. Click again to confirm.
+You can cast one spell per round and still give your troops an order.
+
+Hester builds and recruits for you. Open Town to change her plan.
+Choose End day to rest and recover movement and mana.
+
+The game works offline and saves on this Mac after each decision.
+Your progress stays in this folder, separate from the application.
+
+~/Library/Application Support/Godot/app_userdata/The Three Lanterns

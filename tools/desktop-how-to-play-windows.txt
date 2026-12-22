@@ -1,0 +1,33 @@
+The Three Lanterns for Windows
+==============================
+Version @VERSION@
+
+Someone leaves a blue candle on a different doorstep each morning.
+Find out why, and guide the homesick families back to Saltmere.
+
+Start the game
+--------------
+
+1. Right-click the ZIP file and choose Extract All.
+2. Open the extracted folder.
+3. Double-click The Three Lanterns.exe.
+
+This private build is for 64-bit Windows on an Intel or AMD processor.
+It has no publisher certificate. If Windows displays a warning, confirm
+that you have the original build before you open it.
+
+How to play
+-----------
+
+Click a place once to see the route. Click again to walk there.
+Drag the map to look around. Look for a blue candle north of the road.
+In a fight, click an enemy to preview the attack. Click again to confirm.
+You can cast one spell per round and still give your troops an order.
+
+Hester builds and recruits for you. Open Town to change her plan.
+Choose End day to rest and recover movement and mana.
+
+The game works offline and saves on this computer after each decision.
+Your progress stays in this folder, separate from the application.
+
+%APPDATA%\Godot\app_userdata\The Three Lanterns

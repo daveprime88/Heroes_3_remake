@@ -304,8 +304,9 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		var id := r.substr(8)
 		var o := World.object_by_id(id)
 		if o["type"] == "lantern":
-			var key := "lantern%d_before" % int(o["lantern"])
-			story(key, _follow_up(key))
+			# The scene comes first. Then the player can fight or step back, as
+			# before a guard. A scene resumed by Continue leads to the battle.
+			story("lantern%d_before" % int(o["lantern"]), func(_e): _confirm_guard(o))
 		else:
 			_confirm_guard(o)
 	elif r.begins_with("@candle:"):
@@ -317,7 +318,8 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 			Sound.sfx("pickup")
 		story(r)
 
-## Shows what a guard is before the fight, with a hint, and lets the player back off.
+## Shows what a guard or a lantern's foes are before the fight, with a hint,
+## and lets the player back off.
 func _confirm_guard(o: Dictionary) -> void:
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(560, 0)
@@ -328,7 +330,8 @@ func _confirm_guard(o: Dictionary) -> void:
 	col.add_child(row)
 	var lead: Dictionary = o["army"][0]
 	var kind := Creatures.group_name(lead["type"], int(lead["count"]))
-	col.add_child(UI.label("Guarding the way: %s %s." % [UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
+	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
+		UI.strength_word(o["army"]).to_lower(), kind.to_lower()], 20))
 	col.add_child(UI.label("The game saves before every battle. If you lose, nothing is lost.", 17, UI.DIM))
 	# Lambdas capture a local by value when they are made, so they read the
 	# overlay through this dictionary, which is filled in afterwards.

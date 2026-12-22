@@ -524,3 +524,33 @@ func test_new_adventure_reads_a_damaged_save_without_a_notice() -> void:
 	eq(int(game.state["day"]), 1, "Continue loads the backup")
 	_kill()
 	game.delete_save()
+
+## Reaching a dark lantern shows its scene, then lets the player fight or step
+## back, as before a guard. Not yet starts no battle.
+func test_lantern_scene_then_fight_or_not_yet() -> void:
+	_new_save("guardian", 31)
+	game.set_flag("moth")
+	game.state["done"]["glade_wisps"] = true
+	game.state["done"]["candle_steps"] = true
+	game.state["hero"]["pos"] = [10, 18]
+	game._reveal_around(Vector2i(10, 18))
+	game.save()
+	await _continue_game()
+	for answer in ["Not yet", "Fight"]:
+		main.adventure._use_object(World.object_by_id("lantern_market"))
+		await _frames()
+		var d := _dialogue()
+		check(d != null, "the lantern scene opens")
+		if d == null:
+			return
+		await _finish(d)
+		eq(game.state.get("battle", {}), {}, "no battle before the player chooses")
+		var b := _button_in(main, answer)
+		check(b != null, "the choice offers %s" % answer)
+		if b == null:
+			return
+		b.pressed.emit()
+		await _frames()
+	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "Fight starts the battle")
+	check(main.screen != null and main.screen.has_method("_toggle_log"), "the battle screen is open")
+	_kill()

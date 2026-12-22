@@ -758,6 +758,7 @@ func test_reduced_motion_shows_the_lit_lantern_at_once() -> void:
 # --- Level-up cards and the ending recap -------------------------------------
 
 var UpgradeCard: Script = load("res://ui/upgrade_card.gd")
+var EndingRecap: Script = load("res://ui/ending_recap.gd")
 
 ## Every upgrade has a picture and a large figure, and its text is one short
 ## line. A stat shows its real numbers before and after.
@@ -790,6 +791,42 @@ func test_each_upgrade_has_a_picture() -> void:
 		var f: Dictionary = UpgradeCard.figure(game.state, offers[i])
 		eq(figures[i].text, f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], "figure on card %d" % i)
 		check(figures[i].get_theme_font_size("font_size") >= 40, "the figure is large")
+	_kill()
+
+## The recap counts what the save holds: lanterns, battles won, hearths lit,
+## memories found and the companion. A save without homes counts none.
+func test_ending_recap_matches_the_save() -> void:
+	_new_save("guardian", 71)
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.state["battles_won"] = 7
+	game.state["companion"] = "bram"
+	game.state["homes"] = {"candle_steps": true, "candle_pell": true}
+	for id in ["candle_steps", "candle_pell", "candle_quill"]:
+		game.set_flag("memory_" + id)
+	game.save()
+	await _continue_game()
+	check(main.screen.has_meta("ending"), "Continue shows the ending")
+	var recap: Node = main.screen.find_child("Recap", true, false)
+	check(recap != null, "the ending shows the recap")
+	if recap == null:
+		return
+	var candles := World.OBJECTS.filter(func(o): return o["type"] == "candle").size()
+	var want := {"Lanterns": "3", "Battleswon": "7", "Hearthslit": "2/%d" % World.FAMILIES.size(), "Memories": "3/%d" % candles}
+	for cell in want:
+		var c: Node = recap.find_child(cell, true, false)
+		var n: Node = c.find_child("Count", true, false) if c != null else null
+		eq(n.text if n != null else "", want[cell], cell + " count")
+	check(recap.find_child("Bram", true, false) != null, "the companion's portrait")
+	var invite: Label = recap.find_child("Invite", true, false)
+	check(invite != null and invite.text.contains("Odile") and invite.text.contains("Thea"), "the road not taken: %s" % (invite.text if invite else ""))
+	var old: Dictionary = game.state.duplicate(true)
+	old.erase("homes")
+	old["companion"] = ""
+	var c2: Dictionary = EndingRecap.counts(old)
+	eq(c2["hearths"], 0, "a save without homes")
+	eq(c2["memories"], 3, "memories without homes")
+	check(EndingRecap.invite(old).contains("Bram or Odile"), "no companion: either one")
 	_kill()
 
 # --- Opening and hints -----------------------------------------------------

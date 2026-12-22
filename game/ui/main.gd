@@ -12,6 +12,7 @@ const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
 const UpgradeCard := preload("res://ui/upgrade_card.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
+const EndingRecap := preload("res://ui/ending_recap.gd")
 
 var screen: Control
 var adventure: Control
@@ -660,6 +661,7 @@ func show_ending() -> void:
 	var stats := UI.label(summary, 19, UI.DIM)
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(stats)
+	col.add_child(EndingRecap.build(Game.state))
 	var review := UI.hbox(10)
 	var hero := UI.button("View hero", func(): add_child(HeroSheet.build()))
 	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL

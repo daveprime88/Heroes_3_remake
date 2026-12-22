@@ -572,3 +572,34 @@ func test_a_long_panel_shows_its_scroll_bar() -> void:
 	check(bar.max_value > bar.page + 1, "How to play needs more than one screen: %d of %d" % [bar.page, bar.max_value])
 	check(bar.visible and bar.size.x >= 8, "the scroll bar is %.1f wide" % bar.size.x)
 	_kill()
+
+## Two taps on Continue after a win arrive in one frame, as after a stalled
+## frame on the phone. The map and the lantern's victory scene open once, and
+## the first tap at once shows that the map is on its way.
+func test_a_double_tap_on_continue_leaves_the_battle_once() -> void:
+	_new_save("guardian", 33)
+	game.set_flag("moth")
+	game.save()
+	await _continue_game()
+	main.start_battle("lantern_market")
+	await _frames()
+	var bs: Control = main.screen
+	var left := {"n": 0}
+	bs.done.connect(func(_r): left["n"] += 1)
+	bs.battle.outcome = "win"
+	bs._show_result()
+	await _frames()
+	var b := _button_in(bs._result_panel, "Continue")
+	check(b != null, "the result offers Continue")
+	if b == null:
+		return
+	_tap(b.get_global_rect().get_center(), true)
+	check(b.disabled and b.text == "Returning to the map…", "the first tap shows the way back: %s" % b.text)
+	await _frames(4)
+	eq(left["n"], 1, "battle exits after two taps in one frame")
+	var open := 0
+	for c in main.get_children():
+		if c.get_script() == Dialogue and not c.is_queued_for_deletion():
+			open += 1
+	eq(open, 1, "victory scenes open")
+	_kill()

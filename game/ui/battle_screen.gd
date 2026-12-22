@@ -1896,10 +1896,26 @@ func _build_result() -> void:
 		row.add_child(UI.button("Try again", func(): done.emit({"retry": object_id}), 200))
 		if _helped.is_empty() and not Town.help_offer(Game.state).is_empty():
 			row.add_child(UI.button("Get help", _open_help, 180))
-	row.add_child(UI.button("Continue" if win else "Back to the map", func(): done.emit(res), 220))
+	# Lambdas capture a local by value when they are made, so the callback
+	# reads the button through this dictionary, which is filled in afterwards.
+	var h := {}
+	h["leave"] = UI.button("Continue" if win else "Back to the map", func(): _leave(h["leave"], res), 220)
+	row.add_child(h["leave"])
 	col.add_child(row)
 	_result_panel = UI.overlay(UI.panel(col), 0.55)
 	add_child(_result_panel)
+
+## The map can take a moment to open on a phone. The button says at once that
+## the map is on its way, and every result button stops taking taps. The
+## battle ends after a frame with that text is drawn.
+func _leave(b: Button, res: Dictionary) -> void:
+	for other in b.get_parent().get_children():
+		if other is Button:
+			other.disabled = true
+	b.text = "Returning to the map…"
+	for i in 2:
+		await get_tree().process_frame
+	done.emit(res)
 
 ## Shows what help would cost and who would join or stay. Nothing changes
 ## until the player accepts.

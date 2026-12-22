@@ -38,13 +38,18 @@ var commands: Array = []
 var auto_player := false
 var protect_type := ""
 var setup_data := {}
+## Whether a counter-strike leaves Glimmer's mark in place. Under
+## `mark_rules` 1, which earlier builds used, a counter-strike spends the mark.
+var counter_keeps_mark := true
 
 # --- Setup ---------------------------------------------------------------
 
 ## `data` keys: player (Array of {type, count}), enemy (same), hero (Dictionary),
-## seed (int), obstacles (int count), enemy_bonus ({atk, def}), protect (type key).
+## seed (int), obstacles (int count), enemy_bonus ({atk, def}), protect (type key),
+## mark_rules (int, 2 if absent).
 func setup(data: Dictionary) -> void:
 	setup_data = data.duplicate(true)
+	counter_keeps_mark = int(data.get("mark_rules", 2)) >= 2
 	rng.seed = int(data.get("seed", 1))
 	hero = data.get("hero", {}).duplicate(true)
 	for k in ["attack", "defense", "power", "mana", "luck", "morale", "archery"]:
@@ -187,7 +192,7 @@ func _multiplier(att: Dictionary, def: Dictionary, kind: String) -> float:
 	var a := _attack_stat(att)
 	# Glimmer's mark waits for an attack the player chooses. A counter-strike
 	# meets the full defence.
-	var d := 0 if def["marked"] and kind != "retaliate" else _defense_stat(def)
+	var d := 0 if def["marked"] and (kind != "retaliate" or not counter_keeps_mark) else _defense_stat(def)
 	var m: float
 	if a >= d:
 		m = minf(3.0, 1.0 + 0.05 * (a - d))
@@ -487,7 +492,8 @@ func _strike(att: Dictionary, def: Dictionary, kind: String) -> void:
 		if rng.randf() < LUCK_CHANCE_PER_POINT * int(hero["luck"]):
 			dmg *= 2
 			lucky = true
-	var pierced: bool = def["marked"] and att["side"] != def["side"] and kind != "retaliate"
+	var pierced: bool = def["marked"] and att["side"] != def["side"] \
+			and (kind != "retaliate" or not counter_keeps_mark)
 	if pierced:
 		def["marked"] = false
 	var kills := _apply_damage_to(def, dmg)

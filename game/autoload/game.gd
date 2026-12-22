@@ -1039,6 +1039,7 @@ func battle_setup(object_id: String) -> Dictionary:
 		"obstacles": int(o.get("obstacles", 4)),
 		"enemy_bonus": o.get("bonus", {"atk": 0, "def": 0}),
 		"protect": o.get("protect", ""),
+		"mark_rules": 2,
 	}
 
 ## Saves the checkpoint before a battle. The battle itself is saved as its
@@ -1062,6 +1063,11 @@ func resume_battle() -> Battle:
 	if state.get("battle", {}).is_empty():
 		return null
 	var setup: Dictionary = state["battle"]["setup"]
+	# A setup without mark_rules comes from an earlier build. It replays under
+	# the mark rules that the player saw.
+	if not setup.has("mark_rules"):
+		setup = setup.duplicate(true)
+		setup["mark_rules"] = 1
 	# JSON stored cells as arrays. The rules accept both forms.
 	return Battle.replay(setup, state["battle"]["commands"])
 

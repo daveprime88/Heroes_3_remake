@@ -219,6 +219,34 @@ func test_a_save_from_before_guess_and_homes_still_loads() -> void:
 	check(after.state["homes"].get("candle_morrow", false), "the readied home")
 	_done()
 
+## A player who updates the app in the middle of a battle sees the battle she
+## left. Each save in tests/old_saves was written mid-battle by an earlier
+## build (version code 1 or 2), and its .expect file holds the outcome and the
+## stacks that build showed: [id, count, top health, marked, cell]. In these
+## battles a counter-strike hit a stack that Glimmer had marked.
+func test_a_battle_saved_by_an_earlier_build_resumes_as_it_was() -> void:
+	var dir := "res://tests/old_saves/"
+	var files := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.ends_with(".json"))
+	files.sort()
+	eq(files.size(), 4, "old saves")
+	for f in files:
+		var want: Dictionary = JSON.parse_string(_read(dir + f.replace(".json", ".expect")))
+		var g := _game("old_battle")
+		_write(g.save_path, _read(dir + f))
+		check(g.load_game(), f + " loads")
+		var r: Battle = g.resume_battle()
+		eq(r.outcome, want["outcome"], f + " outcome")
+		eq(r.commands.size(), g.state["battle"]["commands"].size(), f + " orders that replay")
+		var shown := []
+		for s in r.stacks:
+			shown.append([int(s["count"]), bool(s["marked"])])
+		var saw := []
+		for s in want["stacks"]:
+			saw.append([int(s[1]), bool(s[3])])
+		eq(shown, saw, f + " stack counts and marks")
+		eq(_messages, [], f + " messages to the player")
+		_done()
+
 # --- Damaged files ----------------------------------------------------------
 
 ## If the latest save is cut short, Continue loads the save before it, and the

@@ -1357,44 +1357,45 @@ func _draw_tracker() -> void:
 		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), h / 2.0), h, Game.flag("memory_" + o["id"]))
 		seen += 1
 
-## A hanging lantern `h` pixels tall, centred on `c`. A lit one glows gold.
+## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows
+## gold. A dark one keeps a pale frame, so it still reads as a lantern.
 func _draw_lantern_icon(c: Vector2, h: float, lit: bool) -> void:
-	var s := h / 40.0
-	var glass := Color(1.0, 0.82, 0.4) if lit else Color(0.2, 0.25, 0.38)
-	var metal := FRAME_GOLD if lit else Color(0.42, 0.42, 0.48)
+	var s := h / 30.0
+	var glass := Color(1.0, 0.8, 0.38) if lit else Color(0.13, 0.16, 0.27)
+	var metal := FRAME_GOLD if lit else Color(0.6, 0.62, 0.7)
 	if lit:
 		for k in range(4):
-			_tracker.draw_circle(c + Vector2(0, 2) * s, (18.0 - k * 3.5) * s, Color(1.0, 0.75, 0.3, 0.07 + k * 0.05), true, -1.0, true)
-	_tracker.draw_arc(c + Vector2(0, -15) * s, 3.5 * s, PI, TAU, 10, metal, 1.6 * s, true)
-	var cap := PackedVector2Array([c + Vector2(-8, -9) * s, c + Vector2(0, -14) * s, c + Vector2(8, -9) * s])
+			_tracker.draw_circle(c + Vector2(0, 1) * s, (16.0 - k * 3.2) * s, Color(1.0, 0.72, 0.28, 0.08 + k * 0.06), true, -1.0, true)
+	_tracker.draw_arc(c + Vector2(0, -12) * s, 2.6 * s, PI, TAU, 10, metal, 1.5 * s, true)
+	var cap := PackedVector2Array([c + Vector2(-7, -7) * s, c + Vector2(0, -11.5) * s, c + Vector2(7, -7) * s])
 	_tracker.draw_colored_polygon(cap, metal)
-	var body := Rect2(c + Vector2(-6, -9) * s, Vector2(12, 17) * s)
+	var body := Rect2(c + Vector2(-5, -7) * s, Vector2(10, 14) * s)
 	_tracker.draw_rect(body, glass)
 	if lit:
-		var flame := c + Vector2(0, 1) * s
-		_tracker.draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -6) * s, flame + Vector2(3, 1) * s,
-			flame + Vector2(0, 4) * s, flame + Vector2(-3, 1) * s]), Color(1.0, 0.97, 0.8))
-	_tracker.draw_rect(body, metal, false, 1.5 * s)
-	_tracker.draw_line(c + Vector2(0, -9) * s, c + Vector2(0, 8) * s, Color(metal, 0.7), 1.0 * s)
-	_tracker.draw_rect(Rect2(c + Vector2(-8, 8) * s, Vector2(16, 4) * s), metal)
+		var f := c + Vector2(0, 1) * s
+		_tracker.draw_colored_polygon(PackedVector2Array([f + Vector2(0, -5) * s, f + Vector2(2.6, 1) * s,
+			f + Vector2(0, 3.5) * s, f + Vector2(-2.6, 1) * s]), Color(1.0, 0.97, 0.82))
+	_tracker.draw_rect(body, metal, false, 1.6 * s)
+	_tracker.draw_rect(Rect2(c + Vector2(-7, 7) * s, Vector2(14, 3.5) * s), metal)
 
-## A candle `h` pixels tall, centred on `c`. A candle whose memory the player
-## saw burns with a gold flame. Another one is unlit.
+## A candle about `h` pixels tall, centred on `c`. A candle whose memory the
+## player saw burns with a gold flame. Another one stands unlit.
 func _draw_candle_icon(c: Vector2, h: float, seen: bool) -> void:
-	var s := h / 40.0
+	var s := h / 30.0
+	var f := c + Vector2(0, -8) * s
 	if seen:
 		for k in range(3):
-			_tracker.draw_circle(c + Vector2(0, -9) * s, (12.0 - k * 3.0) * s, Color(1.0, 0.75, 0.3, 0.1 + k * 0.08), true, -1.0, true)
-	var wax := Color(0.86, 0.9, 1.0) if seen else Color(0.36, 0.42, 0.56)
-	_tracker.draw_rect(Rect2(c + Vector2(-4, -4) * s, Vector2(8, 16) * s), wax)
-	_tracker.draw_rect(Rect2(c + Vector2(-4, -4) * s, Vector2(8, 16) * s), Color(0.08, 0.06, 0.05, 0.8), false, 1.0)
-	_tracker.draw_rect(Rect2(c + Vector2(-7, 12) * s, Vector2(14, 3) * s), Color(0.55, 0.42, 0.24) if seen else Color(0.32, 0.3, 0.3))
-	_tracker.draw_line(c + Vector2(0, -4) * s, c + Vector2(0, -7) * s, Color(0.1, 0.08, 0.06), 1.2 * s)
+			_tracker.draw_circle(f, (10.0 - k * 2.6) * s, Color(1.0, 0.72, 0.28, 0.12 + k * 0.08), true, -1.0, true)
+	var wax := Color(0.93, 0.9, 0.8) if seen else Color(0.55, 0.6, 0.72)
+	var body := Rect2(c + Vector2(-3.5, -3) * s, Vector2(7, 12) * s)
+	_tracker.draw_rect(body, wax)
+	_tracker.draw_rect(body, Color(0.05, 0.04, 0.03, 0.9), false, 1.0)
+	_tracker.draw_rect(Rect2(c + Vector2(-6.5, 9) * s, Vector2(13, 3) * s), FRAME_GOLD if seen else Color(0.45, 0.45, 0.5))
+	_tracker.draw_line(c + Vector2(0, -3) * s, c + Vector2(0, -5.5) * s, Color(0.12, 0.1, 0.08), 1.4 * s)
 	if seen:
-		var f := c + Vector2(0, -11) * s
-		_tracker.draw_colored_polygon(PackedVector2Array([f + Vector2(0, -6) * s, f + Vector2(3, 1) * s,
-			f + Vector2(0, 4) * s, f + Vector2(-3, 1) * s]), Color(1.0, 0.8, 0.35))
-		_tracker.draw_circle(f + Vector2(0, 1) * s, 1.4 * s, Color(1, 0.97, 0.8), true, -1.0, true)
+		_tracker.draw_colored_polygon(PackedVector2Array([f + Vector2(0, -5.5) * s, f + Vector2(2.8, 0.5) * s,
+			f + Vector2(0, 3) * s, f + Vector2(-2.8, 0.5) * s]), Color(1.0, 0.78, 0.32))
+		_tracker.draw_circle(f + Vector2(0, 0.6) * s, 1.2 * s, Color(1, 0.97, 0.8), true, -1.0, true)
 
 var _tracker_press := Vector2(-1, -1)
 

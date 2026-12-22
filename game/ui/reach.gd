@@ -168,11 +168,12 @@ static func has_step(game: Node, reach: PackedByteArray) -> bool:
 	return false
 
 ## The reach with its holes filled: 1 on each reached tile and on each
-## explored tile that reached tiles enclose on all four sides. A tile is open
-## to the outside when four-way steps over unreached or unexplored tiles lead
-## from it to the map's edge or to the fog. The fog counts as outside, so an
-## unreached patch at the fog's edge is never taken for a hole.
-static func filled(game: Node, reach: PackedByteArray) -> PackedByteArray:
+## unreached tile that reached tiles enclose. A tile is open to the outside
+## when four-way steps over unreached tiles lead from it to the map's edge.
+## Tiles under the fog count by the same rule as the reach does, so a house
+## at the fog's edge with open ground behind it is a hole too. The line is
+## drawn only between explored tiles, so it still shows nothing of the fog.
+static func filled(_game: Node, reach: PackedByteArray) -> PackedByteArray:
 	var w := World.WIDTH
 	var h := World.HEIGHT
 	var outside := PackedByteArray()
@@ -181,8 +182,7 @@ static func filled(game: Node, reach: PackedByteArray) -> PackedByteArray:
 	for y in range(h):
 		for x in range(w):
 			var i := y * w + x
-			var fog: bool = not game.is_explored(Vector2i(x, y))
-			if fog or (reach[i] == 0 and (x == 0 or y == 0 or x == w - 1 or y == h - 1)):
+			if reach[i] == 0 and (x == 0 or y == 0 or x == w - 1 or y == h - 1):
 				outside[i] = 1
 				todo.append(i)
 	while not todo.is_empty():

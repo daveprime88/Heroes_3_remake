@@ -466,9 +466,8 @@ func test_reach_line_follows_only_the_outer_edge() -> void:
 		for i in range(reach.size()):
 			if reach[i] == 1:
 				eq(inside[i], 1, "%s: a reached tile is inside" % name)
-			elif inside[i] == 1:
+			elif inside[i] == 1 and game.is_explored(Vector2i(i % World.WIDTH, i / World.WIDTH)):
 				holes += 1
-				check(game.is_explored(Vector2i(i % World.WIDTH, i / World.WIDTH)), "%s: a hole is explored" % name)
 		var dashes := Reach.border_dashes(game, reach, 72.0, 2.5, 6.5)
 		var bad: Array = []
 		for i in range(0, dashes.size(), 2):
@@ -487,13 +486,15 @@ func test_reach_line_follows_only_the_outer_edge() -> void:
 				bad.append("water %s" % out)
 		eq(bad.slice(0, 6), [], "%s: dashes that are not on the outer edge" % name)
 	check(holes > 0, "the states have holes, so the test checks them")
-	# On day one, every house near Saltmere is a hole, so no line shows round it.
+	# On day one, the houses near Saltmere are holes, so no line shows round
+	# them. That holds for the houses at the fog's edge too.
 	_story(game, "guardian", World.START, func(g): pass)
 	var reach0 := Reach.cells(game)
 	var inside0 := Reach.filled(game, reach0)
-	for h in [Vector2i(2, 11), Vector2i(2, 9)]:
-		if World.tile(h) == "h" and game.is_explored(h):
-			eq(inside0[h.y * World.WIDTH + h.x], 1, "the house at %s is inside the outline" % h)
+	for h in [Vector2i(2, 11), Vector2i(2, 6), Vector2i(3, 6)]:
+		eq(World.tile(h), "h", "%s is a house" % h)
+		check(game.is_explored(h), "%s is explored" % h)
+		eq(inside0[h.y * World.WIDTH + h.x], 1, "the house at %s is inside the outline" % h)
 
 ## A dark lantern and the moth that the glade wisps keep start a battle, so
 ## the outline never holds them. With one move beside a candle, no step fits,

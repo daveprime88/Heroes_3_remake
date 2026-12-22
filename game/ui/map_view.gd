@@ -49,7 +49,7 @@ const REACH_DASH := 2.5
 const REACH_GAP := 6.5
 const REACH_WIDTH := 2.5
 ## The patch under the zone of each guard in view while the reach shows.
-const ZONE_TINT := Color(0.85, 0.12, 0.08, 0.16)
+const ZONE_TINT := Color(0.85, 0.12, 0.08, 0.45)
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO

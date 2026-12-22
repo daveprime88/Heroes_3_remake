@@ -334,6 +334,9 @@ func _build_sidebar() -> void:
 	_action_text = UI.label("", 16, UI.INK, true)
 	_action_text.custom_minimum_size.x = 0
 	_action_text.max_lines_visible = 2
+	# A line cut at two lines ends with an ellipsis, so nothing looks complete
+	# that is not.
+	_action_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	acol.add_child(_action_text)
 	var arow := UI.hbox(6)
 	_action_btn = UI.button("", _on_action)
@@ -933,11 +936,31 @@ func _update_action() -> void:
 			var troops := Journey.callable_troops(Game.state)
 			if not troops.is_empty():
 				show = true
-				_action_text.text = "New troops at %s: %s." % [here, Journey.troops_text(troops)]
+				_action_text.text = call_text(here, troops)
 				_action_btn.text = "Call them to the army"
 				_action_btn.set_meta("kind", "call")
 				_cancel_btn.visible = false
 	_action.visible = show
+
+## The troop call for the action box, in at most two lines: every kind with
+## its count, or as many kinds as fit and "and N more kinds".
+func call_text(place: String, troops: Dictionary) -> String:
+	var parts: Array = Journey.troops_text(troops).split(", ")
+	var font := _action_text.get_theme_font("font")
+	var px := _action_text.get_theme_font_size("font_size")
+	var width := _action_text.size.x
+	for k in range(parts.size(), 0, -1):
+		var rest := parts.size() - k
+		var text := "New troops at %s: %s" % [place, ", ".join(parts.slice(0, k))]
+		if rest > 0:
+			text += " and %d more %s" % [rest, "kind" if rest == 1 else "kinds"]
+		text += "."
+		if width <= 0.0 or k == 1:
+			return text
+		var h := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, width, px).y
+		if h <= font.get_height(px) * 2.0 + 1.0:
+			return text
+	return ""
 
 ## The hero's spells by name, or their number when the names do not fit. The
 ## hero sheet lists them all.

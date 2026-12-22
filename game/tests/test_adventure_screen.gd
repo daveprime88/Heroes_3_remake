@@ -1624,3 +1624,20 @@ func test_back_ends_the_day_change_without_the_menu() -> void:
 	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0 + 0.05).timeout
 	check(not adv.handle_back(), "after the pause Back reaches the menu again")
 	eq(menus, [], "no menu from the adventure itself")
+
+## A troop call with many kinds fits the action box in two lines. Kinds that
+## do not fit are counted, so the line never hides troops without a word.
+func test_a_long_troop_call_counts_what_does_not_fit() -> void:
+	await _make("guardian", Vector2i(3, 10), func():
+		game.state["town"]["garrison"] = {"quay_guard": 1200, "briar_scout": 340, "hillrunner": 120, "bell_warden": 80}, 1280)
+	await _frames(3)
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "the call shows in town")
+	var text: String = adv._action_text.text
+	check(adv._action_text.get_line_count() <= 2, "the call fits two lines: " + text)
+	var named := 0
+	for t in ["Quay Guards", "Briar Scouts", "Hillrunners", "Bell Wardens"]:
+		if text.contains(t):
+			named += 1
+	check(named == 4 or text.contains("%d more kind" % (4 - named)), "every kind is named or counted: " + text)
+	check(named < 4, "at 1280 wide, four large groups do not all fit, so the test checks the count: " + text)
+	eq(adv.call_text("Saltmere", {"quay_guard": 8}), "New troops at Saltmere: 8 Quay Guards.", "a short call is whole")

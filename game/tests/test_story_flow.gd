@@ -640,10 +640,12 @@ func test_a_double_tap_on_continue_leaves_the_battle_once() -> void:
 # --- Opening and hints -----------------------------------------------------
 
 ## Walks the hero to `cell` as a second tap on the map would, without waiting
-## between steps.
+## between steps. It also turns off the change of day, so a test that ends
+## the day can walk again at once.
 func _walk_to(cell: Vector2i) -> void:
 	var adv: Control = main.adventure
 	adv.walk_step_time = 0.0
+	adv.day_change_scale = 0.0
 	var found: Dictionary = game.find_path(game.hero_pos(), cell, true)
 	check(not found["path"].is_empty(), "a way leads to %s" % cell)
 	await adv._walk(found["path"], found["costs"], found.get("target", {}))

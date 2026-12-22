@@ -687,3 +687,14 @@ func test_music_for_before_ready_does_nothing() -> void:
 	eq(s._current, "", "current track before ready")
 	eq(s._map_area, -1, "map area before ready")
 	s.free()
+
+## Each of the map, the town and the battle has its three tracks on disk, and
+## each track is imported to loop.
+func test_every_mode_track_exists_and_loops() -> void:
+	for mode in SoundScript.TRACKS:
+		eq(SoundScript.TRACKS[mode].size(), 3, "number of %s tracks" % mode)
+		for track in SoundScript.TRACKS[mode]:
+			var path: String = SoundScript.DIR + track + ".ogg"
+			check(ResourceLoader.exists(path), "%s exists" % path)
+			if ResourceLoader.exists(path):
+				check(FileAccess.get_file_as_string(path + ".import").contains("loop=true"), "%s.import has loop=true" % path)

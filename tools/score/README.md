@@ -32,7 +32,7 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `step.wav` | 0.3 s | One soft footfall on earth, with a brush of soil. |
 | `tap.wav` | 0.2 s | A fingertip on felt, for buttons. Dull and short, with no ring. |
 
-Each asset has a Godot `.import` file. The music imports with `loop=true`. The four scene tracks loop from `loop_offset=0.0`. The two endings loop from `loop_offset=21.977347`, the start of bar 7, so their openings play once. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
+Each asset has a Godot `.import` file. The music imports with `loop=true`. The title track and the nine map, town and battle tracks loop from `loop_offset=0.0`. The two endings loop from `loop_offset=21.977347`, the start of bar 7, so their openings play once. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
 
 ## The town tracks
 
@@ -135,7 +135,7 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `notation.py` | Melody text such as `D4:1.5 A4:.5 B4:2`, chord symbols and voice leading. It checks bar lengths. |
 | `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes and an optional detune in cents. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
-| `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
+| `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The first track of each scene. Each docstring gives the form bar by bar. |
 | `pieces/map_2.py`, `map_3.py` | The map tracks for the mill and marsh and for the tide road. Each docstring gives the form bar by bar. |
 | `pieces/town_2.py`, `town_3.py` | The town's second and third tracks. `town_2.py` also holds the helpers `thirds` and `tie_over`, which `town_3.py` uses. |
 | `pieces/battle_2.py`, `battle_3.py` | The other two battle tracks. Each docstring gives the form bar by bar. |

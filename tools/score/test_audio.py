@@ -50,7 +50,7 @@ RANGES["spiccato"] = ("C3", "C7")
 # Unpitched parts that play on a melodic channel, so ``Part.drum`` is false.
 UNPITCHED = {"bass_drum"}
 
-# Every looping track: the four scene tracks and the two endings.
+# Every looping track: the ten scene tracks and the two endings.
 LOOPS = MUSIC + ENDINGS
 
 # The extra tracks of each mode. They share one level trim in

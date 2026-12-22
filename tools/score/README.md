@@ -11,6 +11,8 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `map_2.ogg` | 94.5 s, loops | "Millwheel and Marsh". C major, 6/8, 84 bpm, led by strings. A wide walking tune on violins over cellos that roll in eighth notes, an answer phrase on both violin sections with a viola counter-line, an A minor marsh section with the tune on cellos and violas, then the walking tune on the violins and violas in octaves with horns. |
 | `map_3.ogg` | 96.3 s, loops | "The Tide Road Home". D major, 6/8, 90 bpm, led by strings. Waves of eighth notes that rise and fall over two bars, the tide theme on second violins and violas, then on first violins, a B minor open-water tune on cellos and violas, and the theme on violins in octaves with horns. |
 | `town.ogg` | 97.7 s, loops | "Saltmere Hearth". F major, slow 3/4, strings, woodwinds and horns. Horn over a pizzicato waltz, the tune on cellos and violas, a D minor duet for oboe and clarinet that the strings take over, then the tune on violins with a flute descant and a horn counter-line. Mid-register, to leave room for interface sounds. |
+| `town_2.ogg` | 85.9 s, loops | "The Market Wakes". F major, a quicker 3/4 at 126 bpm, strings, woodwinds and horns. Pizzicato and short bowed chords play the waltz together. The market tune on the first violins, then on both violin sections in thirds over a cello counter-line, a broad B flat tune for the cellos and violas in unison that the violins and clarinet then take an octave up, and a full return of the market tune. |
+| `town_3.ogg` | 94.5 s, loops | "Every Window Lit". F major, a broad 3/4 at 84 bpm, the full string section with woodwinds and horns. The tune on the cellos and violas in unison, its second phrase on the first violins over a cello counter-line, a build where the motif passes between the low strings and the violins, a climax for both violin sections over violas, cellos, horns and basses, and a plagal close. |
 | `battle.ogg` | 87.3 s, loops | "Storm at the Breakwater". D minor, 132 bpm, full orchestra. A 3+3+2 string ostinato, the motif in the minor on horns and trumpets, the violins and woodwinds in octaves, a heroic F major turn, a rising build and a tutti with piccolo, brass, cymbals and snare. |
 | `beacon.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "The Beam Home". D major, 66 bpm. Fog on B minor, a swell of choir, tremolo strings, horns and soft trombones onto the lantern chord as the beam opens, ship's bells answering across the water, and the motif on horns and bassoon. Then the homecoming reprise loops. |
 | `flotilla.ogg` | 80.5 s: a 22.0 s opening, then a 58.5 s loop | Ending, "A Hundred Little Lights". D major, 66 bpm. An open fifth in the dark, then the moth flutter on celesta, flute, oboe, glockenspiel, harp and tremolo violins, rising and spreading, and a boat's song on clarinet over soft horns. Then the homecoming reprise loops. |
@@ -29,6 +31,12 @@ This folder holds the source for every music track and sound effect in `game/ass
 | `tap.wav` | 0.2 s | A fingertip on felt, for buttons. Dull and short, with no ring. |
 
 Each asset has a Godot `.import` file. The music imports with `loop=true`. The four scene tracks loop from `loop_offset=0.0`. The two endings loop from `loop_offset=21.977347`, the start of bar 7, so their openings play once. The effects import with `edit/loop_mode=1` (loop disabled) and Godot's default QOA compression.
+
+## The town tracks
+
+The town has three tracks, and the number of lit lanterns chooses one. `town.ogg` plays while no lantern is lit. `town_2.ogg` plays when one lantern is lit and the market is open again. `town_3.ogg` plays when two or three lanterns are lit. All three are in F major and 3/4 and start their tunes with the motif as F C D. The flutter returns as C B C A in `town_2` and as D C B C A over a G/F chord in `town_3`. They are mastered to the same -19 LUFS, so one level trim fits all three. The two new tracks import with `loop=true` and `loop_offset=0.0`, like the other scene tracks.
+
+In both new tracks the strings carry the tune from start to end. The woodwinds and horns double the strings, fill the harmony or answer for one or two beats at the ends of phrases, and the harp only plays one sweep in `town_2` and soft arpeggios and one sweep in `town_3`. The first violins use a solo layer 4 dB quieter than `SECTION_LAYERS` and a low-pass at 5 kHz, which keeps the top soft on a phone speaker. A few held notes in the last bar of each track last past the end of the score. The loop folding then sounds them on into bar 1, which does not start them again, so the level stays even across the loop point.
 
 ## The endings
 
@@ -118,6 +126,7 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The four scene tracks. Each docstring gives the form bar by bar. |
 | `pieces/map_2.py`, `map_3.py` | The map tracks for the mill and marsh and for the tide road. Each docstring gives the form bar by bar. |
+| `pieces/town_2.py`, `town_3.py` | The town's second and third tracks. `town_2.py` also holds the helpers `thirds` and `tie_over`, which `town_3.py` uses. |
 | `pieces/beacon.py`, `flotilla.py`, `homecoming.py` | The two endings: one opening each, and the reprise that both share. |
 | `effects.py`, `synth.py` | The effects: orchestral stings and synthesised foley. |
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
@@ -155,6 +164,7 @@ Nobody has listened to these files yet. The composer agents cannot hear audio an
 - the low-mid range where a melody sits in the tenor register: the town's bars 13-20 (cellos and violas) and the title's bars 9-12 (cellos and horns);
 - whether `turn.wav` and `step.wav` stay pleasant after many repeats;
 - the loudness of effects against music at the game's default volumes (music 0.7, effects 0.8);
-- the ending openings on a phone speaker, in particular the beam swell in the beacon's bar 3 and the quiet first bar of the flotilla.
+- the ending openings on a phone speaker, in particular the beam swell in the beacon's bar 3 and the quiet first bar of the flotilla;
 - in `map_2.ogg`, whether the rolling cellos stay clear under the tune or blur, and whether the C major chord that holds over the loop point sounds natural;
-- in `map_3.ogg`, whether the waves sound like a sea swell or like busy arpeggios, and whether the cellos in their high register (bars 21-28) sound strained.
+- in `map_3.ogg`, whether the waves sound like a sea swell or like busy arpeggios, and whether the cellos in their high register (bars 21-28) sound strained;
+- the pizzicato and the short bowed chords together in `town_2`, and whether `town_3`'s 84 bpm feels broad or slow.

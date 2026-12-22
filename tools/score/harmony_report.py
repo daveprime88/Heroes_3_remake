@@ -24,6 +24,9 @@ PULSE = {"title": 1.0, "map": 1.5, "town": 1.0, "battle": 1.0, "beacon": 1.0, "f
 PULSE |= {"map_2": 1.5, "map_3": 1.5}
 BAR = {"title": 4, "map": 3, "town": 3, "battle": 4, "beacon": 4, "flotilla": 4}
 BAR |= {"map_2": 3, "map_3": 3}
+# The town's second and third tracks.
+PULSE.update({"town_2": 1.0, "town_3": 1.0})
+BAR.update({"town_2": 3, "town_3": 3})
 
 
 def main() -> None:

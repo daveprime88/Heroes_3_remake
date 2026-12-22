@@ -9,7 +9,8 @@ extends SceneTree
 ## project made by import_and_check.sh, not in the game checkout.
 
 const DIR := "res://assets/audio/"
-const MUSIC := ["title", "map", "town", "battle"]
+const MUSIC := ["title", "map", "town", "battle",
+	"battle_2", "battle_3"]
 ## Endings play an opening once, then loop from a later point.
 const ENDINGS := ["beacon", "flotilla"]
 const EFFECTS := ["step", "pickup", "turn", "build", "lantern", "melee", "arrow", "spell",

@@ -30,6 +30,8 @@ import numpy as np  # noqa: E402
 import engine  # noqa: E402
 
 MUSIC = ["title", "map", "town", "battle"]
+# The two other battle tracks: the forest glade and the market square.
+MUSIC += ["battle_2", "battle_3"]
 ENDINGS = ["beacon", "flotilla"]
 # Both endings ship together, so a lower Vorbis quality keeps the pair under 3 MiB.
 ENDING_QUALITY = 0.5

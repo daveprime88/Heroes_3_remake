@@ -210,6 +210,21 @@ func test_help_offer_hires_above_the_reserve_when_none_are_ready() -> void:
 	check(int(s["gold"]) >= int(t["reserve"]), "the reserve is untouched")
 	eq(t["garrison"], offer["stay"], "garrison after help")
 
+## Help buys no kind of which the kept share would keep every recruit. With
+## Half kept, one Hillrunner and one Briar Scout would both stay in town, so
+## the offer buys only the guards, of which some join.
+func test_help_buys_only_kinds_that_join_the_army() -> void:
+	var s := _state(1500)
+	var t: Dictionary = s["town"]
+	t["keep"] = "half"
+	t["pool"] = {"quay_guard": 3, "hillrunner": 1, "briar_scout": 1}
+	var offer := Town.help_offer(s)
+	eq(offer.get("hire", {}), {"quay_guard": 3}, "the kinds bought")
+	eq(offer.get("join", {}), {"quay_guard": 1}, "the guards that join")
+	eq(offer.get("cost", 0), 3 * 60, "the price")
+	eq(Town.accept_help(s, offer), offer["join"], "acceptance moves what the offer showed")
+	eq(s["gold"], 1500 - 3 * 60, "charged exactly the quoted cost")
+
 ## A second tap, an old panel or a changed treasury cannot charge again.
 func test_help_cannot_be_accepted_twice_or_when_stale() -> void:
 	var s := _state(1500)

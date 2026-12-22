@@ -505,11 +505,32 @@ func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	var text := _all_text(ts)
 	check(text.contains("when the hero reaches Saltmere or a signal post") and text.contains("After a lost battle they join before the retry."), text)
 	var army := int(game.state["army"][0]["count"])
+	_exact(ts, "None").pressed.emit()
 	_exact(ts, "Hire Quay Guards").pressed.emit()
 	_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
 	check(_all_text(ts).contains("Auto-send also sends them"), "the note mentions Auto-send")
 	_close()
+
+## When Keep in town holds every hired troop, the note after the hire names it
+## as the reason the send button is off, and it promises no Auto-send.
+func test_hire_notice_explains_a_kept_hire() -> void:
+	for auto in [false, true]:
+		_fresh(1500)
+		game.state["town"]["keep"] = "quarter"
+		game.state["town"]["auto_send"] = auto
+		var ts := _screen(true)
+		ts.show_page("troops")
+		_exact(ts, "Hire Quay Guards").pressed.emit()
+		_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
+		var notice: Control = ts._scroll.get_child(0).get_child(0).get_child(0)
+		var text := _all_text(notice)
+		var send := _exact(notice, "Send troops to the hero")
+		check(send != null and send.disabled, "auto_send=%s: the send button is off because the guard is kept" % auto)
+		check(text.contains("Keep in town holds them in Saltmere") and text.contains("Set Keep in town to None"),
+			"auto_send=%s: the note names Keep in town as the reason: %s" % [auto, text])
+		check(not text.contains("Auto-send also sends them"), "auto_send=%s: no Auto-send promise for a kept guard: %s" % [auto, text])
+		_close()
 
 ## At both landscape phone sizes, no button or one-line label is cut off or
 ## pushed off screen on the steward page, the troops page after a hire, or
@@ -593,3 +614,60 @@ func test_hero_book_previews_every_spell_without_an_order() -> void:
 		await game.get_tree().process_frame
 	sound.reduced_motion = reduced
 	_close()
+
+## Back or Keep my reserve on the reserve question returns to the picker with
+## the chosen count, and spends nothing.
+func test_reserve_question_returns_to_the_picker() -> void:
+	for way in ["back", "keep"]:
+		_fresh(700)
+		var ts := _screen()
+		ts.show_page("troops")
+		_exact(ts, "Hire Quay Guards").pressed.emit()
+		_exact(ts._dialog, "Max").pressed.emit()
+		_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
+		check(_all_text(ts._dialog).contains("Use your reserve?"), "%s: the reserve question is open" % way)
+		if way == "back":
+			check(ts.handle_back(), "Back stays in the town")
+		else:
+			_exact(ts._dialog, "Keep my reserve").pressed.emit()
+		check(ts._dialog != null and _exact(ts._dialog, "Hire 8 for 480 gold") != null, "%s: the picker is back with 8 chosen" % way)
+		eq(int(game.state["gold"]), 700, "%s: nothing spent" % way)
+		ts.handle_back()
+		eq(ts._dialog, null, "%s: Back on the picker closes it" % way)
+		_close()
+
+## The first enabled Build button inside the visible part of the list.
+func _build_button_in_view(ts: Control) -> Button:
+	var view: Rect2 = ts._scroll.get_global_rect()
+	for n in ts._panel.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.is_visible_in_tree() and b.text.begins_with("Build ·") and not b.disabled and view.encloses(b.get_global_rect()):
+			return b
+	return null
+
+## After a manual build, the Build buttons of the other affordable buildings
+## stay in view. A second tap at once, as in a double tap, builds nothing.
+func test_build_leaves_other_build_buttons_in_view() -> void:
+	for w in [1600, 1280]:
+		_fresh(6000)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var b := _build_button_in_view(ts)
+		check(b != null, "%d: a Build button is in view before the build" % w)
+		if b == null:
+			_close()
+			continue
+		b.pressed.emit()
+		var built: int = game.state["town"]["built"].size()
+		var gold := int(game.state["gold"])
+		for i in range(6):
+			await game.get_tree().process_frame
+		var next := _build_button_in_view(ts)
+		check(next != null, "%d: a Build button is in view after the build" % w)
+		if next != null:
+			next.pressed.emit()
+			eq(game.state["town"]["built"].size(), built, "%d: buildings after a second tap at once" % w)
+			eq(int(game.state["gold"]), gold, "%d: gold after a second tap at once" % w)
+		_close()

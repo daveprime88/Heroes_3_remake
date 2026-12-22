@@ -26,6 +26,9 @@ const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "
 const KEEP_NAMES := {"none": "None", "quarter": "A quarter", "half": "Half"}
 const TOP_BAR := 76.0
 const MARGIN := 16.0
+# After a build the list opens at its top, so the next Build button can sit
+# where the last one was. A second tap this soon is part of the first.
+const BUILD_REPEAT_MS := 600
 
 var at_town := false
 var at_post := false
@@ -48,6 +51,9 @@ var _cards := {}
 ## Troops from the last manual hire, shown on the troops page until they
 ## are sent or the page changes.
 var _last_hire := {}
+# What Android Back does on the open question, besides closing it.
+var _dialog_back := Callable()
+var _built_at := -BUILD_REPEAT_MS
 ## The troop kind and count in the open quantity picker.
 var picker_type := ""
 var picker_count := 0
@@ -101,7 +107,10 @@ func _ready() -> void:
 ## Returns false when the caller should leave the town.
 func handle_back() -> bool:
 	if _dialog != null:
+		var back := _dialog_back
 		_close_dialog()
+		if back.is_valid():
+			back.call()
 		return true
 	if page != "steward":
 		show_page("steward")
@@ -666,6 +675,8 @@ func _on_place_tapped(key: String) -> void:
 ## Builds now. If the cost would dip into the reserve, asks once and gives
 ## the exact amounts.
 func request_build(key: String) -> void:
+	if Time.get_ticks_msec() - _built_at < BUILD_REPEAT_MS:
+		return
 	var cost := int(Town.BUILDINGS[key]["cost"])
 	var gold := int(Game.state["gold"])
 	var used := Forecast.reserve_used(Game.state, cost)
@@ -677,13 +688,17 @@ func request_build(key: String) -> void:
 			Town.BUILDINGS[key]["name"], cost, gold, int(Game.state["town"]["reserve"]), used, gold - cost],
 		"Build anyway", func(): _build(key))
 
+## Builds and rings the new building in the painting. The list opens at its
+## top, where the buildings still to build come first, so their Build buttons
+## are in view.
 func _build(key: String) -> void:
 	if Town.build(Game.state, key, false):
+		_built_at = Time.get_ticks_msec()
 		Sound.sfx("build")
 		Game.save()
 		Game.changed.emit()
 	_refresh()
-	focus_building(key)
+	_set_focus(key)
 
 # --- Troops --------------------------------------------------------------
 
@@ -794,16 +809,30 @@ func _send_button(moved: Dictionary) -> Button:
 
 ## A note at the top of the troops page after a manual hire. Hired troops
 ## stay in the garrison, so the note says so and puts the send button in reach.
+## When Keep in town holds the hired troops, the note names it as the reason.
 func _hire_notice(town: Dictionary, can_send: bool) -> PanelContainer:
 	var col := UI.vbox(8)
-	var lines := "You hired %s. They wait in Saltmere until you send them to the hero." % _troop_list(_last_hire)
-	if not can_send:
-		lines += " Send them when the hero stands at Saltmere or a signal post."
-	if town.get("auto_send", false):
-		lines += " Auto-send also sends them the next time the hero reaches Saltmere or a signal post."
+	var moved: Dictionary = _send_preview()["moved"]
+	var hired := 0
+	var leaving := 0
+	for t in _last_hire:
+		hired += int(_last_hire[t])
+		leaving += mini(int(_last_hire[t]), int(moved.get(t, 0)))
+	var lines: String
+	if leaving == 0 and hired > 0:
+		lines = "You hired %s. Keep in town holds them in Saltmere to defend it. Set Keep in town to %s to send them to the hero." % [
+			_troop_list(_last_hire), KEEP_NAMES["none"]]
+	else:
+		lines = "You hired %s. They wait in Saltmere until you send them to the hero." % _troop_list(_last_hire)
+		if leaving < hired:
+			lines += " Keep in town holds some of them in Saltmere."
+		if not can_send:
+			lines += " Send them when the hero stands at Saltmere or a signal post."
+		if town.get("auto_send", false):
+			lines += " Auto-send also sends them the next time the hero reaches Saltmere or a signal post."
 	col.add_child(_text(lines, 17, UI.INK))
 	if can_send:
-		col.add_child(_send_button(_send_preview()["moved"]))
+		col.add_child(_send_button(moved))
 	var card := UI.panel(col, Color(0.16, 0.14, 0.1, 0.94))
 	var sb := UI.panel_box(Color(0.16, 0.14, 0.1, 0.94))
 	sb.border_color = UI.GOLD
@@ -986,7 +1015,10 @@ func request_hire_some(t: String, count: int) -> void:
 	_confirm("Use your reserve?",
 		"Hiring %s costs %d gold. You have %d gold and keep %d in reserve. This uses %d gold of the reserve and leaves %d gold." % [
 			_troops(t, count), cost, gold, int(Game.state["town"]["reserve"]), used, gold - cost],
-		"Hire anyway", func(): _hire_some(t, count, false))
+		"Hire anyway", func(): _hire_some(t, count, false), func():
+			picker_type = t
+			picker_count = count
+			_show_picker())
 
 func _hire_some(t: String, count: int, respect_reserve: bool) -> void:
 	_after_hire({t: count} if Town.hire(Game.state, t, count, respect_reserve) else {})
@@ -1092,7 +1124,9 @@ func retrain(index: int) -> void:
 
 # --- Question ------------------------------------------------------------
 
-func _confirm(title: String, body: String, yes: String, on_yes: Callable) -> void:
+## A question with two answers. Keep my reserve and Android Back close it and
+## then call `on_no`, if given.
+func _confirm(title: String, body: String, yes: String, on_yes: Callable, on_no := Callable()) -> void:
 	_close_dialog()
 	var col := UI.vbox(14)
 	col.custom_minimum_size = Vector2(minf(640.0, size.x - 64.0), 0)
@@ -1100,15 +1134,20 @@ func _confirm(title: String, body: String, yes: String, on_yes: Callable) -> voi
 	col.add_child(_text(body, 19, UI.INK, 400))
 	var row := UI.hbox(12)
 	row.alignment = BoxContainer.ALIGNMENT_END
-	row.add_child(UI.button("Keep my reserve", func(): _close_dialog(), 220))
+	row.add_child(UI.button("Keep my reserve", func():
+		_close_dialog()
+		if on_no.is_valid():
+			on_no.call(), 220))
 	row.add_child(UI.button(yes, func():
 		_close_dialog()
 		on_yes.call(), 200))
 	col.add_child(row)
 	_dialog = UI.overlay(UI.panel(col), 0.55)
+	_dialog_back = on_no
 	add_child(_dialog)
 
 func _close_dialog() -> void:
+	_dialog_back = Callable()
 	if _dialog != null:
 		_dialog.queue_free()
 		_dialog = null

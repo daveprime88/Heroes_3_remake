@@ -258,7 +258,8 @@ static func accept_help(state: Dictionary, offer: Dictionary) -> Dictionary:
 static func _trial(state: Dictionary) -> Dictionary:
 	return {"gold": int(state["gold"]), "town": state["town"].duplicate(true), "army": state["army"].duplicate(true)}
 
-## Hires like recruit_all(), but skips kinds that could not join a full army.
+## Hires like recruit_all(), but skips kinds that could not join a full army
+## and kinds of which the kept share would keep every recruit in town.
 static func _hire_for_army(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var kinds := []
@@ -272,6 +273,9 @@ static func _hire_for_army(state: Dictionary) -> Dictionary:
 			if kinds.size() >= 7:
 				continue
 		var n := mini(int(town["pool"][t]), spendable(state) / int(Creatures.t(t)["cost"]))
+		var have := int(town["garrison"].get(t, 0)) + n
+		if have - ceili((have + int(town.get("sent", {}).get(t, 0))) * KEEP_OPTIONS[town["keep"]]) <= 0:
+			continue
 		if hire(state, t, n, true):
 			bought[t] = n
 			if not t in kinds:

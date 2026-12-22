@@ -28,12 +28,16 @@ const Tactics := preload("res://tests/balance_tactics.gd")
 ##               previous balance runs. "manual" orders troops before a
 ##               trip to a signal post. "idle" never spends gold on town.
 ##               "help" accepts only the offer on the defeat screen.
+##   build:      "none", or "plan" for a "manual" player who builds the plan's
+##               next building by hand, above the reserve, before each order
+##               of troops. The steward stays off.
 ##   combat:     "auto" for quick combat, or "careful" for the hand-played tactics in
 ##               balance_tactics.gd.
 ##   max_attempts: losses in a row at one fight before the player gives up.
 var profile := {
 	"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first",
 	"plan": "growth", "combat": "auto", "max_attempts": 8, "town": "assisted",
+	"build": "none",
 }
 
 var game: Node
@@ -159,6 +163,10 @@ func _wants_reinforcements(objective_text: String) -> bool:
 		# Town is accessible anywhere. The player must still travel to
 		# Saltmere or a signal post to collect the new recruits.
 		if profile["reinforce"] != "after_defeat" or not fetched_since_loss:
+			if profile["build"] == "plan":
+				var nb := Town.next_building(game.state["town"])
+				if not nb.is_empty() and Town.build(game.state, nb["key"], true):
+					say("built %s" % nb["key"])
 			Town.recruit_all(game.state, true)
 	var waiting := _troops_waiting()
 	match profile["reinforce"]:

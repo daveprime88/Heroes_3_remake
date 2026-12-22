@@ -1,5 +1,8 @@
 extends "res://tests/test_case.gd"
 
+const GameScript := preload("res://autoload/game.gd")
+const DayChange := preload("res://ui/day_change.gd")
+
 func _state(gold: int) -> Dictionary:
 	return {"gold": gold, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
 
@@ -257,3 +260,106 @@ func test_no_help_offer_when_nothing_would_join() -> void:
 	kept["town"]["garrison"] = {"quay_guard": 1}
 	kept["town"]["keep"] = "half"
 	eq(Town.help_offer(kept), {}, "the last guard stays to defend the town")
+
+## A new dwelling brings one week of its recruits at once, so the player can
+## hire them on the day it is built. The Harbour Granary's bonus counts. A
+## building without troops brings none, and a second build is refused.
+func test_a_new_dwelling_brings_its_first_week_at_once() -> void:
+	var s := _state(10000)
+	var t: Dictionary = s["town"]
+	eq(Town.recruits_when_built(t, "briar"), 6, "the Briar Range promises a week of scouts")
+	eq(Town.recruits_when_built(t, "barracks"), 0, "the barracks already stand")
+	eq(Town.recruits_when_built(t, "granary"), 0, "the granary houses no troops")
+	check(Town.build(s, "briar", false), "the player builds the Briar Range")
+	eq(t["pool"], {"quay_guard": 8, "briar_scout": 6}, "six scouts wait to be hired")
+	eq(Town.recruits_when_built(t, "briar"), 0, "a built dwelling promises nothing more")
+	var before := s.duplicate(true)
+	check(not Town.build(s, "briar", false), "a second build")
+	eq(s, before, "a refused build changes nothing")
+	check(Town.build(s, "granary", false), "the granary")
+	eq(t["pool"], before["town"]["pool"], "the granary adds no recruits")
+	eq(Town.recruits_when_built(t, "stables"), 6, "four Hillrunners, half again with the granary")
+	check(Town.build(s, "stables", false), "the stables")
+	eq(t["pool"]["hillrunner"], 6, "six Hillrunners wait")
+	check(Town.hire(s, "briar_scout", 6, false), "the new scouts can be hired the same day")
+	Town.process_days(s, 8)
+	eq(t["pool"], {"quay_guard": 20, "briar_scout": 9, "hillrunner": 12}, "the next week adds the usual growth")
+
+## A reload, or a second pass over the same morning, adds no more recruits.
+func test_first_recruits_arrive_once_after_a_reload() -> void:
+	var s := _state(2000)
+	check(Town.build(s, "briar", true), "the player builds the Briar Range")
+	Town.process_days(s, 3)
+	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
+	var snap := JSON.stringify(loaded)
+	Town.process_days(loaded, 3)
+	Town.process_days(loaded, 3)
+	eq(JSON.stringify(loaded), snap, "a loaded save and two passes over day 3")
+	check(not Town.build(loaded, "briar", false), "the loaded town cannot build it again")
+	eq(int(loaded["town"]["pool"]["briar_scout"]), 6, "still six scouts")
+
+## When Hester builds a dwelling, its first recruits arrive that morning and
+## the news names them. Ending the same day again adds nothing.
+func test_steward_dwelling_brings_its_first_recruits_once() -> void:
+	var s := _state(1000)
+	var t: Dictionary = s["town"]
+	t["plan"] = "defence"
+	t["auto_build"] = true
+	var news := Town.process_days(s, 2)
+	check(t["built"].has("briar"), "Hester built the Briar Range")
+	eq(int(s["gold"]), 1000 + Town.BASE_INCOME - 800, "gold after the build")
+	eq(t["pool"], {"quay_guard": 8, "briar_scout": 6}, "six scouts wait to be hired")
+	eq(news, ["Day 2: +500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived. +6 Briar Scouts each week."],
+		"the morning news")
+	eq(DayChange.report(news, {}), ["You earned 500 gold.", "Hester built the Briar Range, and 6 Briar Scouts arrived."],
+		"the morning report keeps the recruits")
+	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
+	var snap := JSON.stringify(loaded)
+	eq(Town.process_days(s, 2), [], "no news on a second pass")
+	Town.process_days(loaded, 2)
+	eq(JSON.stringify(loaded), snap, "a reload and a second pass over day 2")
+	t["auto_recruit"] = true
+	t["reserve"] = 0
+	s["gold"] = 2000
+	news = Town.process_days(s, 3)
+	check(t["built"].has("stables"), "Hester built the Hill Stables")
+	check(news.has("Hester built the Hill Stables, and 4 Hillrunners arrived. +4 Hillrunners each week."), "the news names the Hillrunners: " + str(news))
+	s["gold"] = 3000
+	news = Town.process_days(s, 4)
+	check(news.size() > 1 and String(news[1]).begins_with("Hester built the Anchor Forge. "), "a building without troops keeps the old news: " + str(news))
+	eq(int(t["pool"]["hillrunner"]), 0, "Hester hired them the same morning")
+	eq(int(t["garrison"]["hillrunner"]), 4, "the Hillrunners wait in the garrison")
+
+## Every save from an earlier version loads with the recruits it had, and the
+## dwellings it already has bring no first-week recruits on the next morning.
+func test_old_saves_keep_their_recruits() -> void:
+	var dir := "res://tests/old_saves/"
+	var files := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.ends_with(".json"))
+	files.sort()
+	eq(files.size(), 4, "old saves")
+	for f in files:
+		var text := FileAccess.get_file_as_string(dir + f)
+		var saved: Dictionary = JSON.parse_string(text)["town"]
+		var g: Node = GameScript.new()
+		g.save_path = "user://town_old_save_test.json"
+		var w := FileAccess.open(g.save_path, FileAccess.WRITE)
+		w.store_string(text)
+		w.close()
+		check(g.load_game(), f + " loads")
+		var town: Dictionary = g.state["town"]
+		eq(_whole(town["pool"]), _whole(saved["pool"]), f + " recruits waiting")
+		eq(_whole(town["garrison"]), _whole(saved["garrison"]), f + " garrison")
+		town["auto_build"] = false
+		town["auto_recruit"] = false
+		var day := int(g.state["day"]) + 1
+		Town.process_days(g.state, day)
+		if (day - 1) % 7 != 0:
+			eq(_whole(town["pool"]), _whole(saved["pool"]), f + " recruits after the next morning")
+		g.delete_save()
+		g.free()
+
+func _whole(d: Dictionary) -> Dictionary:
+	var out := {}
+	for k in d:
+		out[k] = int(d[k])
+	return out

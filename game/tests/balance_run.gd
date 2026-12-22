@@ -27,6 +27,8 @@ const STYLES := {
 	"no_town": {"town": "idle", "chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},
 	"manual_town": {"town": "manual", "chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
 	"manual_hint": {"town": "manual", "chest": "skip", "reinforce": "after_defeat", "pickups": "none", "level": "random", "combat": "auto"},
+	# A player who builds troop dwellings by hand and hires before each lantern.
+	"manual_build": {"town": "manual", "build": "plan", "plan": "defence", "chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto"},
 	# A first-time player: quick combat, no detours for chests or gold, takes a
 	# random level-up offer and never calls reinforcements.
 	"beginner": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto"},

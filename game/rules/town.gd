@@ -5,7 +5,9 @@ extends RefCounted
 ## Income arrives each morning. If asked, the steward then builds at most
 ## one building and hires troops. `last_day` records the day already processed, so loading a save
 ## and ending the same day again cannot pay, build or recruit twice. The steward
-## never spends gold below the reserve the player set.
+## never spends gold below the reserve the player set. A new dwelling brings its
+## first week of recruits at once, because the adventure often ends before the
+## first new week.
 
 const BASE_INCOME := 500
 
@@ -100,8 +102,26 @@ static func build(state: Dictionary, key: String, respect_reserve: bool) -> bool
 	if cost > budget:
 		return false
 	state["gold"] = int(state["gold"]) - cost
+	var first := recruits_when_built(town, key)
 	_complete(town, key)
+	if first > 0:
+		var unit: String = BUILDINGS[key]["unit"]
+		town["pool"][unit] = int(town["pool"].get(unit, 0)) + first
 	return true
+
+## The recruits that wait to be hired as soon as `key` is built: one week of
+## its growth, with the Harbour Granary's bonus if the town has the granary.
+## Returns 0 for a building that is already built or houses no troops. The
+## troop kind is BUILDINGS[key]["unit"].
+static func recruits_when_built(town: Dictionary, key: String) -> int:
+	var b: Dictionary = BUILDINGS[key]
+	if not b.has("unit") or town["built"].has(key):
+		return 0
+	return _week_of(town, key)
+
+static func _week_of(town: Dictionary, key: String) -> int:
+	var mult := 1.5 if town["built"].has("granary") else 1.0
+	return int(BUILDINGS[key]["growth"] * mult)
 
 static func _complete(town: Dictionary, key: String) -> void:
 	town["built"][key] = true
@@ -114,11 +134,10 @@ static func restore(town: Dictionary, key: String) -> void:
 
 static func weekly_growth(town: Dictionary) -> Dictionary:
 	var out := {}
-	var mult := 1.5 if town["built"].has("granary") else 1.0
 	for k in town["built"]:
 		var b: Dictionary = BUILDINGS[k]
 		if b.has("unit"):
-			out[b["unit"]] = int(b["growth"] * mult)
+			out[b["unit"]] = _week_of(town, k)
 	return out
 
 ## Reject a stale quantity in full. A confirmation covers only the count
@@ -168,8 +187,13 @@ static func process_days(state: Dictionary, day: int) -> Array:
 			news.append("A new week. Fresh recruits wait at the dwellings.")
 		if town["auto_build"]:
 			var nb := next_building(town)
+			var first := 0 if nb.is_empty() else recruits_when_built(town, nb["key"])
 			if not nb.is_empty() and build(state, nb["key"], true):
-				news.append("Hester built the %s. %s" % [BUILDINGS[nb["key"]]["name"], BUILDINGS[nb["key"]]["text"]])
+				# The views keep only the first sentence of this line, so the
+				# new recruits go in that sentence.
+				var b: Dictionary = BUILDINGS[nb["key"]]
+				var came := ", and %s arrived" % Creatures.group_text(b["unit"], first) if first > 0 else ""
+				news.append("Hester built the %s%s. %s" % [b["name"], came, b["text"]])
 		if town["auto_recruit"]:
 			var bought := recruit_all(state, true)
 			for t in bought:

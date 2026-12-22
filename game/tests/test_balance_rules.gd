@@ -83,3 +83,29 @@ func test_defeat_keeps_manual_garrison_in_town() -> void:
 	eq(res.get("reinforced"), {}, "no unsolicited troops")
 	eq(game.state["army"][0]["count"], 1, "restored the checkpoint army")
 	eq(game.state["town"]["garrison"]["quay_guard"], 8, "everyone stayed in town")
+
+## The first Briar Scouts of a new Briar Range can join the army well before
+## the first new week. A second pass over the same morning, as after a
+## reload, adds no more.
+func test_a_new_dwelling_strengthens_the_army_before_day_eight() -> void:
+	game.new_game("guardian", 4)
+	game.state["gold"] = 2000
+	check(Town.build(game.state, "briar", true), "the Briar Range")
+	eq(int(game.state["town"]["pool"].get("briar_scout", 0)), 6, "scouts ready on day 1")
+	game.end_day()
+	Town.process_days(game.state, int(game.state["day"]))
+	eq(int(game.state["town"]["pool"]["briar_scout"]), 6, "no more scouts on day 2")
+	check(Town.hire(game.state, "briar_scout", 6, true), "the player hires them")
+	eq(Town.call_reinforcements(game.state).get("briar_scout", 0), 6, "the scouts join the army")
+
+## The balance style that builds by hand follows the Defence plan with the
+## steward off, so the simulation measures dwellings that the player builds.
+func test_the_hand_building_style_builds_dwellings_itself() -> void:
+	const Player := preload("res://tests/balance_player.gd")
+	const Run := preload("res://tests/balance_run.gd")
+	game.new_game("spellcaster", 3)
+	var p = Player.new(game, "bram", Run.STYLES["manual_build"])
+	check(p.play(), "the ending: " + p.stuck_reason)
+	for task in ["auto_build", "auto_recruit", "auto_send"]:
+		eq(game.state["town"][task], false, task + " stays off")
+	check(game.state["town"]["built"].has("briar") and game.state["town"]["built"].has("stables"), "built " + str(game.state["town"]["built"].keys()))

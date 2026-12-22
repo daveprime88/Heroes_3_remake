@@ -583,6 +583,7 @@ func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> voi
 	_refresh()
 
 func _on_preview_changed() -> void:
+	_update_action()
 	if minimap:
 		minimap.queue_redraw()
 	if _route_marks:
@@ -620,7 +621,7 @@ func _end_day() -> void:
 		tail = "Walk on to %s when you are ready." % journey["label"]
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
-	_info.text = summary + ("\n" + tail if tail != "" else "")
+	_info.text = (tail + "\n" if tail != "" else "") + summary
 	_refresh()
 
 ## Ends the day once. Returns the news as one line.
@@ -639,6 +640,11 @@ func _what_at(cell: Vector2i) -> String:
 		return _lower(map.describe(o))
 	return "the place you chose" if Game.is_explored(cell) else "the fog"
 
+## A journey into the fog takes the place's name once the place is in view.
+func _relabel() -> void:
+	if journey.get("target_id", "") == "" and journey.get("label", "") == "the fog" and Game.is_explored(journey["goal"]):
+		journey["label"] = _what_at(journey["goal"])
+
 ## The rest of the journey's way, as {path, costs}, without a new search.
 ## A journey without a stored route, such as one set by a test, searches once.
 func _route() -> Dictionary:
@@ -654,11 +660,15 @@ func _can_walk_today() -> bool:
 	var costs: Array = _route()["costs"]
 	return not costs.is_empty() and int(costs[0]) <= int(Game.state["hero"]["mp"])
 
+## The journey action shows while the map shows the journey's own way, or no
+## way. While the map shows the way to another place, the action hides, so
+## its button never walks a way that is not on the map.
 func _update_action() -> void:
 	var show := false
 	_cancel_btn.visible = true
 	if not journey.is_empty():
-		show = true
+		show = map.preview.is_empty() or map.preview_goal == journey["goal"]
+		_relabel()
 		var sched := Journey.schedule(_route()["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
 		var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
 		if _detour:
@@ -734,6 +744,7 @@ func walk_on() -> void:
 	var summary := ""
 	if not _detour and not _can_walk_today():
 		summary = _rest()
+	_relabel()
 	var r := Journey.reassess(Game, journey)
 	var label: String = journey["label"]
 	match r["verdict"]:
@@ -770,14 +781,17 @@ func walk_on() -> void:
 				return
 		"go":
 			_busy = false
+			_detour = false
 			journey["route"] = r["found"]
 			await _start_walk(r["found"]["path"], World.object_by_id(journey.get("target_id", "")) if journey.get("target_id", "") != "" else {}, summary)
 			return
 	_busy = false
 	_refresh()
 
+## The hint shows two lines. The instruction comes first, so a long day's
+## news can never push it out of view.
 func _say(summary: String, text: String) -> void:
-	_info.text = (summary + "\n" + text) if summary != "" else text
+	_info.text = (text + "\n" + summary) if summary != "" else text
 
 ## True while a story page, a level-up choice or a panel covers the map.
 func _overlay_open() -> bool:
@@ -894,7 +908,7 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			reached.emit("@battle:" + String(met["id"]), met)
 			return
 	journey = {}
-	_info.text = (summary + "\n" + HINT) if summary != "" else HINT
+	_say(summary, HINT)
 	_refresh()
 	# Use the object the walk was heading for once the hero stands next to it.
 	if not target.is_empty() and Game.object_visible(target):
@@ -910,6 +924,7 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 		_say(summary, HINT)
 		_refresh()
 		return
+	_relabel()
 	# The rest of a route planned before a guard came into view may enter its
 	# zone, so it is planned again with what the player knows now.
 	if journey.has("route") and not Journey.new_guards(Game, Game.hero_pos(), journey["route"]["path"], expected).is_empty():
@@ -931,7 +946,8 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 	if why == "tired":
 		_say(summary, "%sOut of moves for today. Arrival at %s %s. Tap Camp and walk on to rest here and go on." % [seen, journey["label"], when])
 	elif why == "detour":
-		_say(summary, "%sThe way round is longer. Arrival at %s %s. Tap Walk on to take it, or ✕ to stop." % [seen, journey["label"], when])
+		var take := "Walk on to take it" if sched["today"] > 0 else "Camp and walk on to rest here and take it"
+		_say(summary, "%sThe way round is longer. Arrival at %s %s. Tap %s, or ✕ to stop." % [seen, journey["label"], when, take])
 	else:
 		_say(summary, "Something stands in the way. On a new way, arrival at %s %s." % [journey["label"], when])
 	_refresh()

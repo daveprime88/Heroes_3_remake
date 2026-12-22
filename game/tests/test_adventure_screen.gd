@@ -105,7 +105,7 @@ func test_camp_and_walk_on_rests_once_and_arrives() -> void:
 	check(_adjacent(game.hero_pos(), goal), "the hero stands by the scholar")
 	check(adv.journey.is_empty(), "the journey ends on arrival")
 	check("@scholar:scholar_road" in reached_log, "the scholar's offer opens: %s" % [reached_log])
-	check(adv._info.text.begins_with("Day %d" % (day + 1)), "the hint starts with the day's news: " + adv._info.text)
+	check(adv._info.text.contains("\nDay %d" % (day + 1)), "the hint gives the day's news after the next step: " + adv._info.text)
 
 ## A journey that needs several more days still ends only one day per tap,
 ## and stops again when the moves run out.
@@ -194,7 +194,7 @@ func test_end_day_keeps_the_journey_and_renews_the_hint() -> void:
 	adv._end_day()
 	check(not adv.journey.is_empty(), "the journey survives the rest")
 	eq(adv._action_btn.text, "Walk on", "the morning action")
-	check(adv._info.text.begins_with("Day 2"), "the hint shows the new day: " + adv._info.text)
+	check(adv._info.text.begins_with("Walk on to") and adv._info.text.contains("\nDay 2"), "the hint shows the next step and the new day: " + adv._info.text)
 	check(not adv._info.text.contains("Out of moves"), "yesterday's advice is gone")
 
 ## A previewed place that needed a camp yesterday is described again after a
@@ -672,3 +672,123 @@ func test_a_clicked_button_takes_no_keyboard_press() -> void:
 			k.pressed = pressed
 			await _push(k)
 	eq(int(game.state["day"]), day, "the day after Space and Enter")
+
+func _hint_after_rest(auto: bool, width: int) -> void:
+	await _make("guardian", World.START, func():
+		game.state["hero"]["mp"] = 0
+		game.state["day"] = 7
+		game.state["town"]["last_day"] = 7
+		if auto:
+			game.state["mines"] = 1
+			game.state["gold"] = 9000
+			game.state["town"]["auto_build"] = true
+			game.state["town"]["auto_recruit"] = true, width)
+	_tap_cell(Vector2i(13, 1))
+	_tap_cell(Vector2i(13, 1))
+	await adv.walk_on()
+	await _frames(3)
+	var l: Label = adv._info
+	var first: String = l.text.split("\n")[0]
+	check(first.contains("Tap Camp and walk on"), "auto=%s width=%d: the instruction comes first: %s" % [auto, width, l.text])
+	l.text = first
+	await _frames(1)
+	check(l.get_line_count() <= l.max_lines_visible, "auto=%s width=%d: the instruction alone needs %d lines" % [auto, width, l.get_line_count()])
+	check(adv._info.size.y > 0, "the hint is laid out")
+
+## On a new-week morning with the steward's automation on, the day's news
+## needs two lines. The instruction after Camp and walk on stays in view.
+func test_hint_keeps_the_instruction_after_long_news() -> void:
+	for auto in [false, true]:
+		for width in [1600, 1280]:
+			await _hint_after_rest(auto, width)
+
+## After the player takes a detour, a later tap with too few moves rests
+## once and walks on, as Camp and walk on does on any other journey.
+func test_confirmed_detour_still_camps_and_walks_on() -> void:
+	await _make("guardian", Vector2i(12, 9), func():
+		game.state["companion"] = "odile"
+		game.state["done"]["bridge_sentries"] = true
+		game.set_flag("bridge_mended")
+		game.state["hero"]["mp"] = 0)
+	var goal := Vector2i(18, 12)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	game.state["flags"].erase("bridge_mended")
+	await adv.walk_on()
+	eq(adv._action_btn.text, "Take the new way", "the detour question")
+	await adv.walk_on()
+	await _frames(1)
+	check(not adv.journey.is_empty() and not adv._can_walk_today(), "the detour takes more than one day")
+	eq(adv._detour, false, "the detour flag after consent")
+	eq(adv._action_btn.text, "Camp and walk on", "the button after consent")
+	var day := int(game.state["day"])
+	var stood: Vector2i = game.hero_pos()
+	await adv.walk_on()
+	await _frames(1)
+	eq(int(game.state["day"]), day + 1, "the next tap rests once")
+	check(game.hero_pos() != stood, "the next tap walks on")
+
+## A guard comes into view on the mill road. The way round is longer, so the
+## walk stops for consent. The hint names the button that is shown.
+func test_detour_hint_names_the_shown_button() -> void:
+	await _make("guardian", Vector2i(19, 9), func(): game.state["hero"]["mp"] = 8)
+	var goal := Vector2i(19, 1)
+	check(not game.is_explored(World.object_by_id("mill_drakes")["pos"]), "the drakes start in the fog")
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	check(adv._info.text.contains("The way round is longer"), "the walk stops for a detour: " + adv._info.text)
+	var btn: String = adv._action_btn.text
+	check(adv._info.text.contains("Tap %s" % btn), "the hint names the button '%s': %s" % [btn, adv._info.text])
+
+## A journey that set off into the fog names the place once it is in view.
+func test_journey_names_the_place_after_the_fog_lifts() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 0)
+	var goal := Vector2i(13, 1)
+	check(not game.is_explored(goal), "the goal starts in the fog")
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await adv.walk_on()
+	await _frames(1)
+	var guard := 0
+	while not game.is_explored(goal) and not adv.journey.is_empty() and guard < 4:
+		await adv.walk_on()
+		await _frames(1)
+		guard += 1
+	check(game.is_explored(goal) and not adv.journey.is_empty(), "the goal comes into view before the journey ends")
+	check(not adv._info.text.contains("the fog") and not adv._action_text.text.contains("the fog"),
+		"the goal is in view, but the journey still says 'the fog': %s / %s" % [adv._info.text, adv._action_text.text])
+
+## While a journey is kept, the journey button shows only while the map shows
+## the journey's way. Goal draws the way to another place and hides it. A tap
+## on the journey's place shows its way and the button again.
+func test_journey_button_follows_the_drawn_way() -> void:
+	await _make("spellcaster", World.START, func(): game.state["hero"]["mp"] = 12)
+	var goal := Vector2i(12, 7)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	check(not adv.journey.is_empty() and adv._action.visible, "a journey is kept with its button")
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv.map.preview_goal != goal, "Goal draws the way to another place")
+	check(not adv._action.visible, "the journey button hides while another way is drawn")
+	_tap_cell(goal)
+	await _frames(1)
+	eq(adv.map.preview_goal, goal, "a tap on the journey's place draws its way")
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "journey", "the journey button is back")
+	eq(adv.journey.get("goal", Vector2i(-1, -1)), goal, "the journey is kept")
+
+## "Walk closer to see it" is offered only for a fogged place that a walk can
+## bring into sight. The east bank and the harbour lie behind the river on day
+## one, so the hint says that no known way leads there. The fogged marsh edge
+## comes into sight from the near bank.
+func test_fog_hint_says_walk_closer_only_when_a_walk_helps() -> void:
+	await _make("guardian", World.START)
+	for cell in [Vector2i(20, 10), Vector2i(30, 10)]:
+		_tap_cell(cell)
+		check(not game.is_explored(cell), "%s starts in the fog" % cell)
+		check(not adv._info.text.contains("Walk closer") and adv._info.text.contains("no known way leads there"),
+			"%s cannot be seen from any reachable tile: %s" % [cell, adv._info.text])
+	_tap_cell(Vector2i(13, 3))
+	check(adv._info.text.contains("Walk closer"), "a walk brings (13, 3) into sight: " + adv._info.text)

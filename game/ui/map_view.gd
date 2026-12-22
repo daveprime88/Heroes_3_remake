@@ -187,9 +187,42 @@ func preview_to(cell: Vector2i) -> Dictionary:
 	var found := Game.find_path(Game.hero_pos(), cell, true)
 	if found["path"].is_empty():
 		clear_preview()
-		return {"ok": false, "reason": "The fog hides that place. Walk closer to see it." if fogged else _why_blocked(cell)}
+		if not fogged:
+			return {"ok": false, "reason": _why_blocked(cell)}
+		if _seen_from_a_walk(cell):
+			return {"ok": false, "reason": "The fog hides that place. Walk closer to see it."}
+		return {"ok": false, "reason": "The fog hides that place, and no known way leads there yet. The goal at the top shows where to go next."}
 	show_route(found, cell)
 	return {"ok": true, "what": describe(obj) if not obj.is_empty() else ("Into the fog" if fogged else "Walk here")}
+
+## True if the hero can walk today's map to a tile from which `cell` is in
+## sight. Guards count as passable, as a planned way may lead through one.
+func _seen_from_a_walk(cell: Vector2i) -> bool:
+	var grid: Dictionary = Game._search_grid(true)
+	var cost: PackedInt32Array = grid["cost"]
+	var objs: Dictionary = grid["objs"]
+	var w := World.WIDTH
+	var reach := float(Game.sight_radius()) + 0.5
+	var start := Game.hero_pos()
+	var seen := PackedByteArray()
+	seen.resize(w * World.HEIGHT)
+	seen[start.y * w + start.x] = 1
+	var todo: Array[Vector2i] = [start]
+	while not todo.is_empty():
+		var p: Vector2i = todo.pop_back()
+		if Vector2(p - cell).length() <= reach:
+			return true
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var q := p + Vector2i(dx, dy)
+				if q.x < 0 or q.y < 0 or q.x >= w or q.y >= World.HEIGHT:
+					continue
+				var i := q.y * w + q.x
+				if seen[i] == 1 or cost[i] <= 0 or (objs.has(i) and objs[i]["type"] != "guard"):
+					continue
+				seen[i] = 1
+				todo.append(q)
+	return false
 
 # --- Input ---------------------------------------------------------------
 

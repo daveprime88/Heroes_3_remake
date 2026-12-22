@@ -2,7 +2,8 @@ extends Node
 ## Music and sound effects, with separate volume settings.
 ##
 ## Music loops in res://assets/audio/. Each ending plays its opening once
-## before repeating the reprise at the offset stored in the Ogg import.
+## before repeating the reprise at the offset stored in the Ogg import. The
+## map, the town and the battle ask music_for() for one of their three tracks.
 ## Effects: step, pickup, turn, build, lantern, melee, arrow, spell, defend,
 ## victory, defeat, level, tap (.wav).
 ##
@@ -27,6 +28,24 @@ const MUSIC_TRIM_DB := {
 	"title": -2.0, "map": -1.5, "town": -1.0, "battle": -2.5,
 	"beacon": -1.5, "flotilla": -1.5,
 }
+# The map, the town and the battle each have three tracks. The first is the
+# mode's main track. It plays when the file of another track is missing, and a
+# track without its own trim above uses the trim of the first track.
+const TRACKS := {
+	"map": ["map", "map_2", "map_3"],
+	"town": ["town", "town_2", "town_3"],
+	"battle": ["battle", "battle_2", "battle_3"],
+}
+# Battle music follows the battlefield. The meadow uses the glade's field.
+const BATTLE_TRACKS := {"shore": "battle", "glade": "battle_2", "meadow": "battle_2", "market": "battle_3"}
+# Map music follows the hero's area. Area 0 is Saltmere, the glade and the
+# market road. Area 1 is the mill country and the marsh. Area 2 is the tide
+# road and the harbour. The borders are map columns: the river (14), crossed
+# by the bridge and the marsh, and the cliffs (24), crossed by the tide road.
+# The hero leaves an area only on a tile AREA_MARGIN or more columns past a
+# border, so a step back and forth at a crossing keeps the track.
+const AREA_BORDERS := [14, 24]
+const AREA_MARGIN := 1
 # Effects and stings play at 0.8 times their amplitude (-1.94 dB), so they
 # accompany the score without crowding it.
 const QUIETER_DB := -1.94
@@ -99,6 +118,10 @@ var _sfx_started: Array[int] = []
 var _last_sfx := {}
 var _cache := {}
 var _current := ""
+# The map area whose track played last, or -1 before the first map visit.
+var _map_area := -1
+# Whether the file of each optional track exists, by track name.
+var _found := {}
 var _duck := 1.0
 var _app_paused := false
 var _released := false
@@ -155,10 +178,74 @@ func _stream(name: String, ext: String) -> AudioStream:
 	_cache[path] = s
 	return s
 
-## Crossfades to a music track. Calling it with the track already playing does nothing.
+## Crossfades to the track of `mode` ("map", "town" or "battle") that fits the
+## game `state`. A battle passes its battlefield `terrain`. The track keeps
+## playing if it stays the same.
+func music_for(mode: String, state: Dictionary, terrain := "") -> void:
+	if _released or not is_node_ready():
+		return
+	var track := track_for(mode, state, terrain, _map_area)
+	if mode == "map":
+		_map_area = TRACKS["map"].find(track)
+	music(track)
+
+## The track of `mode` for the game `state`. For the map, `last_area` is the
+## area whose track played last, or -1. For a battle, `terrain` names the field.
+static func track_for(mode: String, state: Dictionary, terrain := "", last_area := -1) -> String:
+	match mode:
+		"map":
+			var pos = state.get("hero", {}).get("pos", [World.START.x, World.START.y])
+			return TRACKS["map"][map_area(int(pos[0]), last_area)]
+		"town":
+			return TRACKS["town"][clampi(int(state.get("lanterns", 0)), 0, 2)]
+		"battle":
+			return BATTLE_TRACKS.get(terrain, TRACKS["battle"][0])
+	return mode
+
+## The map area of column `x`. A hero in `last` stays there until the tile is
+## AREA_MARGIN columns past a border. With `last` at -1, a border column
+## counts as the area east of it.
+static func map_area(x: int, last := -1) -> int:
+	var least := 0 # borders with the hero AREA_MARGIN or more columns east of them
+	var most := 0 # borders without the hero AREA_MARGIN or more columns west of them
+	var plain := 0
+	for b in AREA_BORDERS:
+		if x >= b + AREA_MARGIN:
+			least += 1
+		if x > b - AREA_MARGIN:
+			most += 1
+		if x >= b:
+			plain += 1
+	return plain if last < 0 else clampi(last, least, most)
+
+## The level trim of a music track, in dB.
+static func music_trim_db(name: String) -> float:
+	return MUSIC_TRIM_DB.get(name, MUSIC_TRIM_DB.get(_first_of_mode(name), 0.0))
+
+## The first track of the mode that `name` belongs to, or "" for a track outside the modes.
+static func _first_of_mode(name: String) -> String:
+	for mode in TRACKS:
+		if name in TRACKS[mode]:
+			return TRACKS[mode][0]
+	return ""
+
+## `name`, or the first track of its mode when the file of `name` is missing.
+func _playable(name: String) -> String:
+	var first := _first_of_mode(name)
+	if first == "" or first == name:
+		return name
+	if not _found.has(name):
+		_found[name] = ResourceLoader.exists(DIR + name + ".ogg")
+	return name if _found[name] else first
+
+## Crossfades to a music track. Calling it with the track already playing does
+## nothing. A mode track whose file is missing plays the mode's first track.
 func music(name: String) -> void:
 	# The main test runner calls into screens before this node is ready.
-	if _released or not is_node_ready() or name == _current:
+	if _released or not is_node_ready():
+		return
+	name = _playable(name)
+	if name == _current:
 		return
 	_current = name
 	# A new scene: stings that still ring bow out quickly.
@@ -172,7 +259,7 @@ func music(name: String) -> void:
 		var s := _stream(name, "ogg")
 		if s != null:
 			incoming = _quietest(_music)
-			_start(incoming, name, s, MUSIC_TRIM_DB.get(name, 0.0))
+			_start(incoming, name, s, music_trim_db(name))
 	for v in _music:
 		if v == incoming:
 			_fade(v, 1.0, FADE_IN)

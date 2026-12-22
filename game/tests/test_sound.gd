@@ -515,3 +515,175 @@ func test_homecoming_keeps_the_reprise_under_the_painting() -> void:
 		s.music(track)
 		eq(playing.get_ref(), voice.player.get_stream_playback(), "same player on the last page")
 	await _done(s)
+
+func _at(x: int, y := 10, lanterns := 0) -> Dictionary:
+	return {"hero": {"pos": [x, y]}, "lanterns": lanterns}
+
+## Makes `track` playable with another track's audio, so a test can hear an
+## area change before the new files exist. After they exist, it still works.
+func _stand_in(s: Node, track: String, audio := "town") -> void:
+	s._found[track] = true
+	s._cache[SoundScript.DIR + track + ".ogg"] = load(SoundScript.DIR + audio + ".ogg")
+
+## The map, the town and the battle each pick the planned track. The map
+## follows the area of the hero, the town the lit lanterns, and the battle its
+## field.
+func test_each_mode_and_state_picks_its_track() -> void:
+	var map := {
+		"town": "map", "candle_steps": "map", "glade_wisps": "map", "lantern_market": "map", "bram": "map",
+		"bridge_sentries": "map_2", "lantern_mill": "map_2", "mine_salt": "map_2", "moth_guard": "map_2",
+		"harbour_storm": "map_3", "ferryman": "map_3", "lantern_breakwater": "map_3", "scholar_harbour": "map_3",
+	}
+	for id in map:
+		var p: Vector2i = World.object_by_id(id)["pos"]
+		eq(SoundScript.track_for("map", _at(p.x, p.y)), map[id], "map track at %s" % id)
+	eq(SoundScript.track_for("map", {}), "map", "map track without a hero position")
+	# The far end of each crossing is in the new area.
+	eq(SoundScript.track_for("map", _at(15, 3), "", 0), "map_2", "map track on the east tile of the marsh")
+	eq(SoundScript.track_for("map", _at(15, 10), "", 0), "map_2", "map track just over the bridge")
+	eq(SoundScript.track_for("map", _at(25, 10), "", 1), "map_3", "map track on the east tile of the tide road")
+	for lit in range(4):
+		eq(SoundScript.track_for("town", _at(2, 10, lit)), ["town", "town_2", "town_3", "town_3"][lit], "town track with %d lanterns" % lit)
+	var fields := {"glade": "battle_2", "meadow": "battle_2", "market": "battle_3", "shore": "battle", "": "battle"}
+	for terrain in fields:
+		eq(SoundScript.track_for("battle", {}, terrain), fields[terrain], "battle track on '%s'" % terrain)
+
+## The area borders sit on the river and the cliffs of the map. Only the
+## bridge, the marsh and the tide road cross them, so the hero can change area
+## only at a crossing.
+func test_area_borders_follow_the_river_and_the_cliffs() -> void:
+	var walls := {SoundScript.AREA_BORDERS[0]: "~bm", SoundScript.AREA_BORDERS[1]: "~^w"}
+	for x in walls:
+		var open := []
+		for y in range(World.HEIGHT):
+			var t := World.tile(Vector2i(x, y))
+			check(t in walls[x], "tile '%s' at %d,%d on the border" % [t, x, y])
+			if t in "bmw":
+				open.append(y)
+		check(not open.is_empty(), "the border at column %d has a crossing" % x)
+	# A place to visit sits clear of a border, so its track is never in doubt.
+	for o in World.OBJECTS:
+		if o["type"] == "bridge":
+			continue
+		var x: int = o["pos"].x
+		for b in SoundScript.AREA_BORDERS:
+			check(absi(x - b) >= SoundScript.AREA_MARGIN, "%s lies outside the border margin" % o["id"])
+
+## A step back and forth at a crossing keeps the track. The hero changes area
+## only one column past the border, and changes back only one column before it.
+func test_border_margin_stops_a_flip_on_one_step() -> void:
+	for border in SoundScript.AREA_BORDERS:
+		var west: int = SoundScript.AREA_BORDERS.find(border)
+		var area := -1
+		var seen := []
+		for x in [border - 1, border, border - 1, border, border + 1, border, border + 1, border, border - 1]:
+			area = SoundScript.map_area(x, area)
+			seen.append(area)
+		eq(seen, [west, west, west, west, west + 1, west + 1, west + 1, west + 1, west], "areas on a walk over column %d" % border)
+	eq(SoundScript.map_area(14, -1), 1, "a border column without a last area counts as east")
+	eq(SoundScript.map_area(30, 0), 2, "a jump across both borders lands in the harbour")
+	_clean_settings()
+	var s := _sound()
+	_stand_in(s, "map_2")
+	s.music_for("map", _at(13))
+	_run_for(s, 1.0)
+	var playback: WeakRef = weakref(_voice(s, "map").player.get_stream_playback())
+	for x in [14, 13, 14, 13]:
+		s.music_for("map", _at(x))
+		_run_for(s, 0.2)
+	eq(s._current, "map", "track after steps back and forth on the bridge")
+	eq(playback.get_ref(), _voice(s, "map").player.get_stream_playback(), "the map track never restarts")
+	eq(_voice(s, "map_2"), null, "map_2 never starts")
+	await _done(s)
+
+## Walking over the bridge crossfades from the first map track to the second.
+## Walking back crossfades again.
+func test_area_change_crossfades() -> void:
+	_clean_settings()
+	var s := _sound()
+	_stand_in(s, "map_2")
+	s.music_for("map", _at(12))
+	_run_for(s, 1.0)
+	var first = _voice(s, "map")
+	for x in [13, 14, 15]:
+		s.music_for("map", _at(x))
+	eq(s._current, "map_2", "track one column past the river")
+	var second = _voice(s, "map_2")
+	check(second != null, "map_2 starts")
+	_run_for(s, 0.3)
+	check(first.gain > 0.0 and first.gain < 1.0, "map fades out, at %.2f after 0.3 s" % first.gain)
+	check(second.gain > 0.0 and second.gain < 1.0, "map_2 fades in, at %.2f after 0.3 s" % second.gain)
+	_run_for(s, 1.0)
+	eq(_playing_music(s), ["map_2"], "music players after the crossfade")
+	eq(second.gain, 1.0, "map_2 level after the crossfade")
+	check(absf(second.player.volume_db - SoundScript.MUSIC_TRIM_DB["map"]) < 0.01, "map_2 plays at the map trim")
+	s.music_for("map", _at(12))
+	eq(s._current, "map", "track back over the river")
+	_run_for(s, 1.5)
+	eq(_playing_music(s), ["map"], "music players after walking back")
+	await _done(s)
+
+## A track whose file is missing plays the first track of its mode. When that
+## track already plays, it carries on and does not restart.
+func test_missing_track_falls_back_to_the_first() -> void:
+	_clean_settings()
+	var s := _sound()
+	for track in ["map_2", "map_3", "town_2", "town_3", "battle_2", "battle_3"]:
+		s._found[track] = false
+	s.music_for("town", _at(2, 10, 0))
+	_run_for(s, 1.0)
+	var playback: WeakRef = weakref(_voice(s, "town").player.get_stream_playback())
+	s.music_for("town", _at(2, 10, 2))
+	eq(s._current, "town", "town_3 without its file plays")
+	eq(playback.get_ref(), _voice(s, "town").player.get_stream_playback(), "the town track does not restart")
+	for mode in SoundScript.TRACKS:
+		for track in SoundScript.TRACKS[mode]:
+			s.music(track)
+			eq(s._current, mode, "%s without its file plays" % track)
+	s.music("battle_3")
+	_run_for(s, 1.0)
+	eq(_playing_music(s), ["battle"], "music players after a missing battle track")
+	check(absf(_voice(s, "battle").player.volume_db - SoundScript.MUSIC_TRIM_DB["battle"]) < 0.01, "the fallback plays at its own trim")
+	await _done(s)
+
+## A new track uses the trim of the first track of its mode, unless the trim
+## table gives it its own.
+func test_new_tracks_use_the_trim_of_their_mode() -> void:
+	for mode in SoundScript.TRACKS:
+		for track in SoundScript.TRACKS[mode]:
+			var want: float = SoundScript.MUSIC_TRIM_DB.get(track, SoundScript.MUSIC_TRIM_DB[mode])
+			eq(SoundScript.music_trim_db(track), want, "%s trim" % track)
+	eq(SoundScript.music_trim_db("title"), SoundScript.MUSIC_TRIM_DB["title"], "title trim")
+
+## Asking for the same track again keeps the same playback: the town opened
+## twice, or a step inside one area of the map.
+func test_same_track_twice_does_not_restart() -> void:
+	_clean_settings()
+	var s := _sound()
+	_stand_in(s, "town_2")
+	s.music_for("town", _at(2, 10, 1))
+	_run_for(s, 1.0)
+	var town = _voice(s, "town_2")
+	var playback: WeakRef = weakref(town.player.get_stream_playback())
+	s.music_for("town", _at(2, 10, 1))
+	_run_for(s, 0.5)
+	eq(playback.get_ref(), town.player.get_stream_playback(), "same town playback after a second call")
+	eq(town.gain, 1.0, "town level after a second call")
+	s.music_for("map", _at(4))
+	_run_for(s, 1.0)
+	var map = _voice(s, "map")
+	playback = weakref(map.player.get_stream_playback())
+	for x in range(5, 12):
+		s.music_for("map", _at(x))
+		_run_for(s, 0.1)
+	eq(playback.get_ref(), map.player.get_stream_playback(), "same map playback on a walk inside one area")
+	eq(map.gain, 1.0, "map level on the walk")
+	await _done(s)
+
+## Screens can ask for their track before the node is ready. The call does nothing.
+func test_music_for_before_ready_does_nothing() -> void:
+	var s: Node = SoundScript.new()
+	s.music_for("map", _at(30))
+	eq(s._current, "", "current track before ready")
+	eq(s._map_area, -1, "map area before ready")
+	s.free()

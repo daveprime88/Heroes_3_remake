@@ -166,13 +166,15 @@ static func process_days(state: Dictionary, day: int) -> Array:
 	return news
 
 ## Troops that would leave the garrison when the hero calls for reinforcements.
-## The `keep` setting holds back a share of each kind to defend Saltmere.
+## Count the troops sent since each stack was last empty. Applying the share
+## to only the remaining defenders would send more on every tap or retry.
 static func reinforcements(town: Dictionary) -> Dictionary:
 	var share: float = KEEP_OPTIONS[town["keep"]]
 	var out := {}
 	for t in town["garrison"]:
 		var have: int = town["garrison"][t]
-		var stay := int(ceil(have * share))
+		var sent := int(town.get("sent", {}).get(t, 0))
+		var stay := ceili((have + sent) * share)
 		if have - stay > 0:
 			out[t] = have - stay
 	return out
@@ -194,5 +196,11 @@ static func call_reinforcements(state: Dictionary) -> Dictionary:
 				continue
 			state["army"].append({"type": t, "count": r[t]})
 		town["garrison"][t] = int(town["garrison"][t]) - r[t]
+		var sent: Dictionary = town.get("sent", {})
+		if town["garrison"][t] == 0:
+			sent.erase(t)
+		else:
+			sent[t] = int(sent.get(t, 0)) + int(r[t])
+		town["sent"] = sent
 		moved[t] = r[t]
 	return moved

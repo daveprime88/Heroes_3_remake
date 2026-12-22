@@ -68,3 +68,34 @@ func test_weekly_growth_arrives_on_day_eight() -> void:
 	eq(int(s["town"]["pool"]["quay_guard"]), 8, "pool before the new week")
 	Town.process_days(s, 8)
 	eq(int(s["town"]["pool"]["quay_guard"]), 16, "pool after the new week")
+
+## A second call or a defeat cannot drain the guards the player left in town.
+## The same share applies after a reload and after new recruits arrive.
+func test_repeat_calls_keep_the_same_garrison_share() -> void:
+	var s := _state(2400)
+	var town: Dictionary = s["town"]
+	Town.recruit_all(s, true)
+	eq(Town.call_reinforcements(s), {"quay_guard": 6}, "first call")
+	eq(Town.call_reinforcements(s), {}, "calling again sends nobody")
+	var loaded: Dictionary = JSON.parse_string(JSON.stringify(s))
+	eq(Town.call_reinforcements(loaded), {}, "reload keeps the two defenders")
+	town["pool"]["quay_guard"] = 4
+	Town.recruit_all(s, true)
+	eq(Town.call_reinforcements(s), {"quay_guard": 3}, "only three of the next four leave")
+	eq(int(town["garrison"]["quay_guard"]), 3, "a quarter of twelve stay")
+
+## Reducing the garrison share releases the difference immediately. After the
+## last defender leaves, a fresh group uses only the current setting.
+func test_changing_the_share_releases_guards_without_an_extra_day() -> void:
+	var s := _state(0)
+	var town: Dictionary = s["town"]
+	town["garrison"] = {"quay_guard": 8}
+	town["keep"] = "half"
+	eq(Town.call_reinforcements(s), {"quay_guard": 4}, "half stay")
+	town["keep"] = "quarter"
+	eq(Town.call_reinforcements(s), {"quay_guard": 2}, "two more leave")
+	town["keep"] = "none"
+	eq(Town.call_reinforcements(s), {"quay_guard": 2}, "everyone joins")
+	town["garrison"]["quay_guard"] = 4
+	town["keep"] = "half"
+	eq(Town.call_reinforcements(s), {"quay_guard": 2}, "only the new guards count")

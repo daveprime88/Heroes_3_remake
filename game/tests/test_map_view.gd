@@ -496,6 +496,34 @@ func test_reach_line_follows_only_the_outer_edge() -> void:
 		check(game.is_explored(h), "%s is explored" % h)
 		eq(inside0[h.y * World.WIDTH + h.x], 1, "the house at %s is inside the outline" % h)
 
+## Open ground that costs more than the moves left is never inside the line,
+## even when reached tiles surround it. On day one, from (5,8) with 9 moves,
+## the grass at (8,9) needs 10 moves, so the line goes round it.
+func test_open_ground_out_of_reach_is_outside_the_line() -> void:
+	_story(game, "spellcaster", Vector2i(5, 8), func(g): g.state["hero"]["mp"] = 9)
+	var reach := Reach.cells(game)
+	var pocket := Vector2i(8, 9)
+	check(game.passable(pocket) and game.is_explored(pocket), "%s is explored open ground" % pocket)
+	eq(reach[pocket.y * World.WIDTH + pocket.x], 0, "%s is out of reach with 9 moves" % pocket)
+	eq(Reach.filled(game, reach)[pocket.y * World.WIDTH + pocket.x], 0, "%s is outside the line" % pocket)
+	var bad: Array = []
+	var tried := 0
+	for hero in [Vector2i(5, 8), Vector2i(8, 10), World.START, Vector2i(7, 5), Vector2i(10, 12), Vector2i(4, 10)]:
+		for mp in [4, 7, 9, 12, 15, 20, 28]:
+			_story(game, "spellcaster", hero, func(g): g.state["hero"]["mp"] = mp)
+			if not game.passable(hero):
+				continue
+			tried += 1
+			reach = Reach.cells(game)
+			var inside := Reach.filled(game, reach)
+			var guards := Reach._guard_masks(game)
+			for i in range(reach.size()):
+				var q := Vector2i(i % World.WIDTH, i / World.WIDTH)
+				if inside[i] == 1 and reach[i] == 0 and guards[i] == 0 and game.is_explored(q) and game.passable(q):
+					bad.append("%s from %s with %d moves" % [q, hero, mp])
+	check(tried >= 30, "the sweep tried enough heroes and moves: %d" % tried)
+	eq(bad.slice(0, 6), [], "open ground inside the line that the hero cannot reach today")
+
 ## A dark lantern and the moth that the glade wisps keep start a battle, so
 ## the outline never holds them. With one move beside a candle, no step fits,
 ## and the line hides.

@@ -227,6 +227,7 @@ func test_signal_post_calls_troops_in_one_step() -> void:
 	await _make("guardian", Vector2i(21, 8), func():
 		game.set_flag("moth")
 		game.state["lanterns"] = 2
+		game.state["town"]["keep"] = "quarter"
 		game.state["town"]["garrison"] = {"quay_guard": 20})
 	var before := int(game.state["army"][0]["count"])
 	_tap_cell(Vector2i(21, 9))
@@ -240,7 +241,24 @@ func test_signal_post_calls_troops_in_one_step() -> void:
 	adv._action_btn.pressed.emit()
 	check(int(game.state["army"][0]["count"]) > before + 15, "the second call adds the new recruits")
 
-## Reaching Saltmere calls the spare troops and then opens the town as before.
+## A new player can collect Hester's whole first group in one tap at a signal
+## post. The town keeps its gold reserve even when every guard joins the hero.
+func test_first_call_sends_every_recruit_by_default() -> void:
+	await _make("guardian", Vector2i(21, 8), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 2
+		game.state["town"]["auto_build"] = false
+		game.end_day())
+	var before := int(game.state["army"][0]["count"])
+	var gold := int(game.state["gold"])
+	check(gold >= int(game.state["town"]["reserve"]), "the reserve survived recruitment")
+	eq(adv.nearby_station(), "waypoint", "the town panel recognises the post")
+	_tap_cell(Vector2i(21, 9))
+	eq(int(game.state["army"][0]["count"]), before + 8, "all eight guards joined")
+	eq(int(game.state["town"]["garrison"]["quay_guard"]), 0, "no hidden garrison")
+	eq(int(game.state["gold"]), gold, "calling paid recruits costs nothing")
+
+## Reaching Saltmere brings the recruits into the hero's army before town opens.
 func test_town_calls_troops_then_opens() -> void:
 	await _make("guardian", Vector2i(3, 10), func(): game.state["town"]["garrison"] = {"briar_scout": 8})
 	adv._use_object(World.object_by_id("town"))
@@ -249,7 +267,7 @@ func test_town_calls_troops_then_opens() -> void:
 	for a in game.state["army"]:
 		if a["type"] == "briar_scout":
 			scouts = int(a["count"])
-	eq(scouts, 7 + 6, "briar scouts after the call")
+	eq(scouts, 7 + 8, "all scouts joined the main hero")
 
 # --- Minimap and looking around ---------------------------------------------
 

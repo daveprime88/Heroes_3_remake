@@ -57,7 +57,7 @@ static func new_town() -> Dictionary:
 		"auto_build": true,
 		"auto_recruit": true,
 		"reserve": 500,
-		"keep": "quarter",
+		"keep": "none",
 		"spells": [],
 		"last_day": 1,
 		"news": [],

@@ -205,7 +205,7 @@ static func call_troops(game: Node, place: String) -> Dictionary:
 				full.append(t)
 		if not full.is_empty():
 			why = "the army already has seven kinds of troops"
-		lines.append("Guarding Saltmere: %s (%s)." % [troops_text(stay), why])
+		lines.append("Waiting in Saltmere: %s (%s)." % [troops_text(stay), why])
 	if not moved.is_empty():
 		game.save()
 		game.changed.emit()

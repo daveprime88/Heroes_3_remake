@@ -334,7 +334,7 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	left.add_child(_text(steward_line(out), 18))
 	left.add_child(_upcoming(out))
 	var homes = Game.state.get("homes", null)
-	if typeof(homes) == TYPE_DICTIONARY:
+	if Game.flag("ferryman") and typeof(homes) == TYPE_DICTIONARY:
 		var done := 0
 		for k in Vista.HOMES:
 			if Forecast.home_ready(Game.state, k):
@@ -691,7 +691,7 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 		if n > 0:
 			stays[t] = n
 	send.add_child(_text("Joins the army: %s." % _troop_list(moved), 17))
-	send.add_child(_text("Stays to defend Saltmere: %s." % _troop_list(stays), 17, UI.DIM))
+	send.add_child(_text("Waiting in Saltmere: %s." % _troop_list(stays), 17, UI.DIM))
 	if moved.size() < r.size():
 		send.add_child(_text("The army already has 7 groups, so new kinds of troops stay in town.", 16, UI.DIM))
 	var call_btn := UI.button("Call troops to the army", func(): call_troops())

@@ -47,12 +47,13 @@ func test_protected_moths_start_with_a_four_round_ward() -> void:
 func test_defeat_sends_spare_garrison_troops_to_the_army() -> void:
 	game.new_game("spellcaster", 10)
 	game.state["army"] = [{"type": "quay_guard", "count": 1}]
+	game.state["town"]["keep"] = "quarter"
 	game.state["town"]["garrison"] = {"quay_guard": 8}
 	var b: Battle = game.begin_battle("lantern_market")
 	b.apply({"t": "auto"})
 	eq(b.outcome, "lose", "one guard loses")
 	var res: Dictionary = game.finish_battle(b)
-	# The default keep setting holds back a quarter (2 of 8) to defend Saltmere.
+	# The player set aside two of the eight guards for Saltmere.
 	eq(res.get("reinforced", {}), {"quay_guard": 6}, "troops sent")
 	eq(int(game.state["army"][0]["count"]), 7, "army after the defeat")
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "troops kept in Saltmere")

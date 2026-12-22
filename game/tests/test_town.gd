@@ -74,6 +74,7 @@ func test_weekly_growth_arrives_on_day_eight() -> void:
 func test_repeat_calls_keep_the_same_garrison_share() -> void:
 	var s := _state(2400)
 	var town: Dictionary = s["town"]
+	town["keep"] = "quarter"
 	Town.recruit_all(s, true)
 	eq(Town.call_reinforcements(s), {"quay_guard": 6}, "first call")
 	eq(Town.call_reinforcements(s), {}, "calling again sends nobody")

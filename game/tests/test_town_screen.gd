@@ -243,6 +243,8 @@ func test_restored_places_light_up() -> void:
 	var ts := _screen()
 	var start: int = ts.vista.light_count()
 	eq(start, 4, "only the barracks windows on day one")
+	check(not _all_text(ts).contains("Family homes ready"), "the town keeps Callum's secret")
+	game.set_flag("ferryman")
 	game.state["lanterns"] = 3
 	for k in Town.BUILDINGS:
 		game.state["town"]["built"][k] = true

@@ -336,7 +336,7 @@ func _home_result(candle_id: String) -> void:
 	var house: String = World.FAMILIES[candle_id]["house"]
 	if Game.state.get("homes", {}).get(candle_id, false):
 		Sound.sfx("pickup")
-		adventure.toast("Hester will ready the %s house for the homecoming." % house)
+		adventure.toast("Hester will light a fire at the %s house." % house)
 	else:
 		adventure.toast("You need %d gold for Hester to ready the %s house." % [World.HOME_COST, house])
 

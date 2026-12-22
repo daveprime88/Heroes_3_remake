@@ -102,7 +102,7 @@ func test_callable_troops_changes_nothing() -> void:
 	game.state["town"]["garrison"] = {"quay_guard": 20}
 	var before: String = game.snapshot()
 	var c := Journey.callable_troops(game.state)
-	eq(c, {"quay_guard": 15}, "a quarter stays by default")
+	eq(c, {"quay_guard": 20}, "all troops join by default")
 	eq(game.snapshot(), before, "the state after the preview")
 
 ## A call moves the spare troops once and reports who joined and who stays.

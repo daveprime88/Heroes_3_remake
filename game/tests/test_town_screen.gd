@@ -1405,7 +1405,8 @@ func test_troop_cards_show_each_state() -> void:
 	var locked := _troop_card_of(ts, "hillrunner")
 	check(_hire_button(ts, "hillrunner") == null, "locked: no Hire button")
 	check(locked.find_child("Picture_stables", true, false) != null, "locked: the picture of the Hill Stables")
-	check(_all_text(locked).contains("Needs Hill Stables"), _all_text(locked))
+	# The same words as a waiting building on the Buildings tab.
+	check(_all_text(locked).contains("Needs the Hill Stables"), _all_text(locked))
 	check(_all_text(locked).contains("+4 a week"), "locked: what the dwelling would give: " + _all_text(locked))
 	# Green growth means a working dwelling, so a locked card shows it grey.
 	var growth_colour := func(t: String) -> Color:

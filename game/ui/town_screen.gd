@@ -1518,8 +1518,9 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 		_tappable(card, _troops_tap(func(): _set_focus(dw)))
 	return card
 
-## "Needs" with the dwelling's small picture and name, as tall as a button.
-## A tap anywhere on it opens the dwelling's closer look, where it can be built.
+## "Needs the" with the dwelling's small picture and name, as tall as a
+## button and in the words of the Buildings tab. A tap anywhere on it opens
+## the dwelling's closer look, where it can be built.
 func _troops_needs_chip(dw: String) -> Control:
 	var row := UI.hbox(8)
 	row.name = "Needs"
@@ -1529,7 +1530,8 @@ func _troops_needs_chip(dw: String) -> Control:
 	var open := _troops_tap(func(): open_building(dw))
 	pic.tapped.connect(func(_k): open.call())
 	row.add_child(pic)
-	var l := _text("Needs %s" % Town.BUILDINGS[dw]["name"], 16, UI.INK, 90)
+	var l := _text("Needs the %s" % Town.BUILDINGS[dw]["name"], 16, UI.INK, 90)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)
 	_tappable(row, open)

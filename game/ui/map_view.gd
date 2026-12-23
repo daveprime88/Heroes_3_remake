@@ -10,9 +10,6 @@ extends Control
 ##    hero and small ambient details.
 ## 3. The fog: a starfield shader with soft edges round the explored tiles.
 ## 4. The path preview and the objective marker, which show through the fog.
-## Today's reach is a thin green dotted line round its outer edge, on layer 2
-## under the fog. It shows while the hero waits for an order, with a faint red
-## patch under each guard's zone. See `reach.gd`.
 ## With Sound.reduced_motion on, the ambient animation stops and the map only
 ## redraws when something changes.
 
@@ -31,7 +28,6 @@ signal preview_changed
 
 const MapPaint := preload("res://ui/map/paint.gd")
 const MapArt := preload("res://ui/map/sprites.gd")
-const Reach := preload("res://ui/reach.gd")
 const GROUND := preload("res://ui/map/ground.gdshader")
 const FOG := preload("res://ui/map/fog.gdshader")
 const TILE := 72.0
@@ -41,34 +37,15 @@ const DRAG_START := 14.0
 const MAX_BAKE_SCALE := 1.49
 ## Unexplored texels round the fog mask, so the world edge is always dark.
 const FOG_PAD := 2
-## The reach line: short green dots with a faint dark edge under them, so the
-## line reads on grass, sand and road. Dots and gaps are in big-map pixels.
-const REACH_INK := Color(0.42, 0.95, 0.36, 0.82)
-const REACH_EDGE := Color(0.0, 0.12, 0.02, 0.4)
-const REACH_DASH := 2.5
-const REACH_GAP := 6.5
-const REACH_WIDTH := 2.5
-## The patch under the zone of each guard in view while the reach shows.
-const ZONE_TINT := Color(0.85, 0.12, 0.08, 0.45)
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
 var preview: Dictionary = {}
 var preview_goal := Vector2i(-1, -1)
 var walking := false
-## False while something covers the map, such as a story page or the change
-## of day. The adventure screen sets it. The reach border then hides.
-var reach_wanted := true
 ## Taps on the map do nothing until this time, in milliseconds since start.
 ## A double tap that ends the change of day then cannot give an order.
 var taps_ignored_until := 0
-## Microseconds the last reach search took, and the number of searches, for
-## performance checks.
-var reach_usec := 0
-var reach_runs := 0
-var _reach := PackedByteArray()
-var _reach_dashes := PackedVector2Array()
-var _reach_key := ""
 var _press_pos := Vector2.ZERO
 var _press_cam := Vector2.ZERO
 var _pressed := false
@@ -147,7 +124,6 @@ func _process(delta: float) -> void:
 	_update_dust(delta, still)
 	_last_hero = hero_px
 	_sync_layers()
-	refresh_reach()
 	_since_draw += delta
 	# Ambient animation runs at about 30 frames a second to save battery.
 	# With reduced motion the map redraws only after a change.
@@ -250,65 +226,6 @@ func _seen_from_a_walk(cell: Vector2i) -> bool:
 				seen[i] = 1
 				todo.append(q)
 	return false
-
-# --- Today's reach ----------------------------------------------------------
-
-## What the reach depends on: the hero's tile and moves, the fog, the flags
-## that open roads, the companion, the lanterns and the objects still there.
-func _reach_state_key() -> String:
-	var s: Dictionary = Game.state
-	if s.is_empty():
-		return ""
-	return "%s|%d|%d|%d|%d|%s|%d" % [Game.hero_pos(), int(s["hero"]["mp"]), String(s.get("explored", "")).hash(),
-		s["flags"].hash(), s["done"].hash(), s["companion"], int(s["lanterns"])]
-
-## Searches again when something the reach depends on has changed. The
-## search runs once for each change, never once for each frame, and never
-## while the hero walks.
-func refresh_reach() -> void:
-	if walking:
-		return
-	var key := _reach_state_key()
-	if key == _reach_key:
-		return
-	_reach_key = key
-	if key == "":
-		_reach = PackedByteArray()
-		_reach_dashes = PackedVector2Array()
-		return
-	var t0 := Time.get_ticks_usec()
-	_reach = Reach.cells(Game)
-	reach_usec = Time.get_ticks_usec() - t0
-	reach_runs += 1
-	var any := Reach.has_step(Game, _reach)
-	_reach_dashes = Reach.border_dashes(Game, _reach, TILE, REACH_DASH, REACH_GAP) if any else PackedVector2Array()
-	_dirty = true
-
-## One byte for each tile, 1 where the hero can still stand today. See `reach.gd`.
-func reach_cells() -> PackedByteArray:
-	refresh_reach()
-	return _reach
-
-## True while the map draws the reach border: the hero waits for an order,
-## nothing covers the map, and at least one step fits in today's moves.
-func reach_shown() -> bool:
-	return reach_wanted and not walking and not _reach_dashes.is_empty()
-
-func set_reach_wanted(on: bool) -> void:
-	if on != reach_wanted:
-		reach_wanted = on
-		_dirty = true
-
-func _draw_reach() -> void:
-	if not reach_shown():
-		return
-	for o in Game.visible_objects():
-		if Game.guard_seen(o) and _in_view(Rect2((Vector2(o["pos"]) - Vector2.ONE) * TILE, Vector2(3, 3) * TILE)):
-			_soft_at(_o(o["pos"]) + Vector2(TILE, TILE) / 2.0, Vector2(3.4, 3.0) * TILE, ZONE_TINT)
-	draw_set_transform(-cam, 0.0, Vector2.ONE)
-	draw_multiline(_reach_dashes, REACH_EDGE, REACH_WIDTH + 2.0, true)
-	draw_multiline(_reach_dashes, REACH_INK, REACH_WIDTH, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # --- Input ---------------------------------------------------------------
 
@@ -540,16 +457,13 @@ func _draw() -> void:
 	var v := _view_tiles()
 	_draw_bridge()
 	_draw_causeway()
-	# The reach line shows on the bridge and the causeway, where a walk can
-	# end, and stays under the starry fog.
-	_draw_reach()
 	_draw_starfog(v)
 	_draw_market()
 	_draw_buildings()
 	_draw_harbour_boats()
 	_draw_labels()
 	var objs := _objects_to_draw(v)
-	_draw_reach_hints(objs)
+	_draw_use_rings(objs)
 	for o in objs:
 		_draw_object(o)
 	_draw_beams()
@@ -849,7 +763,7 @@ func _label(text: String, cell: Vector2i, at: Vector2, flame: bool) -> void:
 # --- Objects ---
 
 ## A gold ring under each object next to the hero: one tap uses it.
-func _draw_reach_hints(objs: Array) -> void:
+func _draw_use_rings(objs: Array) -> void:
 	if walking:
 		return
 	var hero := Game.hero_pos()

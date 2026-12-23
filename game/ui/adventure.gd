@@ -490,7 +490,6 @@ func _layout() -> void:
 # --- Refresh -------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	map.set_reach_wanted(not day_changing() and not _overlay_open())
 	_hint_when_clear()
 	if _toast_t > 0.0:
 		_toast_t -= delta
@@ -816,7 +815,6 @@ func _show_day_change(news: Array, growth: Dictionary, short: bool, gold_before:
 	_day_change = dc
 	add_child(dc)
 	_night = false
-	map.set_reach_wanted(false)
 	_refresh()
 
 ## Morning sends the night's gold from the report's coin to the counter.

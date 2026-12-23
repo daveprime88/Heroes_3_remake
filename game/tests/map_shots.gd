@@ -7,16 +7,16 @@ extends Node
 ##   Godot --path . --resolution 1600x720 --audio-driver Dummy \
 ##     --rendering-method gl_compatibility --script res://tests/map_shots_main.gd \
 ##     -- --out=/tmp/map_shots
-## Add --only=reach-day for only the reach outline and the change of day, or
-## --only=map-2 for those and the sidebar's lanterns, candles, Town dot and
-## flying gold.
+## Add --only=day for only day one with and without a route and the change of
+## day, or --only=map-2 for those and the sidebar's lanterns, candles, Town
+## dot and flying gold.
 ## It never writes a save, and it builds only the adventure screen.
 ## `map_shots_main.gd` starts it once the autoloads exist.
 
 const Adventure := preload("res://ui/adventure.gd")
 
 var out := "user://map_shots"
-## With --only=reach-day, only today's reach and the change of day.
+## With --only=day, only day one and the change of day.
 var only := ""
 var game: Node
 var holder: Control
@@ -70,8 +70,8 @@ func _run() -> void:
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(holder)
 	var t0 := Time.get_ticks_msec()
-	if only == "reach-day" or only == "map-2":
-		await _reach_and_day()
+	if only == "day" or only == "map-2":
+		await _day_one_and_day()
 		if only == "map-2":
 			await _sidebar_and_gold()
 		Sound.release_and_quit()
@@ -164,55 +164,30 @@ func _run() -> void:
 		draw_total += adv.map.draw_usec
 		frames += 1
 	print("mean frame: %.2f ms over %d frames, map _draw() %.2f ms" % [(Time.get_ticks_usec() - t1) / 1000.0 / frames, frames, draw_total / 1000.0 / frames])
-	print("reach search on the open map: %.2f ms" % (adv.map.reach_usec / 1000.0))
-	await _reach_and_day()
+	await _day_one_and_day()
 	Sound.release_and_quit()
 
-## Today's reach at full and low moves, beside the fog and with a way shown,
-## and moments of the change of day. Names carry the window width.
-func _reach_and_day() -> void:
+## Day one with no route, then with a route that needs a second day, and
+## moments of the change of day. Names carry the window width.
+func _day_one_and_day() -> void:
 	var w := int(get_viewport().get_visible_rect().size.x)
 	var tag := "%d_" % w
 	await _scene("guardian", World.START, func(): pass)
 	adv.day_change_scale = 1.0
-	await shot(tag + "30_reach_full_moves")
-	await _scene("guardian", World.START, func(): game.state["hero"]["mp"] = 9)
-	await shot(tag + "31_reach_low_moves")
-	await _scene("guardian", Vector2i(12, 10), func():
-		game.set_flag("moth")
-		game.state["lanterns"] = 1
-		game.state["companion"] = "bram"
-		game.set_flag("bridge_mended")
-		_reveal([Vector2i(9, 10), Vector2i(15, 8)]))
-	await shot(tag + "32_reach_beside_fog_water_and_guards")
-	# The glade wisps' zone after Not yet: the outline holds the zone's tiles.
-	await _scene("guardian", Vector2i(8, 3), func(): game.state["hero"]["mp"] = 20)
-	await shot(tag + "34_reach_inside_a_guard_zone")
-	# The harbour squall's zone holds a signal post and a candle.
-	await _scene("spellcaster", Vector2i(28, 8), func():
-		game.set_flag("moth")
-		game.state["lanterns"] = 2
-		game.state["companion"] = "odile"
-		_reveal([Vector2i(28, 12), Vector2i(30, 10)])
-		game.state["hero"]["mp"] = 14)
-	await shot(tag + "35_reach_harbour_14_moves")
-	# The whole map explored, full moves: the outer limit of a day shows.
-	await _scene("guardian", Vector2i(20, 10), func():
-		game.set_flag("moth")
-		game.state["lanterns"] = 1
-		game.state["companion"] = "bram"
-		game.set_flag("bridge_mended")
-		var all := PackedByteArray()
-		all.resize(World.WIDTH * World.HEIGHT)
-		all.fill(1)
-		game.state["explored"] = Marshalls.raw_to_base64(all))
-	await shot(tag + "36_reach_open_map_full_moves")
-	await _scene("spellcaster", Vector2i(10, 16), func(): game.set_flag("moth"))
-	for cell in [Vector2i(8, 19), Vector2i(7, 18), Vector2i(12, 18)]:
-		if game.passable(cell):
-			adv.map._tap(adv.map._o(cell) + Vector2(36, 36))
-			break
-	await shot(tag + "33_reach_with_a_way_shown", 0.3)
+	await shot(tag + "30_day_one_no_route")
+	# With full moves, only the far north-east of the west bank needs a second
+	# day. The view sits between the hero and the goal so both show.
+	await _scene("guardian", World.START, func(): pass)
+	var goal := Vector2i(13, 2)
+	adv.map.center_on(adv.map._center(World.START).lerp(adv.map._center(goal), 0.5), true)
+	adv.map._tap(adv.map._o(goal) + Vector2(36, 36))
+	await shot(tag + "31_day_one_two_day_route", 0.3)
+	# Later on day one, with 12 moves left, a walk east needs a second day.
+	await _scene("guardian", World.START, func(): game.state["hero"]["mp"] = 12)
+	goal = Vector2i(12, 9)
+	adv.map.center_on(adv.map._center(World.START).lerp(adv.map._center(goal), 0.5), true)
+	adv.map._tap(adv.map._o(goal) + Vector2(36, 36))
+	await shot(tag + "32_day_one_12_moves_two_day_route", 0.3)
 
 	# The night before a new week, with the steward building and hiring.
 	await _scene("guardian", World.START, func():
@@ -242,7 +217,6 @@ func _reach_and_day() -> void:
 	await shot(tag + "45_day_reduced_motion", 0.15)
 	dc.finish()
 	Sound.reduced_motion = false
-	print("reach search at the start: %.2f ms" % (adv.map.reach_usec / 1000.0))
 
 ## The sidebar with 0, 1 and 3 lanterns lit and some candle memories seen,
 ## the Town dot on and off, and coins on their way to the gold figure from a

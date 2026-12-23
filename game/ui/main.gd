@@ -651,7 +651,7 @@ func show_help() -> void:
 	col.add_child(UI.heading("How to play", 30))
 	for line in [
 		"Map: tap a place to see the path and when you arrive. Tap the same place again to walk. Drag to look around.",
-		"Green dots are reachable today. Red dots need another day. End day to rest and collect income.",
+		"Green arrows show the steps you can walk today. A moon marks where you camp. Red arrows need another day. End day to rest and collect income.",
 		"Guards attack when you step next to them. Before a fight you can still back away.",
 		"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
 		"Each melee attack draws one strike back per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",

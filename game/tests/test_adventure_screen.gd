@@ -989,7 +989,7 @@ func test_hero_sheet_shows_that_skills_scroll() -> void:
 	check(bar.visible and bar.size.x >= 8, "the hero column's scroll bar is %.1f wide" % bar.size.x)
 	sheet.free()
 
-# --- Today's reach and the change of day ----------------------------------------
+# --- The change of day ----------------------------------------------------------
 
 ## The screen position of the middle of a map tile, for input through the
 ## viewport. The view moves there first if needed.
@@ -1009,19 +1009,14 @@ func _press_at(pos: Vector2, pressed: bool) -> void:
 	e.global_position = pos
 	tree.root.push_input(e)
 
-## The outline shows while the hero waits for an order and hides while a
-## story page or a panel covers the map.
-func test_reach_outline_hides_under_a_panel() -> void:
+## On day one with no route chosen, the map shows no outline of the day's
+## reach. The Moves bar and a tapped route show the hero's limits instead.
+func test_no_reach_outline_on_the_map() -> void:
 	await _make("guardian", World.START)
 	await _frames(2)
-	check(adv.map.reach_shown(), "the outline shows on day one")
-	var cover := Control.new()
-	holder.add_child(cover)
-	await _frames(2)
-	check(not adv.map.reach_shown(), "the outline hides under a panel")
-	cover.free()
-	await _frames(2)
-	check(adv.map.reach_shown(), "the outline shows again")
+	check(not adv.map.has_method("set_reach_wanted"), "the map has no reach outline to switch")
+	check(adv.map.preview.is_empty(), "no route shows before a tap")
+	eq(int(adv._moves_bar.get_meta("value")), int(game.state["hero"]["mp"]), "the Moves bar shows today's moves")
 
 ## The change of day covers the screen, names the new day and ends by itself
 ## after about 1.5 seconds. The Moves bar is then full and the hint bar still
@@ -1041,15 +1036,12 @@ func test_day_change_names_the_day_and_ends_by_itself() -> void:
 	eq(dc._title.text, "Day 2", "the title")
 	check(absf(dc.total - 1.5) < 0.001, "it lasts 1.5 seconds, not %.2f" % dc.total)
 	check(dc.get_global_rect().encloses(adv.get_global_rect()), "it covers the whole screen")
-	check(not adv.map.reach_shown(), "the outline hides while the day changes")
 	eq(int(adv._moves_bar.get_meta("value")), 4, "the Moves bar keeps last night's moves until morning")
 	await tree.create_timer(1.7).timeout
 	check(not adv.day_changing() and not is_instance_valid(dc), "the change ends by itself")
 	var full := int(game.stats()["max_mp"])
 	eq(int(adv._moves_bar.get_meta("value")), full, "the Moves bar is full in the morning")
 	check(adv._info.text.contains("Day 2"), "the hint bar keeps the news: " + adv._info.text)
-	await _frames(2)
-	check(adv.map.reach_shown(), "the outline shows again in the morning")
 	await tree.create_timer(adv.TAP_GRACE_MS / 1000.0).timeout
 	check(not adv.handle_back(), "Android Back works again")
 	Sound.reduced_motion = was

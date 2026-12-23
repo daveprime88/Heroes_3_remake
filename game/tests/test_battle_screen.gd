@@ -130,6 +130,43 @@ func test_spell_deaths_wait_for_the_spell() -> void:
 	check(not bs._killed_by_next_spell(2), "a stack the spell missed is not held")
 	_close(bs)
 
+## Previews, prompts, the Quick combat question and the moths' first line only
+## read the rules. A breakwater battle played through the screen with all of
+## them gives the same events as a replay of its saved setup and orders.
+func test_screen_leaves_the_rules_events_unchanged() -> void:
+	game.new_game("guardian", 77)
+	var b: Battle = game.begin_battle("lantern_breakwater")
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, "lantern_breakwater")
+	bs.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	for turn in 12:
+		if b.outcome != "" or not bs._can_act():
+			break
+		for e in b.enemies_of(b.active()):
+			_tap(bs, bs._px(e["pos"]))
+			bs.handle_back()
+		bs._quick()
+		bs.handle_back()
+		bs._refresh_hud()
+		var cmd := {"t": "wait"} if turn % 3 == 0 and not b.waited_this_round.has(b.active_id) else {"t": "defend"}
+		if turn == 4:
+			cmd = {"t": "spell", "spell": "ward", "target": b.active_id}
+		bs._command(cmd)
+		_finish(bs)
+	bs._quick()
+	bs._quick()
+	_finish(bs)
+	check(b.outcome != "", "the battle ends")
+	var again := Battle.replay(game.state["battle"]["setup"], game.state["battle"]["commands"])
+	eq(b.commands, again.commands, "orders")
+	eq(JSON.stringify(b.events), JSON.stringify(again.events), "events of the screen's battle and of the replay")
+	eq(b.log_lines, again.log_lines, "log lines")
+	_close(bs)
+	game.new_game("guardian", 5)
+
 func test_screen_plays_a_battle_to_the_end() -> void:
 	var data := _data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}, {"type": "hillrunner", "count": 4}],
 		[{"type": "fog_wisp", "count": 8}, {"type": "coal_sprite", "count": 4}])
@@ -164,6 +201,81 @@ func test_hint_says_whose_turn_it_is() -> void:
 	_play_until_enemy_turn(bs)
 	check(bs._info.text.begins_with("Enemy turn: 6 Fog Wisps."), "enemy's turn hint: " + bs._info.text)
 	_close(bs)
+
+## The turn prompt offers an attack only when the acting stack can reach an
+## enemy. Fast Hillrunners at the far edge of the field cannot, so the prompt
+## offers Wait and a move, as at the start of the glade battle.
+func test_turn_prompt_offers_wait_when_no_enemy_is_in_reach() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	eq(bs.battle.active()["type"], "hillrunner", "the Hillrunners act first")
+	eq(bs._info.text, "Your turn: 2 Hillrunners. No enemy in reach. Wait to act later this round, or tap a glowing hex to move.",
+		"prompt with no enemy in reach")
+	_close(bs)
+	bs = _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]), {1: Vector2i(5, 3)})
+	eq(bs._info.text, "Your turn: 2 Hillrunners. Tap an enemy to attack, or a glowing hex to move.", "prompt with an enemy in reach")
+	_close(bs)
+
+## Wait and Defend are named only as the rules allow them. A stack that has
+## waited this round cannot wait again, so the prompt offers Defend, with the
+## damage cut that the rules apply until the stack's next turn.
+func test_turn_prompt_offers_defend_after_a_wait() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	var a: Dictionary = bs.battle.active()
+	bs.battle.waited_this_round[a["id"]] = true
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Tap a glowing hex to move, or defend to take 30% less damage until its next turn.",
+		"prompt after a wait")
+	eq(roundi((1.0 - Battle.DEFEND_FACTOR) * 100), 30, "the rules' Defend cut")
+	# Hemmed in by its own troops, the stack can neither move nor reach anyone.
+	var walls := []
+	for n in Hex.neighbors(a["pos"]):
+		walls.append(n)
+	for n in walls:
+		bs.battle.obstacles[n] = true
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Defend to take 30% less damage until its next turn.",
+		"prompt with no wait and no move")
+	bs.battle.waited_this_round.clear()
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Wait to act later this round, or defend to take 30% less damage until its next turn.",
+		"prompt with a wait and no move")
+	_close(bs)
+
+## A spell leaves the same stack to act. The prompt says so, and the board
+## stays open for its order.
+func test_turn_prompt_after_a_spell_says_the_troops_can_act() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	bs._command({"t": "spell", "spell": "glimmer", "target": 1})
+	_finish(bs)
+	check(bs._can_act(), "the player still decides")
+	check(bs._info.text.begins_with("Your turn: 2 Hillrunners. Your troops can still act. No enemy in reach."), "prompt after a spell: " + bs._info.text)
+	bs._command({"t": "wait"})
+	_finish(bs)
+	check(not bs._info.text.contains("can still act"), "the next decision has the plain prompt: " + bs._info.text)
+	_close(bs)
+
+## A tap on an enemy out of reach gives the reason first, then the numbers.
+func test_out_of_reach_tap_gives_the_reason_first() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(bs._info.text.begins_with("Out of reach this turn. 6 Fog Wisps: attack 3"), "hint for an enemy out of reach: " + bs._info.text)
+	eq(bs.sel_kind, "", "nothing is selected")
+	eq(bs.battle.commands.size(), 0, "no order")
+	_close(bs)
+
+## The longest turn prompts and the out-of-reach hint stay within two lines on
+## a 1280×720 screen, so the bottom bar keeps its band.
+func test_long_turn_prompts_fit_a_1280_screen() -> void:
+	var data := _data([{"type": "moth_swarm", "count": 20}, {"type": "quay_guard", "count": 114}], [{"type": "fog_wisp", "count": 6}])
+	var bs := _screen_sized(data, Vector2(1280, 720))
+	var texts := [
+		"Your turn: 114 Quay Guards. Your troops can still act. No enemy in reach. Tap a glowing hex to move, or defend to take 30% less damage until its next turn.",
+		"Your turn: 20 Lantern Moths. Your troops can still act. No enemy in reach. Wait to act later this round, or tap a glowing hex to move.",
+		"Out of reach this turn. " + bs._describe(bs.battle.stack_by_id(2)),
+		"Out of reach this turn. " + bs._describe(bs.battle.stack_by_id(1)),
+	]
+	for t in texts:
+		bs._info.text = t
+		var bar := _settled_bar(bs)
+		check(bar.size.y <= 66.0 and bs._info.get_line_count() <= 2, "%d px, %d lines: %s" % [bar.size.y, bs._info.get_line_count(), t])
+	_close_sized(bs)
 
 ## Choosing Starfall in the spellbook casts nothing. It shows the mana cost
 ## and the exact losses over every enemy stack, and a tap on an enemy casts.
@@ -227,20 +339,99 @@ func test_mend_ignores_unhurt_stacks() -> void:
 	eq(bs._pv["text"], "+2", "label for two scouts that stand again")
 	_close(bs)
 
-## At the breakwater the top bar shows the moths' count and how long their
-## ward lasts, and warns when the ward has faded.
+## At the breakwater the top bar shows the moths' picture and count in the
+## words of the Fight panel, and a gold shield with the rounds of ward left.
+## Once the ward has faded the shield is empty and the chip says so.
 func test_moth_objective_shows_count_and_ward() -> void:
 	var data := _data([{"type": "quay_guard", "count": 10}, {"type": "moth_swarm", "count": 20}], [{"type": "fog_wisp", "count": 6}])
 	data["protect"] = "moth_swarm"
 	var bs := _screen(data)
 	check(bs._objective != null, "the screen has an objective")
 	bs._update_objective()
-	eq(bs._objective.text, "Lantern Moths: 20/20 · Ward: 4 rounds", "objective at the start")
+	eq(bs._objective.text, "Keep alive: 20/20", "objective at the start")
+	eq(bs._objective_ward.text, "4 rounds", "ward at the start")
+	check(bs._objective_shield.full, "the shield is gold at the start")
+	var marks: Array = bs._order_row.find_children("ProtectMark", "", true, false)
+	eq(marks.size(), 1, "one gold shield in the turn order, on the moths")
 	bs.disp[1]["ward"] = 0
 	bs.disp[1]["count"] = 13
 	bs._update_objective()
-	eq(bs._objective.text, "Lantern Moths: 13/20 · No ward", "objective after the ward fades")
+	eq(bs._objective.text, "Keep alive: 13/20", "objective after a loss")
+	eq(bs._objective_ward.text, "No shield", "ward after it fades")
+	check(not bs._objective_shield.full, "the shield is empty after the ward fades")
 	_close(bs)
+
+## The moths' first turn says what they are for, once in a game: keep at
+## least one alive, and their shield cuts damage by the rules' ward factor.
+## The board stays open, and the line lasts until the player gives an order.
+func test_first_moth_turn_gives_their_job_once() -> void:
+	game.new_game("guardian", 5)
+	check(not game.hint_shown("protect"), "a new game has not shown the moths' job")
+	var data := _data([{"type": "moth_swarm", "count": 20}, {"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}])
+	data["protect"] = "moth_swarm"
+	var bs := _screen(data)
+	eq(bs.battle.active()["type"], "moth_swarm", "the moths act first")
+	eq(roundi((1.0 - Battle.WARD_FACTOR) * 100), 40, "the rules' ward cut")
+	eq(bs._info.text, "Your turn: 20 Lantern Moths. Keep at least one gold moth alive. Their shield cuts damage by 40%.", "the moths' first prompt")
+	check(game.hint_shown("protect"), "the game records the line")
+	check(bs._protected(bs.battle.stack_by_id(0)), "the moths carry the gold shield")
+	check(not bs._protected(bs.battle.stack_by_id(1)), "the guards do not")
+	check(not bs._protected(bs.battle.stack_by_id(2)), "an enemy does not")
+	bs.handle_back()
+	bs._refresh_hud()
+	check(bs._info.text.contains("gold moth"), "the line stays until an order: " + bs._info.text)
+	var cell: Vector2i = bs.battle.reach(bs.battle.active()).keys().filter(func(c): return c != bs.battle.active()["pos"])[0]
+	_tap(bs, bs._px(cell))
+	eq(bs.sel_kind, "move", "the board stays open for a move")
+	bs._command({"t": "defend"})
+	_finish(bs)
+	check(not bs._info.text.contains("gold moth"), "the next prompt is plain: " + bs._info.text)
+	_close(bs)
+	bs = _screen(data)
+	check(bs._info.text.begins_with("Your turn: 20 Lantern Moths.") and not bs._info.text.contains("gold moth"), "a second battle has the plain prompt: " + bs._info.text)
+	_close(bs)
+	bs = _screen_sized(data, Vector2(1280, 720))
+	bs._info.text = "Your turn: 20 Lantern Moths. " + bs._protect_line()
+	var bar := _settled_bar(bs)
+	check(bar.size.y <= 66.0 and bs._info.get_line_count() <= 2, "the line fits at 1280: %d px, %d lines" % [bar.size.y, bs._info.get_line_count()])
+	_close_sized(bs)
+
+## A lost breakwater battle at `hero` class, with `mana` and `spells` at the
+## start of the fight.
+func _lost_breakwater(cls: String, mana: int, spells: Array) -> Control:
+	game.new_game(cls, 5)
+	game.state["hero"]["mana"] = mana
+	var b: Battle = game.begin_battle("lantern_breakwater")
+	b.setup_data["hero"]["spells"] = spells
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, "lantern_breakwater")
+	bs.size = Vector2(1280, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	b.outcome = "lose"
+	bs._show_result()
+	return bs
+
+## After a lost breakwater battle the advice to renew the moths' shield comes
+## only when the hero knows Lantern Ward and starts the next try with the mana
+## for it. Otherwise it says to hold the moths back and attack the shooters.
+func test_moth_defeat_advice_fits_the_hero() -> void:
+	var cost := int(Creatures.SPELLS["ward"]["cost"])
+	var cases := [
+		["guardian", cost, ["glimmer", "ward"], "Keep the Lantern Moths behind your guards. Cast Lantern Ward on them when their shield fades."],
+		["guardian", cost - 1, ["glimmer", "ward"], "Hold the Lantern Moths back behind your guards, and attack the Coal Sprites that shoot."],
+		["spellcaster", 30, ["glimmer", "ember"], "Hold the Lantern Moths back behind your guards, and attack the Coal Sprites that shoot."],
+	]
+	for c in cases:
+		var bs := _lost_breakwater(c[0], c[1], c[2])
+		var row: Node = bs._result_panel.find_child("ProtectAdvice", true, false)
+		check(row != null, "%s: the defeat panel advises on the moths" % [c])
+		var shown := _texts(bs._result_panel)
+		check(c[3] in shown, "%s: advice %s" % [c, shown])
+		check(_find(bs._result_panel, "Button", "Try again") != null, "%s: the retry stays" % [c])
+		_close(bs)
+	game.new_game("guardian", 5)
 
 ## A battle without a stack to protect has no objective chip in the top bar.
 func test_plain_battle_has_no_objective() -> void:
@@ -261,7 +452,7 @@ func test_moth_ward_follows_the_shown_round() -> void:
 	bs._command({"t": "defend"})
 	eq(bs.battle.stack_by_id(1)["ward"], 3, "the rules' ward in round 2")
 	bs._update_objective()
-	check(bs._objective.text.ends_with("Ward: 4 rounds"), "objective before round 2 plays: " + bs._objective.text)
+	eq(bs._objective_ward.text, "4 rounds", "ward before round 2 plays")
 	while bs._ev_i < bs.battle.events.size():
 		var e: Dictionary = bs.battle.events[bs._ev_i]
 		if bs._anim:
@@ -270,7 +461,7 @@ func test_moth_ward_follows_the_shown_round() -> void:
 		if e["t"] == "round":
 			break
 	bs._update_objective()
-	check(bs._objective.text.ends_with("Ward: 3 rounds"), "objective after the round banner: " + bs._objective.text)
+	eq(bs._objective_ward.text, "3 rounds", "ward after the round banner")
 	_close(bs)
 
 ## A started battle on a screen inside a host of `size` with the game's theme,
@@ -818,6 +1009,106 @@ func test_own_stack_tap_clears_the_selection() -> void:
 	eq(bs.battle.commands.size(), 0, "orders after one enemy tap that followed an own-stack tap")
 	_close(bs)
 
+## When a blow can kill nobody, the hint gives the damage range in place of
+## "kills 0", and the counter-strike stays in the hint and on the field.
+func test_preview_gives_damage_when_nothing_falls() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 1}], [{"type": "reed_drake", "count": 3}]), {1: Vector2i(3, 3)})
+	eq(bs.battle.active()["type"], "quay_guard", "the guard acts first")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	eq(bs.sel_kind, "attack", "the tap previews an attack")
+	var p: Dictionary = bs.battle.preview(0, 1, bs.sel_cell, "melee")
+	eq(p["kmax"], 0, "no drake can fall")
+	var dmg: String = bs._range(p["dmin"], p["dmax"])
+	check(bs._info.text.begins_with("Attack 3 Reed Drakes: %s damage, none fall. It strikes back: you lose " % dmg), "attack hint: " + bs._info.text)
+	check(not bs._info.text.contains("kills"), "no kill count in the hint: " + bs._info.text)
+	eq(bs._pv["text"], dmg + " dmg", "damage label on the field")
+	check(String(bs._pv.get("react", "")).begins_with("Counter: lose "), "the counter label stays: %s" % bs._pv)
+	_close(bs)
+	bs = _screen(_data([{"type": "briar_scout", "count": 1}], [{"type": "reed_drake", "count": 1}]))
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	p = bs.battle.preview(0, 1, bs.battle.stack_by_id(0)["pos"], "ranged")
+	eq(p["kmax"], 0, "the drake cannot fall to one arrow")
+	check(bs._info.text.begins_with("Shoot 1 Reed Drake: %s damage, it survives. No counter-strike." % bs._range(p["dmin"], p["dmax"])), "shot hint: " + bs._info.text)
+	_close(bs)
+	bs = _screen(_data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}]), {1: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(bs._info.text.begins_with("Attack 30 Fog Wisps: kills "), "a blow that kills keeps the kill count: " + bs._info.text)
+	_close(bs)
+
+## An Ember Bolt that can kill nobody gives its damage and that none fall, in
+## the words of an attack, and the label on the field agrees with the hint.
+func test_ember_preview_gives_damage_when_nothing_falls() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "storm_spirit", "count": 3}, {"type": "storm_spirit", "count": 1}]))
+	for id in [1, 2]:
+		var st: Dictionary = bs.battle.stack_by_id(id)
+		var h: Dictionary = bs.battle.spell_forecast("ember", id)[0]
+		eq(h["kills"], 0, "Ember Bolt cannot kill a Storm Spirit")
+		bs._pick_spell("ember")
+		_tap(bs, bs._px(st["pos"]))
+		var effect := "it survives" if st["count"] == 1 else "none fall"
+		eq(bs._info.text, "Cast Ember Bolt on %s: %d damage, %s. Tap again to cast." % [bs._name(st), h["dmg"], effect], "Ember hint")
+		eq(bs._pv["text"], "%d dmg" % h["dmg"], "Ember label on the field")
+		bs.handle_back()
+	eq(bs.battle.commands.size(), 0, "no order")
+	_close(bs)
+
+## How much of the other figures the pills in `place` hide.
+func _cover(bs: Control, place: Array, target: int) -> float:
+	var area := 0.0
+	for p in place:
+		for f: Rect2 in bs._figure_rects(target):
+			area += (p["rect"] as Rect2).intersection(f).get_area()
+	return area
+
+## The kill label and the counter label over a target with another stack
+## touching it from above move under the target's feet, where they hide no
+## other figure. In a group of touching stacks on the top row they go beside
+## the target, below the top bar, where they hide almost nothing.
+func test_preview_labels_avoid_touching_stacks() -> void:
+	for w in [1280, 1560, 1600]:
+		var data := _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}, {"type": "dusk_moth", "count": 5}])
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		bs.battle.stacks[1]["pos"] = Vector2i(4, 2)
+		bs.battle.stacks[2]["pos"] = Vector2i(4, 1)
+		bs._sync_all()
+		eq(bs.battle.active()["type"], "hillrunner", "%d: the Hillrunners act" % w)
+		_tap(bs, bs._px(Vector2i(4, 2)) + Vector2(-bs.R * 0.6, 0))
+		eq(bs.sel_target, 1, "%d: the wisps are the target" % w)
+		check(bs._pv.get("react", "") != "", "%d: the preview has a counter label" % w)
+		var font: Font = bs.get_theme_default_font()
+		var lines := [[bs._pv["text"], UI.RED, 22], [bs._pv["react"], UI.RED, 17]]
+		var place: Array = bs._pill_layout(font, 1, lines)
+		var above: Array = bs._pills_at(font, bs._feet(1).x, bs._feet(1).y - bs._sprite_size("fog_wisp").y - 16.0, -32.0, lines)
+		check(_cover(bs, above, 1) > 0.0, "%d: over the head the labels would hide the moths" % w)
+		eq(_cover(bs, place, 1), 0.0, "%d: the chosen labels hide no other figure" % w)
+		for p in place:
+			var r: Rect2 = p["rect"]
+			check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0 and r.position.x >= 0.0 and r.end.x <= w, "%d: label %s stays in the field" % [w, r])
+		_close_sized(bs)
+		# The same group on the top row, with a third stack touching from below.
+		data = _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}, {"type": "dusk_moth", "count": 5}, {"type": "coal_sprite", "count": 6}])
+		bs = _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		bs.battle.stacks[1]["pos"] = Vector2i(5, 0)
+		bs.battle.stacks[2]["pos"] = Vector2i(4, 1)
+		bs.battle.stacks[3]["pos"] = Vector2i(5, 1)
+		bs._sync_all()
+		_tap(bs, bs._px(Vector2i(5, 0)) + Vector2(0, -bs.R * 0.9))
+		eq(bs.sel_target, 1, "%d: the wisps on the top row are the target" % w)
+		lines = [[bs._pv["text"], UI.RED, 22], [bs._pv.get("react", "Counter"), UI.RED, 17]]
+		place = bs._pill_layout(font, 1, lines)
+		var under: Array = bs._pills_at(font, bs._feet(1).x, bs._feet(1).y + 40.0, 32.0, lines)
+		var area := 0.0
+		for p in place:
+			area += (p["rect"] as Rect2).get_area()
+		check(_cover(bs, under, 1) > 0.25 * area, "%d: under the feet the labels would hide the row below" % w)
+		check(_cover(bs, place, 1) < 0.05 * area, "%d: the top-row labels hide %d px² of %d" % [w, _cover(bs, place, 1), area])
+		for p in place:
+			var r: Rect2 = p["rect"]
+			check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0, "%d: top-row label %s stays below the top bar" % [w, r])
+		_close_sized(bs)
+
 ## The counter-strike label has no minus sign in front of a range.
 func test_counter_label_reads_as_a_loss() -> void:
 	var bs := _screen(_data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}]), {1: Vector2i(4, 3)})
@@ -1023,6 +1314,60 @@ func test_two_levels_at_once_name_the_level_reached() -> void:
 	var row: Control = Pictures.xp_row(206, 299, 505)
 	eq(_find(row, "Label", "2 levels up!") != null, true, "the mark says 2 levels up!")
 	row.free()
+
+## The first tap on Quick combat says what it costs: the hero may spend mana,
+## and losses stay after a win. The mana sentence comes only when the fight
+## on its own would cast. The question changes nothing in the battle.
+func test_quick_combat_asks_with_its_costs() -> void:
+	var data := _data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}], [{"type": "fog_wisp", "count": 8}])
+	var bs := _screen(data)
+	var events: int = bs.battle.events.size()
+	bs._quick()
+	eq(bs._info.text, "Fight automatically? Your hero may spend mana. Losses stay after a win. Tap again.", "the question with spells")
+	eq(bs.battle.events.size(), events, "events after the question")
+	eq(bs.battle.commands.size(), 0, "orders after the question")
+	eq(int(bs.battle.hero["mana"]), 30, "mana after the question")
+	check(not bs.battle.auto_player, "the army waits for the second tap")
+	bs._quick()
+	check(bs.battle.auto_player, "the second tap starts Quick combat")
+	_close(bs)
+	data["hero"]["spells"] = []
+	bs = _screen(data)
+	bs._quick()
+	eq(bs._info.text, "Fight automatically? Losses stay after a win. Tap again.", "the question without spells")
+	_close(bs)
+
+## A win that spent mana shows a blue drop with the mana before and after.
+## A win that spent none, and a defeat, which gives the mana back, show none.
+func test_result_shows_the_mana_a_win_spent() -> void:
+	var bs := _won_screen("glade_wisps", 0, -1, 0)
+	check(bs._result_panel.find_child("Mana", true, false) == null, "no mana row when no mana was spent")
+	_close(bs)
+	game.new_game("guardian", 5)
+	game.state["hero"]["mana"] = 10
+	var b: Battle = game.begin_battle("glade_wisps")
+	b.apply({"t": "auto"})
+	eq(b.outcome, "win", "Quick combat wins the glade")
+	check(int(b.hero["mana"]) < 10, "Quick combat spent mana: %d left" % int(b.hero["mana"]))
+	bs = BattleScreen.new()
+	bs.setup(b, "glade_wisps")
+	bs.size = Vector2(1280, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	bs._show_result()
+	var row: Node = bs._result_panel.find_child("Mana", true, false)
+	check(row != null, "the result has a mana row")
+	if row != null:
+		check(row.get_child(0).get("kind") == "mana", "the row starts with a mana drop")
+		eq((row.get_child(1) as Label).text, "Mana: 10 → %d" % int(b.hero["mana"]), "mana before and after")
+	eq(int(game.state["hero"]["mana"]), int(b.hero["mana"]), "the hero keeps the mana that is left")
+	_close(bs)
+	bs = _lost_screen(func(s): s["gold"] = 520)
+	bs.battle.hero["mana"] = 0
+	bs._build_result()
+	check(bs._result_panel.find_child("Mana", true, false) == null, "no mana row after a defeat")
+	_close(bs)
 
 ## A lantern battle shows the lantern, lit after a win.
 func test_lantern_battle_result_shows_the_lantern() -> void:

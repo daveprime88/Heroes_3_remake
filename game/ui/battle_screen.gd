@@ -111,8 +111,14 @@ var _btn_auto: Button
 var _btn_speed: Button
 var _spell_popup: Control
 var _result_shown := false
-## The objective chip for a battle with a stack to protect. Null otherwise.
+## The objective chip for a battle with a stack to protect: the count, the
+## shield and the rounds of ward left. Null otherwise.
 var _objective: Label
+var _objective_shield: ShieldBadge
+var _objective_ward: Label
+## A one-time line that replaces the action in the turn prompt until the
+## player gives an order. Empty when there is none.
+var _hint_line := ""
 
 func setup(b: Battle, obj_id: String) -> void:
 	battle = b
@@ -236,7 +242,8 @@ func _build_ui() -> void:
 	_log_panel.visible = false
 	add_child(_log_panel)
 
-## The stack the player must keep alive, its count and its ward, in the top bar.
+## The stack the player must keep alive, in the top bar: its picture and
+## count, as the Fight panel words it, and its gold shield with the rounds left.
 func _build_objective() -> Control:
 	var chip := PanelContainer.new()
 	var st := UI.panel_box(Color(0.1, 0.16, 0.26, 0.92))
@@ -250,10 +257,16 @@ func _build_objective() -> Control:
 	chip.add_theme_stylebox_override("panel", st)
 	var row := UI.hbox(6)
 	row.add_child(UI.troop_icon(battle.protect_type, 34))
-	_objective = UI.label("", 17, UI.INK)
+	_objective = UI.label("", 17, UI.GREEN)
 	_objective.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_objective)
+	_objective_shield = ShieldBadge.new()
+	row.add_child(_objective_shield)
+	_objective_ward = UI.label("", 17, UI.INK)
+	_objective_ward.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_objective_ward.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(_objective_ward)
 	chip.add_child(row)
 	return chip
 
@@ -270,11 +283,28 @@ func _update_objective() -> void:
 			count += int(disp[s["id"]]["count"])
 			start += int(s["start_count"])
 			ward = maxi(ward, int(disp[s["id"]]["ward"]))
-	var shield: String = "Ward: %d %s" % [ward, "round" if ward == 1 else "rounds"] if ward > 0 else "No ward"
-	var txt := "Lantern Moths: %d/%d · %s" % [count, start, shield]
+	var txt := "Keep alive: %d/%d" % [count, start]
 	if _objective.text != txt:
 		_objective.text = txt
-		_objective.add_theme_color_override("font_color", UI.INK if ward > 0 else Color(1.0, 0.7, 0.45))
+	var left: String = "%d %s" % [ward, "round" if ward == 1 else "rounds"] if ward > 0 else "No shield"
+	if _objective_ward.text != left:
+		_objective_ward.text = left
+		_objective_ward.add_theme_color_override("font_color", UI.INK if ward > 0 else Color(1.0, 0.7, 0.45))
+		_objective_shield.full = ward > 0
+		_objective_shield.queue_redraw()
+
+## The gold shield of the stack to protect, as the field draws it: gold while
+## its ward lasts, a dark plate with a gold rim once the ward is gone.
+class ShieldBadge extends Control:
+	var full := true
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(24, 30)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		preload("res://ui/battle_fx.gd").shield(self, size / 2.0, size.y - 4.0, full)
 
 ## Shrinks the hint's font until the text fits in two lines at the hint's width.
 ## The text is measured off the label: a trial size on the label itself would
@@ -981,6 +1011,7 @@ func _command(cmd: Dictionary) -> void:
 	if not _can_act() and cmd.get("t") != "auto":
 		return
 	_clear_selection()
+	_hint_line = ""
 	# A cast leaves the same stack active. Wait adds it back to the queue
 	# when the wait animation starts.
 	_acting_id = battle.active_id
@@ -998,7 +1029,8 @@ func _quick() -> void:
 		return
 	if not _auto_armed:
 		_auto_armed = true
-		_info.text = "Tap Quick combat again: the army fights the rest of the battle on its own."
+		var spends := "Your hero may spend mana. " if _quick_spends_mana() else ""
+		_info.text = "Fight automatically? %sLosses stay after a win. Tap again." % spends
 		return
 	_auto_armed = false
 	# Quick combat speeds up this fight. Only the speed button changes
@@ -1006,6 +1038,13 @@ func _quick() -> void:
 	_fast = true
 	_update_speed_label()
 	_command({"t": "auto"})
+
+## True if Quick combat would cast a spell. A copy of the battle plays the
+## rest on its own from the same seed and orders, so the answer is exact and
+## the battle on screen does not change.
+func _quick_spends_mana() -> bool:
+	var trial := Battle.replay(battle.setup_data, battle.commands + [{"t": "auto"}])
+	return int(trial.hero["mana"]) < int(battle.hero["mana"])
 
 func _clear_selection() -> void:
 	sel_cell = Vector2i(-1, -1)
@@ -1077,12 +1116,13 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		sel_kind = "shoot"
 		sel_target = enemy["id"]
 		var p := battle.preview(act["id"], enemy["id"], act["pos"], "ranged")
-		_info.text = "Shoot %s: kills %s.%s No counter-strike. Tap again to shoot." % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
+		_info.text = "Shoot %s: %s.%s No counter-strike. Tap again to shoot." % [_name(enemy), _effect(p, enemy), _luck_note()]
 		_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED}
 		return
 	var from := _attack_cell(enemy, pos, act)
 	if from.x < 0:
-		_info.text = _describe(enemy) + "  Out of reach."
+		# The reason comes before the stack's numbers, where a quick read finds it.
+		_info.text = "Out of reach this turn. " + _describe(enemy)
 		_clear_selection()
 		return
 	if sel_kind == "attack" and sel_target == enemy["id"] and sel_cell == from:
@@ -1093,7 +1133,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 	sel_target = enemy["id"]
 	sel_cell = from
 	var p := battle.preview(act["id"], enemy["id"], from, "melee")
-	var txt := "Attack %s: kills %s.%s" % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
+	var txt := "Attack %s: %s.%s" % [_name(enemy), _effect(p, enemy), _luck_note()]
 	var react := ""
 	# The rules let a target strike back only if it survives the blow and still
 	# has its reaction, or is steadfast. kmin is the fewest it can lose.
@@ -1124,6 +1164,13 @@ func _luck_note() -> String:
 	if luck <= 0:
 		return ""
 	return " Luck may double it (%d%%)." % mini(100, roundi(Battle.LUCK_CHANCE_PER_POINT * luck * 100))
+
+## What a previewed blow does in the hint: the kill range, or the damage range
+## when no creature can fall.
+func _effect(p: Dictionary, target: Dictionary) -> String:
+	if p["kmax"] == 0:
+		return "%s damage, %s" % [_range(p["dmin"], p["dmax"]), "it survives" if target["count"] == 1 else "none fall"]
+	return "kills %s" % _range(p["kmin"], p["kmax"])
 
 ## The short label over a previewed target: the kill range, or that it falls.
 func _kill_label(p: Dictionary, target: Dictionary) -> String:
@@ -1266,7 +1313,10 @@ func _tap_spell(st: Dictionary) -> void:
 	var color := UI.BLUE
 	if spell_mode == "ember":
 		var h: Dictionary = battle.spell_forecast("ember", st["id"])[0]
-		txt += ": %d damage, %s" % [h["dmg"], "all fall" if h["count"] == 0 else "kills %d" % h["kills"]]
+		var fall := "all fall" if h["count"] == 0 else "kills %d" % h["kills"]
+		if h["kills"] == 0:
+			fall = "it survives" if st["count"] == 1 else "none fall"
+		txt += ": %d damage, %s" % [h["dmg"], fall]
 		label = _spell_hit_label(h)
 		color = UI.RED
 	elif spell_mode == "mend":
@@ -1376,6 +1426,13 @@ func _refresh_hud() -> void:
 		var l := UI.label(str(disp[s["id"]]["count"]), 16)
 		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		h.add_child(l)
+		if _protected(s):
+			# The same gold shield marks the stack to protect in the turn order.
+			var mark := ShieldBadge.new()
+			mark.name = "ProtectMark"
+			mark.full = disp[s["id"]]["ward"] > 0
+			mark.custom_minimum_size = Vector2(16, 20)
+			h.add_child(mark)
 		box.add_child(h)
 		_order_row.add_child(box)
 	_refresh_counters()
@@ -1388,8 +1445,43 @@ func _refresh_hud() -> void:
 		# After a cast the player can still read the book and plan next round.
 		_btn_spell.disabled = battle.hero["spells"].is_empty()
 		if sel_kind == "" and spell_mode == "":
-			var hint := "Shoot an enemy, or move." if battle.can_shoot(a) else "Tap an enemy to attack, or a glowing hex to move."
-			_info.text = "Your turn: %s. %s" % [_name(a), hint]
+			# The first turn of the stack to protect says what it is for, once.
+			if _protected(a) and not Game.hint_shown("protect"):
+				Game.mark_hint("protect")
+				_hint_line = _protect_line()
+			_info.text = _turn_prompt(a)
+
+## The hint at the start of a player decision. It offers an attack only when
+## the acting stack can reach or shoot an enemy this turn. Otherwise it offers
+## Wait and a move, or Defend when one of those is not possible.
+func _turn_prompt(a: Dictionary) -> String:
+	var txt := "Your turn: %s." % _name(a)
+	# A cast leaves the same stack to act, with nothing recorded after the spell.
+	if not battle.events.is_empty() and battle.events.back()["t"] == "spell":
+		txt += " Your troops can still act."
+	if _hint_line != "":
+		return txt + " " + _hint_line
+	var reach := battle.reach(a)
+	if battle.can_shoot(a):
+		return txt + " Shoot an enemy, or move."
+	for e in battle.enemies_of(a):
+		if _attackable(e, a, reach):
+			return txt + " Tap an enemy to attack, or a glowing hex to move."
+	var can_wait: bool = not battle.waited_this_round.has(a["id"])
+	var can_move := reach.size() > 1
+	var defend := "Defend to take %d%% less damage until its next turn" % roundi((1.0 - Battle.DEFEND_FACTOR) * 100)
+	txt += " No enemy in reach."
+	if can_wait and can_move:
+		return txt + " Wait to act later this round, or tap a glowing hex to move."
+	if can_wait:
+		return txt + " Wait to act later this round, or %s." % defend.to_lower()
+	if can_move:
+		return txt + " Tap a glowing hex to move, or %s." % defend.to_lower()
+	return txt + " %s." % defend
+
+## The job of the stack to protect, with the damage cut of its ward from the rules.
+func _protect_line() -> String:
+	return "Keep at least one gold moth alive. Their shield cuts damage by %d%%." % roundi((1.0 - Battle.WARD_FACTOR) * 100)
 
 # --- Drawing -------------------------------------------------------------
 
@@ -1717,7 +1809,13 @@ func _draw_stack(s: Dictionary, act: Dictionary, can: bool, att_ok: Dictionary) 
 		draw_colored_polygon(PackedVector2Array([b + Vector2(-11, -12), b + Vector2(11, -12), b + Vector2(11, 2), b + Vector2(0, 13), b + Vector2(-11, 2)]), Color(0, 0, 0, 0.5 * a))
 		draw_colored_polygon(PackedVector2Array([b + Vector2(-9, -10), b + Vector2(9, -10), b + Vector2(9, 1), b + Vector2(0, 10), b + Vector2(-9, 1)]), Color(UI.BLUE, a))
 	if s["ward"] > 0:
-		draw_arc(feet + Vector2(0, -R * 0.1), R * 0.95, PI * 1.05, PI * 1.95, 28, Color(0.6, 0.85, 1.0, (0.35 + 0.2 * pulse) * a), 3.0, true)
+		# The ward over the stack to protect has the gold of its shield.
+		var wc := FX.SHIELD_GOLD if _protected(s) else Color(0.6, 0.85, 1.0)
+		draw_arc(feet + Vector2(0, -R * 0.1), R * 0.95, PI * 1.05, PI * 1.95, 28, Color(wc, (0.35 + 0.2 * pulse) * a), 3.0, true)
+
+## True for a stack of the player's that the battle is lost without.
+func _protected(s: Dictionary) -> bool:
+	return s["side"] == "player" and s["type"] == battle.protect_type
 
 ## The stack's creature count on a small plate at its front corner, where it
 ## stays inside the stack's own hex.
@@ -1743,6 +1841,11 @@ func _draw_count(s: Dictionary, d: Dictionary, c: Vector2) -> void:
 	var base := Vector2(centre.x - tw2 / 2.0, centre.y + fsk * 0.36)
 	draw_string_outline(font, base, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsk, 4, Color(0, 0, 0, 0.6 * a))
 	draw_string(font, base, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsk, Color(1, 1, 1, a))
+	if _protected(s):
+		# The same gold shield as the top bar, with the rounds of ward left on it.
+		var ward: int = d["ward"]
+		var at := Vector2(rect.position.x - 14.0, centre.y) if _rest_face(s) > 0 else Vector2(rect.end.x + 14.0, centre.y)
+		FX.shield(self, at, 30.0, ward > 0, a, font, str(ward) if ward > 0 else "")
 
 ## Expected results on the field, stacked over the target so the kills and the
 ## counter-strike read together. Near the top bar they move under its feet.
@@ -1762,31 +1865,97 @@ func _draw_preview_labels(_act: Dictionary) -> void:
 		lines.append([react, Color(1.0, 0.7, 0.4), 17])
 	_labels_over(font, _pv["target"], lines)
 
-## Draws `lines` of [text, colour, size] over a stack. Near the top bar they move
-## under its feet, or with `clamp_top` stay over it just below the bar.
+## Draws `lines` of [text, colour, size] over a stack. See _pill_layout().
 func _labels_over(font: Font, id: int, lines: Array, clamp_top := false) -> void:
+	for p in _pill_layout(font, id, lines, clamp_top):
+		_pill(font, p)
+
+## Where the pills for `lines` over stack `id` go, as {rect, text, color, size}.
+## They go above the stack's head, under its feet, beside it on the left or the
+## right, or over its head just below the top bar. A place must stay between
+## the top bar and the log line. Of the places that fit, the one that covers
+## the least of the other figures and of the stack's own count wins, in that
+## order on a tie. With `clamp_top` they stay above the head, just below the bar.
+func _pill_layout(font: Font, id: int, lines: Array, clamp_top := false) -> Array:
 	var t := battle.stack_by_id(id)
 	if t.is_empty() or not battle.alive(t):
-		return
+		return []
 	var feet := _feet(t["id"])
-	var top := feet.y - _sprite_size(t["type"]).y - 16.0
-	var y := top
-	var step := -32.0
+	var head := feet.y - _sprite_size(t["type"]).y - 16.0
 	if clamp_top:
-		y = maxf(top, 84.0)
-	elif top - 32.0 * (lines.size() - 1) < 96.0:
-		y = feet.y + 40.0
-		step = 32.0
-	for l in lines:
-		_pill(font, Vector2(feet.x, y), l[0], l[1], l[2])
-		y += step
+		return _pills_at(font, feet.x, maxf(head, 84.0), -32.0, lines)
+	var above := _pills_at(font, feet.x, head, -32.0, lines)
+	var top := INF
+	for p in above:
+		top = minf(top, (p["rect"] as Rect2).position.y)
+	# Beside the figure the pills run down from its shoulders, inside the field.
+	var half := _sprite_size(t["type"]).x / 2.0 + 8.0
+	var side := clampf(feet.y - _sprite_size(t["type"]).y * 0.7, 101.0, size.y - 112.0 - 32.0 * lines.size())
+	var places := [above, _pills_at(font, feet.x, feet.y + 40.0, 32.0, lines),
+		_pills_at(font, feet.x - half, side, 32.0, lines, -1.0), _pills_at(font, feet.x + half, side, 32.0, lines, 1.0),
+		_pills_at(font, feet.x, head + maxf(0.0, 84.0 - top), -32.0, lines)]
+	var figures := _figure_rects(id)
+	figures.append(_plate_rect(disp[id]["pos"], _rest_face(t)))
+	var best: Array = []
+	var best_cover := INF
+	for place in places:
+		var fits := true
+		var cover := 0.0
+		for p in place:
+			var r: Rect2 = p["rect"]
+			fits = fits and r.position.y >= 84.0 and r.end.y <= size.y - 112.0
+			for f: Rect2 in figures:
+				cover += r.intersection(f).get_area()
+		if fits and cover < best_cover:
+			best = place
+			best_cover = cover
+	# A field too short for either place keeps the pills under the feet.
+	return best if not best.is_empty() else places[1]
 
-func _pill(font: Font, centre: Vector2, text: String, col: Color, fs: int) -> void:
-	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var rect := Rect2(centre - Vector2(tw / 2.0 + 10.0, fs * 0.75), Vector2(tw + 20.0, fs * 1.45))
+## Pills for `lines` at `x`, the first at `y` and each next one `step` further.
+## With `side` 0 each pill is centred on `x`. With -1 it ends at `x`, and with
+## 1 it starts there.
+func _pills_at(font: Font, x: float, y: float, step: float, lines: Array, side := 0.0) -> Array:
+	var out := []
+	for l in lines:
+		var fs: int = l[2]
+		var tw := font.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var w := tw + 20.0
+		var cx := clampf(x + side * w / 2.0, w / 2.0, size.x - w / 2.0)
+		out.append({"rect": Rect2(cx - w / 2.0, y - fs * 0.75, w, fs * 1.45), "text": l[0], "color": l[1], "size": fs})
+		y += step
+	return out
+
+## The figures and count plates of every other living stack, and the ghost of
+## the acting stack at its chosen hex, that a pill over stack `id` could hide.
+func _figure_rects(id: int) -> Array:
+	var out := []
+	for s in battle.stacks:
+		if s["id"] != id and battle.alive(s):
+			out.append(_figure_rect(s["type"], disp[s["id"]]["pos"], _rest_face(s)))
+	var act := battle.active()
+	var ghost := _ghost_cell(act) if not act.is_empty() else Vector2i(-1, -1)
+	if ghost.x >= 0:
+		out.append(_figure_rect(act["type"], _px(ghost), _rest_face(act)))
+	return out
+
+## The space a figure standing on a hex centred at `c` takes, with its count plate.
+func _figure_rect(type_key: String, c: Vector2, face: float) -> Rect2:
+	var sz := _sprite_size(type_key)
+	var feet := c + Vector2(0, R * 0.42)
+	return Rect2(feet.x - sz.x / 2.0, feet.y - sz.y, sz.x, sz.y).merge(_plate_rect(c, face))
+
+## About where _draw_count() puts the count plate of a stack on the hex centred at `c`.
+func _plate_rect(c: Vector2, face: float) -> Rect2:
+	return Rect2(c + Vector2(R * 0.4 * face, R * 0.5) - Vector2(20, 12), Vector2(40, 24))
+
+func _pill(font: Font, p: Dictionary) -> void:
+	var rect: Rect2 = p["rect"]
+	var col: Color = p["color"]
+	var fs: int = p["size"]
 	draw_rect(rect, Color(0.04, 0.05, 0.09, 0.85))
 	draw_rect(rect, Color(col, 0.9), false, 2.0)
-	draw_string(font, Vector2(centre.x - tw / 2.0, centre.y + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(font, Vector2(rect.position.x + 10.0, rect.position.y + fs * 0.75 + fs * 0.36), p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 func _draw_projectile() -> void:
 	if _projectile.is_empty():
@@ -1893,10 +2062,14 @@ func _build_result() -> void:
 	col.add_child(UI.label("Enemy losses: %s" % _losses_text(res["killed"]), 20))
 	if win:
 		col.add_child(Pictures.xp_row(int(res["xp"]), _xp_before, _xp_before + int(res["xp"])))
+		# A win keeps the mana that is left. A defeat gives it all back.
+		var mana_before := int(battle.setup_data.get("hero", {}).get("mana", 0))
+		if int(battle.hero["mana"]) != mana_before:
+			col.add_child(Pictures.mana_row(mana_before, int(battle.hero["mana"])))
 	else:
 		var hint_pages: Array = World.STORY.get(res["story"], [])
-		if object_id == "lantern_breakwater":
-			col.add_child(UI.label("Keep the Lantern Moths behind your guards. Renew their ward when the shield fades.", 19, UI.INK, true))
+		if battle.protect_type != "":
+			col.add_child(_protect_advice())
 		elif not hint_pages.is_empty():
 			col.add_child(UI.label(String(hint_pages[0]["text"]), 19, UI.INK, true))
 		col.add_child(UI.label("Your troops and mana are back to their strength before the fight.", 18, UI.DIM, true))
@@ -1917,6 +2090,35 @@ func _build_result() -> void:
 	col.add_child(row)
 	_result_panel = UI.overlay(UI.panel(col), 0.55)
 	add_child(_result_panel)
+
+## The advice after a lost battle with a stack to protect, beside its picture.
+## Renewing the shield is advice only when the hero knows Lantern Ward and the
+## next try starts with the mana for it. Otherwise the advice is to hold the
+## stack back and go for the enemies that shoot.
+func _protect_advice() -> Control:
+	var row := UI.hbox(10)
+	row.name = "ProtectAdvice"
+	row.add_child(UI.troop_icon(battle.protect_type, 56))
+	var line := UI.label(_protect_advice_text(), 19, UI.INK, true)
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(line)
+	return row
+
+func _protect_advice_text() -> String:
+	var who: String = Creatures.t(battle.protect_type)["many"]
+	# The checkpoint gives the next try the hero of this battle's start.
+	var hero: Dictionary = battle.setup_data.get("hero", {})
+	if "ward" in hero.get("spells", []) and int(hero.get("mana", 0)) >= int(Creatures.SPELLS["ward"]["cost"]):
+		return "Keep the %s behind your guards. Cast %s on them when their shield fades." % [who, Creatures.SPELLS["ward"]["name"]]
+	var shooters := []
+	for s in battle.stacks:
+		var name := Creatures.group_name(s["type"], 2)
+		if s["side"] == "enemy" and Creatures.t(s["type"])["shots"] > 0 and not name in shooters:
+			shooters.append(name)
+	if shooters.is_empty():
+		return "Hold the %s back behind your guards." % who
+	return "Hold the %s back behind your guards, and attack the %s that shoot." % [who, " and ".join(shooters)]
 
 ## The map can take a moment to open on a phone. The button says at once that
 ## the map is on its way, and every result button stops taking taps. The

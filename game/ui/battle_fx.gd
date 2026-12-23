@@ -278,3 +278,33 @@ static func star(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
 		var rr := r if i % 2 == 0 else r * 0.32
 		pts.append(c + Vector2(cos(a), sin(a)) * rr)
 	ci.draw_colored_polygon(pts, col)
+
+## The gold of the shield on the stack that the player must keep alive.
+const SHIELD_GOLD := Color(1.0, 0.8, 0.36)
+
+## The gold shield of the stack that the player must keep alive, centred on
+## `c` and `h` tall. While its ward lasts the shield is gold, with `text` on it
+## if `font` is given. Once the ward is gone, a dark plate keeps the gold rim.
+static func shield(ci: CanvasItem, c: Vector2, h: float, full: bool, alpha: float = 1.0, font: Font = null, text: String = "") -> void:
+	var w := h * 0.84
+	var outline := func(k: float, off: Vector2) -> PackedVector2Array:
+		var hw := w * 0.5 * k
+		var hh := h * 0.5 * k
+		return PackedVector2Array([c + off + Vector2(-hw, -hh), c + off + Vector2(hw, -hh), c + off + Vector2(hw, -hh * 0.1),
+			c + off + Vector2(hw * 0.62, hh * 0.58), c + off + Vector2(0, hh), c + off + Vector2(-hw * 0.62, hh * 0.58),
+			c + off + Vector2(-hw, -hh * 0.1)])
+	ci.draw_colored_polygon(outline.call(1.0, Vector2(1, 2)), Color(0, 0, 0, 0.5 * alpha))
+	var body: PackedVector2Array = outline.call(1.0, Vector2.ZERO)
+	ci.draw_colored_polygon(body, Color(SHIELD_GOLD, alpha) if full else Color(0.12, 0.1, 0.08, 0.92 * alpha))
+	if full:
+		# A pale band down the left half gives the metal a little light.
+		ci.draw_colored_polygon(outline.call(0.62, Vector2(-w * 0.08, -h * 0.04)), Color(1.0, 0.93, 0.7, 0.45 * alpha))
+	body.append(body[0])
+	ci.draw_polyline(body, Color(0.2, 0.12, 0.03, 0.95 * alpha), 3.0, true)
+	ci.draw_polyline(body, Color(SHIELD_GOLD.lightened(0.2), alpha), 1.5, true)
+	if font != null and text != "":
+		var fs := int(h * 0.6)
+		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var at := c + Vector2(-tw / 2.0, fs * 0.3 - h * 0.04)
+		ci.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(1.0, 0.95, 0.8, 0.8 * alpha))
+		ci.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.25, 0.14, 0.02, alpha))

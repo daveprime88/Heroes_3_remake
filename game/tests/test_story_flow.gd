@@ -1834,3 +1834,35 @@ func test_the_level_up_page_hides_what_is_behind_it() -> void:
 	if ov != null:
 		check((ov.get_child(0) as ColorRect).color.a >= 0.89, "a dark backdrop on the map")
 	_kill()
+
+## Begin answers at once: the button reads Setting out, and the rest of the
+## hero choice takes no tap, while the map is built. Two presses start one
+## adventure. Back does not close the choice once Begin is pressed.
+func test_begin_says_setting_out_while_the_map_is_built() -> void:
+	await _fresh_main()
+	main.show_title()
+	await _frames()
+	main._choose_hero()
+	await _frames()
+	var begin := _button_in(main, "Begin as Wren")
+	check(begin != null, "the hero choice offers Begin as Wren")
+	if begin == null:
+		return
+	var choose: Node = main.get_child(-1)
+	begin.pressed.emit()
+	eq(begin.text, main.SETTING_OUT, "the button says that the adventure starts")
+	check(begin.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the pressed button takes no second tap")
+	for b in choose.find_children("*", "Button", true, false):
+		if b != begin:
+			check(b.disabled, "%s waits while the map is built" % b.text)
+	check(not choose.has_meta("closable"), "Back does not close the choice")
+	main._on_back()
+	check(choose.is_inside_tree() and not choose.is_queued_for_deletion(), "Back leaves the choice in place")
+	begin.pressed.emit()
+	await _frames(4)
+	check(main.adventure != null and is_instance_valid(main.adventure), "Begin opens the map")
+	var open := main.get_children().filter(func(c): return c.get_script() == Dialogue and not c.is_queued_for_deletion())
+	eq(open.size(), 1, "one intro after two presses")
+	eq(game.state["hero"]["class"], "guardian", "Wren begins")
+	_kill()
+

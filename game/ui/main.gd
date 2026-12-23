@@ -102,6 +102,9 @@ func _on_back() -> void:
 	if top.has_meta("closable"):
 		top.queue_free()
 		return
+	# Begin was pressed, and the map is being built.
+	if top.has_meta("starting"):
+		return
 	if top.has_method("handle_back") and top.handle_back():
 		return
 	if top.has_meta("town"):
@@ -264,6 +267,9 @@ func _confirm_new() -> void:
 	add_child(ov)
 
 func _choose_hero() -> void:
+	# Lambdas capture a local by value when they are made, so they read the
+	# buttons and the overlay through this dictionary, which is filled in later.
+	var h := {}
 	var col := UI.vbox(16)
 	col.add_child(UI.heading("Choose your hero", 36, true))
 	var row := UI.hbox(20)
@@ -285,11 +291,14 @@ func _choose_hero() -> void:
 		card.add_child(UI.prose(cls["blurb"], 23))
 		card.add_child(UI.label("Army: " + UI.army_text(cls["army"]), 17, UI.DIM))
 		var k: String = key
-		card.add_child(UI.large_button("Begin as %s" % cls["name"], func(): _start(k), true))
+		var begin := UI.large_button("Begin as %s" % cls["name"], func(): _begin(k, h), true)
+		h[k] = begin
+		card.add_child(begin)
 		row.add_child(UI.panel(card))
 	col.add_child(row)
 	col.add_child(UI.button("Back", show_title, 160))
 	var choose := UI.overlay(col, 0.45)
+	h["choose"] = choose
 	if screen is Harbour:
 		var page := screen as Harbour
 		page.column.hide()
@@ -298,6 +307,30 @@ func _choose_hero() -> void:
 		choose.tree_exiting.connect(page.column.show)
 	choose.set_meta("closable", true)
 	add_child(choose)
+
+## What the Begin button reads while the map is built.
+const SETTING_OUT := "Setting out…"
+
+## Begin on the hero choice. Building the map can take seconds on a slow
+## phone, so the button says that the adventure is starting, and the rest of
+## the choice stops taking taps, before the work begins. A frame with that
+## text is drawn first.
+func _begin(cls: String, h: Dictionary) -> void:
+	var choose: Control = h["choose"]
+	if choose.has_meta("starting") or choose.is_queued_for_deletion():
+		return
+	choose.set_meta("starting", true)
+	choose.remove_meta("closable")
+	for b in choose.find_children("*", "Button", true, false):
+		if b != h[cls]:
+			b.disabled = true
+	var begin: Button = h[cls]
+	begin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	begin.text = SETTING_OUT
+	for i in 2:
+		await get_tree().process_frame
+	if is_instance_valid(choose) and choose.is_inside_tree():
+		_start(cls)
 
 func _start(cls: String) -> void:
 	Game.new_game(cls)

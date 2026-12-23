@@ -149,7 +149,7 @@ func _run() -> void:
 	await _scene("spellcaster", func():
 		game.state["companion"] = "odile"
 		game.state["lanterns"] = 2)
-	for part in ["tide road", "ledger", "four families", "fresh", "Who do you think"]:
+	for part in ["tide road", "four families", "fresh", "Who do you think"]:
 		await _story_page("lantern2_after", part, "ledger")
 	main.adventure.toast("Found the Tide Compass: %s" % Progression.ARTIFACTS["compass"]["text"])
 	await shot("compass_toast")
@@ -170,7 +170,7 @@ func _run() -> void:
 	await _scene("guardian", func():
 		game.state["companion"] = "bram"
 		game.state["lanterns"] = 3)
-	await _story_page("lantern3_after", "How should", "ending_choice")
+	await _story_page("lantern3_after", "One more choice", "ending_choice")
 	game.state["ending"] = "beacon"
 	game.state["gold"] = 2000
 	game.glimmer_candle("candle_steps")

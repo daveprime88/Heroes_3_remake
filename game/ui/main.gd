@@ -168,6 +168,7 @@ func _continue() -> void:
 	if not Game.load_game():
 		show_title()
 		return
+	_scenes_read = {}
 	if not Game.state.get("battle", {}).is_empty():
 		var b := Game.resume_battle()
 		show_battle(b, Game.state["battle"]["setup"]["object_id"])
@@ -204,8 +205,15 @@ func _follow_up(key: String) -> Callable:
 	for o in World.OBJECTS:
 		if o["type"] == "lantern" and key == "lantern%d_before" % int(o["lantern"]):
 			var lamp: Dictionary = o
-			return func(_e): _confirm_guard(lamp)
+			return func(_e):
+				_scenes_read[key] = true
+				_confirm_guard(lamp)
 	return Callable()
+
+## The lantern scenes read to the end since this game was started or
+## continued. The save does not keep them, so after a restart each scene
+## plays once more.
+var _scenes_read := {}
 
 ## A new adventure replaces the save, so the player confirms when one exists,
 ## a finished adventure included. The summary reads the save without loading
@@ -282,6 +290,7 @@ func _choose_hero() -> void:
 
 func _start(cls: String) -> void:
 	Game.new_game(cls)
+	_scenes_read = {}
 	show_adventure()
 	story("intro")
 
@@ -317,8 +326,14 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		var o := World.object_by_id(id)
 		if o["type"] == "lantern":
 			# The scene comes first. Then the player can fight or step back, as
-			# before a guard. A scene resumed by Continue asks the same.
-			story("lantern%d_before" % int(o["lantern"]), func(_e): _confirm_guard(o))
+			# before a guard. A scene resumed by Continue asks the same. A
+			# player who stepped back has read the scene, so a return in the
+			# same session goes straight to Fight or Not yet.
+			var key := "lantern%d_before" % int(o["lantern"])
+			if _scenes_read.has(key):
+				_confirm_guard(o)
+			else:
+				story(key, _follow_up(key))
 		else:
 			_confirm_guard(o)
 	elif r.begins_with("@candle:"):
@@ -342,6 +357,17 @@ func _confirm_guard(o: Dictionary) -> void:
 	col.add_child(row)
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
 		UI.strength_word(o["army"]).to_lower(), _kinds_text(o["army"])], 20, UI.INK, true))
+	# A fight that is lost with its allies says so here, where the player
+	# decides, also when a return skips the scene that said it first.
+	if o.has("protect"):
+		var keep := UI.hbox(10)
+		keep.name = "Protect"
+		keep.add_child(UI.troop_icon(o["protect"], 56))
+		var line := UI.label("Keep the %s alive." % Creatures.t(o["protect"])["many"], 20, UI.GREEN, true)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		keep.add_child(line)
+		col.add_child(keep)
 	# The first panel says what Not yet does, where the player is looking.
 	if not Game.hint_shown("guard"):
 		Game.mark_hint("guard")

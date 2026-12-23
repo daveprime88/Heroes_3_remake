@@ -143,7 +143,7 @@ func test_three_lanterns_without_an_ending_asks_again() -> void:
 	game.save()
 	await _continue_game()
 	var d := _dialogue()
-	check(d != null and _read(d).contains("How should the harbour keep its light?"), "the ending choice is shown")
+	check(d != null and _read(d).contains("One more choice") and d.pages.back().has("choices"), "the ending choice is shown")
 
 ## The level-up waits until the victory scene ends.
 func test_level_up_waits_for_the_victory_scene() -> void:
@@ -433,10 +433,11 @@ func test_a_double_tap_on_the_last_page_ends_the_story_once() -> void:
 	eq(count["n"], 1, "story endings after two taps on its last page")
 	_kill()
 
-## A quick second tap on "Tap to continue" lands where the next page shows its
-## last choice. That tap picks nothing, so the permanent ending needs a tap
-## that the player makes after she sees the choice.
-func test_a_quick_second_tap_picks_no_choice() -> void:
+## The ending choice is the only page of its scene, so it opens under the
+## finger that skipped the lantern moment. A tap on a choice before the delay
+## picks nothing, so the permanent ending needs a tap that the player makes
+## after she sees the choice.
+func test_a_quick_tap_picks_no_ending() -> void:
 	_new_save("guardian", 5)
 	game.state["companion"] = "bram"
 	game.state["lanterns"] = 3
@@ -447,40 +448,26 @@ func test_a_quick_second_tap_picks_no_choice() -> void:
 	main.story("lantern3_after")
 	await _frames()
 	var d := _dialogue()
+	check(d != null and d.pages.size() == 1 and d.pages[0].has("choices"), "the scene is one page with the choice")
+	if d == null:
+		return
 	var picked := ["<none>"]
 	d.finished.connect(func(e): picked[0] = e)
-	var ci := -1
-	for i in d.pages.size():
-		if not d.pages[i].get("choices", []).is_empty():
-			ci = i
-			break
-	check(ci > 0, "the scene has a page before its choice")
-	d.index = ci - 1
-	d._show()
-	await _frames()
-	await _wait(0.3)
-	var r: Rect2 = d._hint.get_global_rect()
-	var spot := Vector2(r.end.x - 60, r.get_center().y)
 	for gap in [0.12, 0.25, 0.5]:
-		_tap(spot)
-		await _frames()
-		eq(d.index, ci, "the first tap shows the choice page")
-		await _wait(gap)
-		var under := _button_in(d, "A travelling")
-		check(under != null and under.get_global_rect().has_point(spot), "the last choice covers the hint's place")
-		_tap(spot)
-		await _frames()
-		eq(picked[0], "<none>", "choice after a second tap %.2f s later" % gap)
-		eq(game.state.get("ending", ""), "", "ending after a second tap %.2f s later" % gap)
-		d.index = ci - 1
 		d._show()
-		await _wait(0.3)
-	_tap(spot)
+		await _frames()
+		var under := _button_in(d, "A travelling")
+		check(under != null, "the choice is in view")
+		if under == null:
+			return
+		await _wait(gap - 0.05)
+		_tap(under.get_global_rect().get_center())
+		await _frames()
+		eq(picked[0], "<none>", "choice after a tap %.2f s after it appears" % gap)
+		eq(game.state.get("ending", ""), "", "ending after a tap %.2f s after it appears" % gap)
+	d._show()
 	await _wait(0.7)
 	var b := _button_in(d, "A travelling")
-	check(b != null, "the choice page is shown")
-	if b == null:
-		return
 	_tap(b.get_global_rect().get_center())
 	await _frames()
 	eq(picked[0], "ending_flotilla", "a tap after the choice is in view picks it")
@@ -553,7 +540,8 @@ func test_new_adventure_reads_a_damaged_save_without_a_notice() -> void:
 	game.delete_save()
 
 ## Reaching a dark lantern shows its scene, then lets the player fight or step
-## back, as before a guard. Not yet starts no battle.
+## back, as before a guard. Not yet starts no battle. A return in the same
+## session goes straight to Fight or Not yet, without the scene.
 func test_lantern_scene_then_fight_or_not_yet() -> void:
 	_new_save("guardian", 31)
 	game.set_flag("moth")
@@ -567,10 +555,13 @@ func test_lantern_scene_then_fight_or_not_yet() -> void:
 		main.adventure._use_object(World.object_by_id("lantern_market"))
 		await _frames()
 		var d := _dialogue()
-		check(d != null, "the lantern scene opens")
-		if d == null:
-			return
-		await _finish(d)
+		if answer == "Not yet":
+			check(d != null, "the lantern scene opens")
+			if d == null:
+				return
+			await _finish(d)
+		else:
+			check(d == null, "a return after Not yet skips the scene")
 		eq(game.state.get("battle", {}), {}, "no battle before the player chooses")
 		var b := _button_in(main, answer)
 		check(b != null, "the choice offers %s" % answer)
@@ -613,6 +604,47 @@ func test_a_double_tap_on_a_scene_does_not_press_fight() -> void:
 	_tap(spot)
 	await _frames()
 	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "a later tap on Fight starts the battle")
+	_kill()
+
+## At the breakwater the Fight or Not yet panel shows a Lantern Moth and says
+## to keep the moths alive, on the first visit and on a return that skips the
+## scene. After a restart the scene plays once more.
+func test_a_return_to_the_breakwater_keeps_the_moth_reminder() -> void:
+	_new_save("spellcaster", 32)
+	for f in ["moth", "lantern1", "lantern2", "ferryman"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.state["hero"]["pos"] = [34, 6]
+	game._reveal_around(Vector2i(34, 6))
+	game.save()
+	await _continue_game()
+	var lamp := World.object_by_id("lantern_breakwater")
+	for visit in ["first", "return", "after a restart"]:
+		main.adventure._use_object(lamp)
+		await _frames()
+		var d := _dialogue()
+		eq(d != null, visit != "return", "the breakwater scene on the %s visit" % visit)
+		if d != null:
+			await _finish(d)
+		var keep: Node = main.get_child(-1).find_child("Protect", true, false)
+		check(keep != null, "the panel shows the moths on the %s visit" % visit)
+		if keep != null:
+			eq(keep.find_children("*", "Label", true, false)[0].text, "Keep the Lantern Moths alive.", "the reminder on the %s visit" % visit)
+			check(keep.find_children("*", "TextureRect", true, false).size() == 1, "a Lantern Moth picture on the %s visit" % visit)
+		var b := _button_in(main, "Not yet")
+		check(b != null, "Not yet on the %s visit" % visit)
+		if b == null:
+			return
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}), {}, "no battle after the %s visit" % visit)
+		if visit == "return":
+			await _continue_game()
+	check(not main._scenes_read.is_empty(), "the scene counts as read")
+	main._start("guardian")
+	await _frames()
+	check(main._scenes_read.is_empty(), "a new adventure plays every scene again")
 	_kill()
 
 ## How to play holds more than one screen of text. Its scroll bar has a width,

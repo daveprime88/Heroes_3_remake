@@ -163,9 +163,8 @@ const STORY := {
 	"lantern1_after": [
 		{"who": "narrator", "text": "Mote touches the wick. The market lantern blazes gold, and the stalls fold open under it. People step out of their doorways, blinking."},
 		{"who": "hero", "class": "spellcaster", "text": "The oil is full and the wick is trimmed, just as I left it. Nobody broke this lantern. Someone lifted the flame out, gently."},
-		{"who": "hero", "class": "guardian", "text": "That's one light back over the harbour. Two to go."},
 		{"who": "mote", "text": "One flame home. My sisters still carry the other two, far out over the water."},
-		{"who": "hester", "text": "The market is open again! That means more gold every day. Two travellers came in with the traders. Both say they can get you to the mill."},
+		{"who": "hester", "text": "The market is open again: +300 gold a day for Saltmere! Two travellers came in with the traders. Both say they can get you to the mill."},
 	],
 	"bram": [
 		{"who": "bram", "text": "Bram, millwright. The bridge east of town lost its middle planks in the last storm. Give me an afternoon and I'll mend it."},
@@ -188,8 +187,7 @@ const STORY := {
 		{"who": "odile", "with": "odile", "text": "Leave the bridge. My path through the marsh is north of here, and the drakes don't watch it."},
 	],
 	"bridge_mend": [
-		{"who": "bram", "text": "Hold this. And this. There! She'll take a cart and a whole army now."},
-		{"who": "bram", "text": "My father built this bridge. I wasn't going to let one storm have it."},
+		{"who": "bram", "text": "There! She'll take a whole army now. My father built this bridge. I wasn't going to let one storm have it."},
 	],
 	"sign_marsh": [
 		{"who": "narrator", "text": "A weathered sign: MARSH PATH. NOT WITHOUT A GUIDE."},
@@ -201,11 +199,9 @@ const STORY := {
 	"lantern2_before": [
 		{"who": "bram", "with": "bram", "text": "The bridge held under the whole army. Told you it would."},
 		{"who": "odile", "with": "odile", "text": "Wet boots, as promised. And not one drake on the whole marsh crossing."},
-		{"who": "mote", "text": "The mill lantern is close. Drakes nest around it now. They don't like light."},
 	],
 	"lantern2_after": [
-		{"who": "narrator", "text": "The mill lantern catches, and its beam falls on the inlet. A line of stones rises from the water: the tide road."},
-		{"who": "narrator", "text": "In the lantern room lies a ledger: the passenger list from the flood ferry. A brass Tide Compass marks the page."},
+		{"who": "narrator", "text": "The mill light wakes the tide road, a line of stones across the inlet to the south. In the lantern room lies a ledger: the passenger list from the flood ferry."},
 		{"who": "hero", "class": "guardian", "text": "This is my tally from the flood night. Arden, Pell, Morrow, Quill: four families, and four candles."},
 		{"who": "hero", "class": "spellcaster", "text": "Arden, Pell, Morrow, Quill. Four families on the flood ferry, and four candles."},
 		{"who": "bram", "with": "bram", "text": "Somebody kept this dry for eight years. That's care, not a thief's work."},
@@ -228,14 +224,12 @@ const STORY := {
 		{"who": "hero", "class": "spellcaster", "text": "You could have asked me. I'd have climbed up and handed you the flames myself."},
 	],
 	"lantern3_before": [
-		{"who": "narrator", "text": "The breakwater shakes. Storm spirits wheel over the moths that carry the last flame. Keep the Lantern Moths alive."},
+		{"who": "narrator", "text": "The breakwater shakes. Storm spirits wheel over the moths that carry the last flame."},
 		{"who": "bram", "with": "bram", "text": "Callum should have asked for help. Well, he has it now: shields up!"},
 		{"who": "odile", "with": "odile", "text": "Callum carried that secret alone for a month. Now he has us, so keep the moths close."},
 	],
 	"lantern3_after": [
-		{"who": "narrator", "text": "The last storm spirit breaks apart into rain. The moths settle on the breakwater lantern, and it lights."},
-		{"who": "mote", "text": "One more choice, {hero}. We can stay in the lantern and make it a beacon that never goes out. Or we can fly out as a flotilla of little lights to lead every boat in."},
-		{"who": "narrator", "text": "How should the harbour keep its light?", "choices": [
+		{"who": "mote", "text": "One more choice, {hero}. We can stay in the lantern and make it a beacon that never goes out. Or we can fly out as a flotilla of little lights to lead every boat in.", "choices": [
 			{"text": "A permanent beacon on the breakwater", "effect": "ending_beacon"},
 			{"text": "A travelling flotilla of moth lights", "effect": "ending_flotilla"},
 		]},

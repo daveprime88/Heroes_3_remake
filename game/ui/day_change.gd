@@ -3,10 +3,10 @@ extends Control
 ## appears with a short morning report, and then morning lifts the dark.
 ##
 ## The report is pictures with numbers: a coin with the gold that came in,
-## the week's recruits that are ready to hire, as troop tiles with their
-## counts, a building that Hester built as its picture with its name and what
-## it gives, and the troops she hired, which wait in town. Only news with no
-## picture stays a short line of text.
+## the week's recruits that are still ready to hire, as troop tiles with
+## their counts, a building that Hester built as its picture with its name and
+## what it gives, and the troops she hired, which wait in town. Only news with
+## no picture stays a short line of text.
 ##
 ## It lasts about 1.5 seconds, or 0.9 seconds for a night on a journey, so a
 ## walk of several days stays quick. A night that brings more than gold holds
@@ -277,7 +277,9 @@ func _build_report() -> VBoxContainer:
 				minus.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				gold_row.add_child(minus)
 			"recruits":
-				groups.add_child(_group(READY_CAPTION, _tiles(e["troops"])))
+				var ready := still_for_hire(e["troops"], _hired())
+				if not ready.is_empty():
+					groups.add_child(_group(READY_CAPTION, _tiles(ready)))
 			"hired":
 				groups.add_child(_group(HIRED_CAPTION, _tiles(e["troops"])))
 			"built":
@@ -310,6 +312,23 @@ func _build_report() -> VBoxContainer:
 			line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(line)
 	return box
+
+## The troops that Hester hired in the night, by type, or {}.
+func _hired() -> Dictionary:
+	for e in entries:
+		if e["kind"] == "hired":
+			return e["troops"]
+	return {}
+
+## The week's `recruits` that are still for hire after Hester hired `hired`
+## on the same night, by type. A type with none left is left out.
+static func still_for_hire(recruits: Dictionary, hired: Dictionary) -> Dictionary:
+	var out := {}
+	for k in recruits:
+		var n := int(recruits[k]) - int(hired.get(k, 0))
+		if n > 0:
+			out[k] = n
+	return out
 
 ## A caption over its pictures.
 func _group(caption: String, content: Control) -> VBoxContainer:

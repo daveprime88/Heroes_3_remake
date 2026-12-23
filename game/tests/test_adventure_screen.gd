@@ -1255,7 +1255,9 @@ func test_day_change_report_fits_every_screen() -> void:
 		check(texts.contains("+700"), "width=%d: the gold figure: %s" % [width, texts])
 		check(dc.coin_point().x >= 0.0, "width=%d: the gold line has a coin" % width)
 		var tiles: Array = dc._report.find_children("*", "Control", true, false).filter(func(c): return "type_key" in c)
-		check(tiles.any(func(c): return c.type_key == "quay_guard" and c.label_text() == "+8"), "width=%d: 8 new Quay Guards as a tile" % width)
+		# Hester hires the new Quay Guards on the same night, so they show
+		# as a tile under "Hired in town" and not under "Ready to hire".
+		check(tiles.any(func(c): return c.type_key == "quay_guard" and c.label_text().begins_with("+")), "width=%d: the Quay Guards as a tile" % width)
 		var pics: Array = dc._report.find_children("*", "Control", true, false).filter(func(c): return "state" in c and "key" in c)
 		var built: Array = days_log.back().filter(func(n): return String(n).begins_with("Hester built"))
 		eq(built.size(), 1, "width=%d: Hester built one building" % width)
@@ -1629,6 +1631,42 @@ func test_morning_report_says_where_troops_wait_and_what_a_building_gives() -> v
 			if (c as Control).is_visible_in_tree():
 				check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s fits the screen" % [width, c])
 		dc.free()
+
+## With Auto-hire on, Hester hires the week's recruits on the same night.
+## Those troops show only under "Hired in town", so "Ready to hire" never
+## counts a troop that the town no longer has for hire.
+func test_morning_report_counts_only_recruits_still_for_hire() -> void:
+	for gold in [2600, 900]:
+		var s := {"gold": gold, "day": 8, "town": Town.new_town(), "army": [{"type": "quay_guard", "count": 5}]}
+		s["town"]["last_day"] = 7
+		s["town"]["pool"] = {}
+		s["town"]["auto_recruit"] = true
+		s["town"]["built"]["briar"] = true
+		var growth: Dictionary = Town.weekly_growth(s["town"])
+		var report := DayChange.items(Town.process_days(s, 8), growth)
+		var dc: Control = DayChange.new()
+		dc.setup(8, report, true, false, true)
+		holder.add_child(dc)
+		await _frames(1)
+		var shown := {}
+		var ready: Control = null
+		for g in dc._report.find_children("*", "VBoxContainer", true, false):
+			var cap: Label = g.get_child(0) if g.get_child_count() > 0 and g.get_child(0) is Label else null
+			if cap != null and cap.text == DayChange.READY_CAPTION:
+				ready = g
+		if ready != null:
+			for t in ready.find_children("*", "Control", true, false):
+				if t.get_script() == preload("res://ui/unit_tile.gd"):
+					shown[t.type_key] = int(String(t.band_text).trim_prefix("+"))
+		for k in growth:
+			var waiting := int(s["town"]["pool"].get(k, 0))
+			check(int(shown.get(k, 0)) <= waiting, "gold=%d: %s ready to hire shows %d, the town has %d" % [gold, k, int(shown.get(k, 0)), waiting])
+		if s["town"]["pool"].values().all(func(v): return int(v) == 0):
+			check(ready == null, "gold=%d: no Ready to hire group once Hester hired every recruit" % gold)
+		dc.free()
+	eq(DayChange.still_for_hire({"quay_guard": 8, "briar_scout": 6}, {"briar_scout": 6, "quay_guard": 6}), {"quay_guard": 2},
+		"the recruits that Hester did not hire")
+	eq(DayChange.still_for_hire({"quay_guard": 8}, {}), {"quay_guard": 8}, "with no hires every recruit is for hire")
 
 
 ## Presses and releases at a point on the canvas, through the window's own

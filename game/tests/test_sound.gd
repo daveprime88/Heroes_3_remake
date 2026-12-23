@@ -630,6 +630,31 @@ func test_battles_never_repeat_a_track() -> void:
 	eq(seen.size(), 3, "battle tracks heard over 200 battles")
 	await _done(s)
 
+## A battle with a fixed track plays it, also straight after the same track,
+## and the next shuffled battle avoids it. A name that is no battle track is
+## ignored. Every lantern on the map has a fixed track that exists.
+func test_a_lantern_battle_keeps_its_track() -> void:
+	_clean_settings()
+	var s := _sound()
+	s.seed_shuffle(5)
+	for turn in range(20):
+		s.music_for("battle", {}, "battle_3")
+		eq(s._current, "battle_3", "the fixed track plays")
+		_run_for(s, 0.1)
+		s.music_for("battle", {})
+		check(s._current != "battle_3", "the next shuffled battle plays another track: %s" % s._current)
+		_run_for(s, 0.1)
+	s.music_for("battle", {}, "town")
+	check(s._current in SoundScript.TRACKS["battle"], "a fixed name outside the battle tracks is ignored: %s" % s._current)
+	var lanterns := 0
+	for o in World.OBJECTS:
+		if o.get("type", "") == "lantern":
+			lanterns += 1
+			check(SoundScript.LANTERN_BATTLE_TRACKS.get(o["id"], "") in SoundScript.TRACKS["battle"],
+				"%s has a battle track" % o["id"])
+	eq(lanterns, SoundScript.LANTERN_BATTLE_TRACKS.size(), "lanterns on the map")
+	await _done(s)
+
 ## A new adventure and Continue start on any of the three map tracks. The
 ## same seed gives the same pick, so a test never depends on chance.
 func test_a_new_game_picks_its_first_map_track_at_random() -> void:
@@ -1168,13 +1193,14 @@ func test_each_town_screen_picks_a_new_town_track() -> void:
 		h.free()
 	_quiet_real()
 
-## Each battle screen asks for a battle track, and the next battle after the
-## map plays another one, whatever its field.
+## Each battle screen asks for a battle track. A lantern battle plays its own
+## track. Any other battle plays another track than the battle before it.
 func test_each_battle_screen_picks_a_new_battle_track() -> void:
 	var real := _quiet_real()
 	real.seed_shuffle(13)
 	var last := ""
-	for id in ["glade_wisps", "lantern_market", "harbour_storm", "glade_wisps", "lantern_breakwater", "harbour_storm"]:
+	for id in ["glade_wisps", "lantern_market", "harbour_storm", "glade_wisps", "lantern_mill", "harbour_storm",
+			"lantern_breakwater", "glade_wisps", "harbour_storm", "lantern_market", "lantern_mill"]:
 		game.new_game("guardian", 5)
 		game.state["pending_story"] = ""
 		real.music_for("map", game.state)
@@ -1183,7 +1209,10 @@ func test_each_battle_screen_picks_a_new_battle_track() -> void:
 		bs.setup(game.begin_battle(id), id)
 		h.add_child(bs)
 		check(real._current in SoundScript.TRACKS["battle"], "%s plays a battle track: %s" % [id, real._current])
-		check(real._current != last, "%s plays another track than %s" % [id, last])
+		if SoundScript.LANTERN_BATTLE_TRACKS.has(id):
+			eq(real._current, SoundScript.LANTERN_BATTLE_TRACKS[id], "%s plays its own track" % id)
+		else:
+			check(real._current != last, "%s plays another track than %s" % [id, last])
 		last = real._current
 		h.free()
 		game.state["battle"] = {}

@@ -38,6 +38,12 @@ const TRACKS := {
 	"town": ["town", "town_2", "town_3"],
 	"battle": ["battle", "battle_2", "battle_3"],
 }
+# A lantern battle keeps one track, so that the three heavy fights sound heavy:
+# the square tune for the market and the mill, the storm tune for the
+# breakwater. Every other battle shuffles. The keys are map object ids.
+const LANTERN_BATTLE_TRACKS := {
+	"lantern_market": "battle_3", "lantern_mill": "battle_3", "lantern_breakwater": "battle",
+}
 # The map track changes when the hero enters a new area. Area 0 is Saltmere,
 # the glade and the market road. Area 1 is the mill country and the marsh.
 # Area 2 is the tide road and the harbour. The borders are map columns: the
@@ -204,18 +210,19 @@ func _stream(name: String, ext: String) -> AudioStream:
 ## Crossfades to a track of `mode` ("map", "town" or "battle") for the game
 ## `state`. The town screen calls it once for each visit and the battle screen
 ## once for each battle. Each call picks one of the mode's tracks at random,
-## never the one of the visit or the battle before. On the map, a new area
+## never the one of the visit or the battle before. A battle with a `fixed`
+## track plays that track, as a lantern battle does. On the map, a new area
 ## crossfades to one of the other two map tracks over AREA_FADE seconds. A
 ## return to the map in the same area plays the same track on. The first map
 ## visit of a game picks any of the three.
-func music_for(mode: String, state: Dictionary) -> void:
+func music_for(mode: String, state: Dictionary, fixed := "") -> void:
 	if _released or not is_node_ready():
 		return
 	if not TRACKS.has(mode):
 		music(mode)
 		return
 	if mode != "map":
-		_picked[mode] = _pick(mode, _picked.get(mode, ""))
+		_picked[mode] = fixed if fixed in TRACKS[mode] else _pick(mode, _picked.get(mode, ""))
 		music(_picked[mode])
 		return
 	var pos = state.get("hero", {}).get("pos", [World.START.x, World.START.y])

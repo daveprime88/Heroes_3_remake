@@ -197,13 +197,14 @@ func _continue() -> void:
 	if pending != "":
 		story(pending, _follow_up(pending))
 
-## What runs after a story that leads somewhere: the lantern battle after its
-## scene. Other stories return to the map.
+## What runs after a story that leads somewhere: a lantern's scene asks Fight
+## or Not yet, as it does when the hero reaches the lantern. Other stories
+## return to the map.
 func _follow_up(key: String) -> Callable:
 	for o in World.OBJECTS:
 		if o["type"] == "lantern" and key == "lantern%d_before" % int(o["lantern"]):
-			var id: String = o["id"]
-			return func(_e): start_battle(id)
+			var lamp: Dictionary = o
+			return func(_e): _confirm_guard(lamp)
 	return Callable()
 
 ## A new adventure replaces the save, so the player confirms when one exists,
@@ -316,7 +317,7 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		var o := World.object_by_id(id)
 		if o["type"] == "lantern":
 			# The scene comes first. Then the player can fight or step back, as
-			# before a guard. A scene resumed by Continue leads to the battle.
+			# before a guard. A scene resumed by Continue asks the same.
 			story("lantern%d_before" % int(o["lantern"]), func(_e): _confirm_guard(o))
 		else:
 			_confirm_guard(o)
@@ -351,6 +352,9 @@ func _confirm_guard(o: Dictionary) -> void:
 	var h := {}
 	var btns := UI.hbox(12)
 	btns.add_child(UI.button("Fight", func():
+		# Two taps in one stalled frame start one battle.
+		if h["ov"].is_queued_for_deletion():
+			return
 		h["ov"].queue_free()
 		start_battle(o["id"]), 160))
 	btns.add_child(UI.button("Not yet", func(): h["ov"].queue_free(), 160))

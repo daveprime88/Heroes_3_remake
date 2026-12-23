@@ -66,21 +66,43 @@ func _new_save(cls: String, seed_value: int) -> void:
 	game.new_game(cls, seed_value)
 	game.state["pending_story"] = ""
 
-## A lantern scene that was open when the app stopped still leads to the battle.
-func test_resumed_lantern_scene_leads_to_battle() -> void:
-	_new_save("guardian", 21)
-	game.set_flag("moth")
-	game.state["pending_story"] = "lantern1_before"
-	game.save()
-	await _continue_game()
-	var d := _dialogue()
-	check(d != null, "the scene is shown again")
-	if d == null:
-		return
-	check(_read(d).contains("call its flame home"), "Mote's lantern line")
-	await _finish(d)
-	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "the battle started")
-	check(main.screen != null and main.screen.has_method("_toggle_log"), "the battle screen is open")
+## A lantern scene that was open when the app stopped ends on Fight or Not
+## yet, as it does on the map. No battle exists until Fight. Not yet returns
+## to the map with nothing pending. Fight starts one battle, also when two
+## taps arrive in one frame.
+func test_resumed_lantern_scene_asks_fight_or_not_yet() -> void:
+	for answer in ["Not yet", "Fight"]:
+		_new_save("guardian", 21)
+		game.set_flag("moth")
+		game.state["pending_story"] = "lantern1_before"
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "the scene is shown again")
+		if d == null:
+			return
+		check(_read(d).contains("call its flame home"), "Mote's lantern line")
+		await _finish(d)
+		eq(game.state.get("battle", {}), {}, "no battle before the player chooses")
+		var b := _button_in(main, answer)
+		check(b != null, "the resumed scene offers %s" % answer)
+		if b == null:
+			return
+		check(b.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s waits before it takes a tap" % answer)
+		if answer == "Not yet":
+			b.pressed.emit()
+			await _frames()
+			eq(game.state.get("battle", {}), {}, "Not yet starts no battle")
+			check(main.screen == main.adventure and _button_in(main, "Fight") == null, "Not yet returns to the map")
+			eq(_saved()["pending_story"], "", "nothing pending after Not yet")
+			continue
+		b.pressed.emit()
+		var first: Control = main.screen
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "Fight starts the battle")
+		check(main.screen == first and main.screen.has_method("_toggle_log"), "two presses on Fight open one battle screen")
+	_kill()
 
 ## A kill after the last win, before Continue on the result screen, still asks
 ## for the ending. A kill during the homecoming replays it, and then the

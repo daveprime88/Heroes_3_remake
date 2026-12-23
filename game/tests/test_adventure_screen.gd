@@ -686,6 +686,80 @@ func test_sidebar_fits_each_screen_width() -> void:
 			check(not row.intersects((other as Control).get_global_rect()), "%d: the lanterns row is clear of %s" % [width, other])
 		check(adv.minimap.get_global_rect().end.x <= side.end.x, "%d: the minimap stays in the sidebar" % width)
 
+## Presses and releases the mouse at `at` on the screen, through the viewport,
+## so the control that takes the tap is the one a player's finger reaches.
+func _press_screen(at: Vector2) -> void:
+	var pos: Vector2 = tree.root.get_final_transform() * at
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = pos
+		e.global_position = pos
+		tree.root.push_input(e)
+		await _frames(1)
+
+## The Hero and Goal buttons and the lanterns and candles take a tap in an
+## area larger than they look. Each area reaches into the margins and gaps
+## around it and never over the minimap, the hero card, the army cells or
+## another button. Each is at least 56 pixels tall in the fullest sidebar:
+## seven stacks, a companion, a level-up waiting and a journey.
+func test_small_sidebar_targets_take_taps_beyond_their_edges() -> void:
+	for width in [1600, 1560, 1280]:
+		for full in [false, true]:
+			await _make("guardian", World.START, func():
+				game.set_flag("moth")
+				if full:
+					game.state["companion"] = "bram"
+					game.state["hero"]["xp"] = 700
+					game.state["hero"]["mp"] = 12
+					game.state["army"] = []
+					for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "quay_guard", "briar_scout"]:
+						game.state["army"].append({"type": t, "count": 1240}), width)
+			if full:
+				_tap_cell(Vector2i(12, 7))
+				_tap_cell(Vector2i(12, 7))
+				await _frames(3)
+				check(adv._action.visible, "%d: the journey action shows" % width)
+			var name := "%d %s" % [width, "full" if full else "plain"]
+			var side: Rect2 = adv._side.get_global_rect()
+			var hero_b: Control = adv._look_buttons[0]
+			var goal_b: Control = adv._look_buttons[1]
+			var row: Rect2 = adv.hit_rect(adv._tracker)
+			var hero_hit: Rect2 = adv.hit_rect(hero_b)
+			var goal_hit: Rect2 = adv.hit_rect(goal_b)
+			check(row.size.y >= UI.TOUCH - 0.5, "%s: the lanterns row takes taps across %d pixels" % [name, row.size.y])
+			if not full:
+				check(row.size.y >= adv.TOUCH_ROOMY - 0.5, "%s: with room to spare, across %d pixels" % [name, row.size.y])
+			for h in [hero_hit, goal_hit]:
+				check(h.size.y >= UI.TOUCH + 12.0 and h.size.x >= UI.TOUCH + 12.0, "%s: a look button takes taps across %s" % [name, h.size])
+			for h in [row, hero_hit, goal_hit]:
+				check(side.encloses(h), "%s: %s stays in the sidebar" % [name, h])
+			check(not hero_hit.intersects(goal_hit), "%s: Hero and Goal do not share taps" % name)
+			for other in [adv.minimap, adv._hero_card]:
+				var o: Rect2 = (other as Control).get_global_rect()
+				check(not hero_hit.intersects(o) and not goal_hit.intersects(o), "%s: the look buttons stay clear of %s" % [name, other])
+			var strip: Rect2 = adv._army_strip.get_global_rect()
+			var cells := Rect2(strip.position, Vector2(strip.size.x, adv._army_cell_h()))
+			check(not row.intersects(cells), "%s: the lanterns row stays clear of the army cells" % name)
+			for other in [adv._action, adv._town_btn]:
+				if (other as Control).visible:
+					check(not row.intersects((other as Control).get_global_rect()), "%s: the lanterns row stays clear of %s" % [name, other])
+			# A tap in the gap above the candles and in the margin beside Goal.
+			# Each control says it takes the tap. Where the headless window
+			# shows the point, a tap through the viewport also reaches it.
+			var walks := walks_log.size()
+			var above := Vector2(row.end.x - 20, row.position.y + 2)
+			var beside := Vector2(goal_hit.end.x - 3, goal_hit.get_center().y)
+			check(adv._tracker._has_point(above - adv._tracker.global_position), "%s: the candles take a tap just above them" % name)
+			check(goal_b._has_point(beside - goal_b.global_position), "%s: Goal takes a tap in the margin beside it" % name)
+			if tree.root.get_visible_rect().has_point(beside):
+				await _press_screen(above)
+				check(adv._info.text.begins_with("Candle memories"), "%s: a tap above the candles counts them: %s" % [name, adv._info.text])
+				await _press_screen(beside)
+				check(adv._info.text.begins_with("Goal:"), "%s: a tap in the margin beside Goal shows the goal: %s" % [name, adv._info.text])
+			eq(walks_log.size(), walks, "%s: no tap walks" % name)
+
 # --- Cost -----------------------------------------------------------------
 
 ## Walking on along an open route reuses the planned way. A new search costs
@@ -953,6 +1027,199 @@ func test_goal_after_looking_away_does_not_walk() -> void:
 		eq(walks_log.size(), 0, "walks after Goal, %s, then Goal" % look)
 		eq(game.hero_pos(), World.START, "hero position after Goal, %s, then Goal" % look)
 		check(adv.map.cam.distance_to(at_goal) < 1.0, "Goal after %s shows the goal again" % look)
+	Sound.reduced_motion = was
+
+## A goal next to the hero has no way to plan. The second Goal tap uses it,
+## as a tap on it does. What it opens asks before a fight, so the glade's
+## moth only asks Fight or Not yet, and no battle starts.
+func test_second_goal_tap_uses_the_goal_next_to_the_hero() -> void:
+	var cases := [
+		["the Arden candle", Vector2i(6, 8), func(): pass, "@candle:candle_steps"],
+		["the moth after the glade", Vector2i(8, 2), func():
+			game.state["done"]["candle_steps"] = true
+			game.state["done"]["glade_wisps"] = true, "moth"],
+		["the moth behind the wisps", Vector2i(8, 2), func(): game.state["done"]["candle_steps"] = true, "@battle:glade_wisps"],
+	]
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	for c in cases:
+		await _make("guardian", c[1], c[2])
+		adv.look_at_goal()
+		await _frames(1)
+		check(adv._info.text.ends_with("It is next to you. Tap it, or tap Goal again."), "%s: the first tap says so: %s" % [c[0], adv._info.text])
+		eq(reached_log, [], "%s: the first tap uses nothing" % c[0])
+		adv.look_at_goal()
+		await _frames(1)
+		eq(reached_log, [c[3]], "%s: the second tap uses the goal" % c[0])
+		eq(walks_log.size(), 0, "%s: no walk" % c[0])
+		eq(game.hero_pos(), c[1], "%s: the hero stays" % c[0])
+		check(game.state.get("battle", {}).is_empty(), "%s: no battle starts" % c[0])
+	Sound.reduced_motion = was
+
+## The second Goal tap uses a goal next to the hero only while the view and
+## the goal are the same. A drag of the map, a new objective or a tap on the
+## lanterns in the sidebar each make the next Goal tap only show the goal.
+func test_goal_next_to_the_hero_needs_the_same_view_and_goal() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _make("guardian", Vector2i(6, 8))
+	adv.look_at_goal()
+	await _frames(1)
+	_drag_map(Vector2(400, 200))
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a drag only shows the goal")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the next Goal tap uses it")
+
+	await _make("guardian", Vector2i(6, 8))
+	adv.look_at_goal()
+	await _frames(1)
+	game.state["done"]["candle_steps"] = true
+	game.changed.emit()
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a new objective uses nothing")
+	eq(walks_log.size(), 0, "Goal after a new objective does not walk")
+	check(adv._info.text.contains(game.objective()["text"]), "Goal names the new objective: " + adv._info.text)
+
+	await _make("guardian", Vector2i(6, 8))
+	for i in 3:
+		_tracker_tap(true)
+		await _frames(1)
+	eq(reached_log, [], "taps on the lanterns use nothing")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a tap on the lanterns only shows the goal")
+	Sound.reduced_motion = was
+
+## A tap on the lanterns never uses the goal, and the next Goal tap only shows
+## it, so the hint line after the lanterns does not promise a Goal tap.
+func test_lanterns_next_to_the_goal_say_tap_it() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	_tracker_tap(true)
+	await _frames(1)
+	check(adv._info.text.ends_with("It is next to you. Tap it."), "the lanterns say tap it: " + adv._info.text)
+	check(not adv._info.text.contains("Goal again"), "the lanterns promise no Goal tap: " + adv._info.text)
+
+## After the goal next to the hero opened and the player stepped back, as
+## with Not yet, the hint line still says to tap Goal again. That tap opens
+## the goal again, as a tap on it does, while the view and the goal stay.
+func test_goal_opens_the_goal_again_after_not_yet() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _make("guardian", Vector2i(8, 2), func(): game.state["done"]["candle_steps"] = true)
+	adv.look_at_goal()
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@battle:glade_wisps"], "the second Goal tap asks about the wisps")
+	check(adv._info.text.ends_with("tap Goal again."), "the hint line still says tap Goal again: " + adv._info.text)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@battle:glade_wisps", "@battle:glade_wisps"], "the next Goal tap asks again")
+	eq(walks_log.size(), 0, "no walk")
+	check(game.state.get("battle", {}).is_empty(), "no battle starts")
+	Sound.reduced_motion = was
+
+## A tap on the goal itself skips the walk that would renew the hint line.
+## The advice about the old objective still goes once the objective changes.
+func test_a_new_objective_clears_the_old_goal_advice() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	var old: String = game.objective()["text"]
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv._info.text.contains(old), "the hint line names the goal: " + adv._info.text)
+	_tap_cell(Vector2i(6, 7))
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the tap uses the candle")
+	check(game.objective()["text"] != old, "the objective moved on")
+	eq(adv._info.text, adv.HINT, "the old advice is gone")
+	check(adv._objective.text.contains(game.objective()["text"]), "the bar names the new objective")
+
+## A tap on an object next to the hero clears the way that the map showed.
+## When that tap moves the objective on, the hint line drops the old way's
+## "Tap it again" too.
+func test_a_new_objective_clears_an_old_way() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	_tap_cell(Vector2i(9, 9))
+	await _frames(1)
+	check(adv._info.text.contains("Tap it again"), "the hint line offers the way: " + adv._info.text)
+	_tap_cell(Vector2i(6, 7))
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the tap uses the candle")
+	check(adv.map.preview.is_empty(), "the map shows no way")
+	eq(adv._info.text, adv.HINT, "the old way's advice is gone")
+
+## The objective bar and the hint line hide while a lantern scene, the
+## lighting of a lantern or the ending plays. The save already names the next
+## objective then, such as the market, before the player has seen the
+## lantern lit.
+func test_goal_bars_hide_during_lantern_scenes_and_the_ending() -> void:
+	await _make("guardian", Vector2i(10, 16), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 1)
+	check(adv._top.visible and adv._bottom.visible, "the bars show on the map")
+	for key in ["lantern1_before", "lantern1_after", "lantern3_after", "ending"]:
+		game.state["pending_story"] = key
+		await _frames(1)
+		check(not adv._top.visible and not adv._bottom.visible, "%s: the bars hide" % key)
+	game.state["pending_story"] = "moth"
+	await _frames(1)
+	check(adv._top.visible and adv._bottom.visible, "another scene keeps the bars")
+	game.state["pending_story"] = ""
+	var moment := Control.new()
+	moment.set_meta("lantern_moment", true)
+	holder.add_child(moment)
+	await _frames(1)
+	check(not adv._top.visible, "the bars hide while a lantern is lit")
+	moment.free()
+	await _frames(1)
+	check(adv._top.visible and adv._bottom.visible, "the bars come back afterwards")
+
+## When the ledger scene opens after the mill lantern, the minimap rings the
+## new tide road for a few seconds, also with reduced motion. It waits until
+## the lantern is lit, rings once, and then the minimap stops redrawing.
+func test_ledger_scene_rings_the_tide_road_on_the_minimap() -> void:
+	eq(Adventure.tide_road(), [Vector2i(23, 10), Vector2i(24, 10), Vector2i(25, 10)], "the tide road")
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _make("guardian", Vector2i(21, 3), func():
+			game.set_flag("moth")
+			game.state["companion"] = "bram"
+			game.set_flag("bridge_mended")
+			game.state["lanterns"] = 2
+			game.set_flag("lantern2"))
+		var other := Control.new()
+		holder.add_child(other)
+		game.state["pending_story"] = "lantern1_after"
+		await _frames(2)
+		check(not adv.minimap.pulsing(), "reduced %s: no ring in another scene" % reduced)
+		other.free()
+		game.state["pending_story"] = "lantern2_after"
+		var moment := Control.new()
+		moment.set_meta("lantern_moment", true)
+		holder.add_child(moment)
+		await _frames(2)
+		check(not adv.minimap.pulsing(), "reduced %s: no ring while the lantern is lit" % reduced)
+		moment.free()
+		var scene := Control.new()
+		holder.add_child(scene)
+		await _frames(2)
+		check(adv.minimap.pulsing(), "reduced %s: the ledger scene rings the tide road" % reduced)
+		eq(adv.minimap._pulse_cell, Vector2i(24, 10), "reduced %s: the ringed tile" % reduced)
+		eq(adv.minimap._pulse_tiles.size(), 3, "reduced %s: the stones show under the ring" % reduced)
+		await tree.create_timer(adv.minimap.PULSE_TIME + 0.2).timeout
+		check(not adv.minimap.pulsing(), "reduced %s: the ring goes" % reduced)
+		var n: int = adv.minimap.draws
+		await _frames(8)
+		check(not adv.minimap.pulsing(), "reduced %s: it rings once" % reduced)
+		eq(adv.minimap.draws, n, "reduced %s: minimap draws after the ring" % reduced)
+		scene.free()
 	Sound.reduced_motion = was
 
 ## Closing a book from the road brings the player back to the army sheet,
@@ -1795,6 +2062,68 @@ func test_lanterns_and_candles_in_the_sidebar() -> void:
 		_tracker_tap(false)
 		check(adv._info.text.begins_with("Candle memories seen: 1 of 4."), "the candles count the memories: " + adv._info.text)
 
+## A tap on the candles shows the nearest candle on explored land whose
+## memory is unseen and rings it for a moment, also with reduced motion. It
+## only moves the view: the hero, the planned way, the journey and the fog
+## stay as they were.
+func test_candle_tap_shows_the_nearest_unseen_candle() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _harbour(Vector2i(31, 5))
+		game._reveal_around(Vector2i(29, 9))
+		game._reveal_around(Vector2i(29, 12))
+		_tap_cell(Vector2i(31, 7))
+		var planned: Vector2i = adv.map.preview_goal
+		adv.journey = {"goal": Vector2i(31, 13), "target_id": "", "label": "the quay", "expected": 0}
+		var explored: String = game.state["explored"]
+		eq(adv.nearest_unseen_candle(), "candle_morrow", "the Morrow candle is the nearest with a memory left")
+		_tracker_tap(false)
+		await _frames(1)
+		check(adv._info.text.begins_with("Candle memories seen: 1 of 4. A blue candle burns on the Morrow steps."), "the hint line names it: " + adv._info.text)
+		check(adv.candle_marked(), "reduced %s: the candle is marked" % reduced)
+		await tree.create_timer(0.4).timeout
+		var want: Vector2 = adv.map._clamp_cam(adv.map._center(Vector2i(29, 9)) - adv.map.size / 2.0)
+		check(adv.map.cam.distance_to(want) < 1.0, "reduced %s: the view shows the candle" % reduced)
+		eq(adv.map.preview_goal, planned, "the planned way stays")
+		eq(adv.journey.get("goal"), Vector2i(31, 13), "the journey stays")
+		eq(game.state["explored"], explored, "no fog lifts")
+		eq(game.hero_pos(), Vector2i(31, 5), "the hero stays")
+		eq(walks_log.size(), 0, "no walk")
+		await tree.create_timer(adv.CANDLE_MARK_TIME).timeout
+		check(not adv.candle_marked(), "reduced %s: the mark goes" % reduced)
+	Sound.reduced_motion = was
+
+## With no candle in sight, the candles say where to look: across the tide
+## road once the ledger has named the families. Once every memory is seen,
+## they count the hearths lit too.
+func test_candle_tap_gives_a_clue_and_counts_hearths() -> void:
+	for lit in [1, 2]:
+		await _make("spellcaster", Vector2i(10, 16), func():
+			game.set_flag("moth")
+			game.state["lanterns"] = lit
+			if lit >= 2:
+				game.set_flag("lantern2")
+			game.set_flag("memory_candle_steps"))
+		eq(adv.nearest_unseen_candle(), "", "%d lit: no candle with a memory left is in sight" % lit)
+		_tracker_tap(false)
+		# Before the mill lantern raises the tide road, the other candles stand
+		# where the player cannot go yet, so the clue only says where they are.
+		var clue := "Look beside the houses across the tide road." if lit >= 2 else "The other candles are far to the east, past the cliffs."
+		eq(adv._info.text, "Candle memories seen: 1 of 4. " + clue, "%d lit: the clue" % lit)
+		if lit < 2:
+			for id in ["candle_pell", "candle_morrow", "candle_quill"]:
+				var path: Array = game.find_path(game.hero_pos(), World.object_by_id(id)["pos"])["path"]
+				check(path.is_empty(), "%d lit: no way leads to %s yet" % [lit, id])
+		check(not adv.candle_marked(), "%d lit: nothing is marked" % lit)
+	await _make("spellcaster", Vector2i(10, 16), func():
+		game.set_flag("moth")
+		for id in World.FAMILIES:
+			game.set_flag("memory_" + id)
+		game.state["homes"] = {"candle_pell": true, "candle_quill": true})
+	_tracker_tap(false)
+	eq(adv._info.text, "Candle memories seen: 4 of 4. Hearths lit: 2 of 4.", "every memory seen")
+
 ## A gold dot on the Town button shows while the player can pay for a
 ## building or for a waiting recruit. It goes when neither is true.
 func test_town_dot_shows_when_the_town_can_spend() -> void:
@@ -1810,6 +2139,30 @@ func test_town_dot_shows_when_the_town_can_spend() -> void:
 	eq(adv._town_dot.visible, game.town_can_spend(), "the dot follows what the town can buy")
 	var r: Rect2 = adv._town_dot.get_global_rect()
 	check(adv._town_btn.get_global_rect().encloses(r), "the dot sits on the Town button")
+
+## The Town button's mark has three states. A full gold dot shows while a
+## building or a waiting troop costs no more than the gold above the reserve.
+## A gold ring shows while every such purchase would spend part of the
+## reserve. Nothing shows while the treasury pays for none.
+func test_town_dot_is_a_ring_when_every_purchase_uses_the_reserve() -> void:
+	await _make("guardian", World.START)
+	var town: Dictionary = game.state["town"]
+	var cheapest := 1 << 30
+	for k in Town.BUILDINGS:
+		if Town.can_build(town, k):
+			cheapest = mini(cheapest, int(Town.BUILDINGS[k]["cost"]))
+	for t in town["pool"]:
+		if int(town["pool"][t]) > 0:
+			cheapest = mini(cheapest, int(Creatures.t(t)["cost"]))
+	var reserve := int(town["reserve"])
+	check(reserve > 0, "a new game keeps a reserve")
+	for st in [[reserve + cheapest, "spare"], [reserve + cheapest - 1, "reserve"], [cheapest, "reserve"], [cheapest - 1, ""]]:
+		game.state["gold"] = st[0]
+		game.changed.emit()
+		eq(game.town_spend(), st[1], "%d gold" % st[0])
+		eq(adv._town_dot.visible, st[1] != "", "%d gold: the mark shows" % st[0])
+		eq(adv._town_dot.get_meta("kind", ""), st[1], "%d gold: the mark's kind" % st[0])
+		eq(game.town_can_spend(), st[1] != "", "%d gold: the town hint's test" % st[0])
 
 # --- Gold to the counter ---------------------------------------------------------------
 

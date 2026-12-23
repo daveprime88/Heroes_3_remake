@@ -48,8 +48,17 @@ var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
 const COIN_FLIGHT := 0.6
 const COIN_GAP := 0.07
-## The height of the row of lanterns and candles in the sidebar.
+## The height of the lanterns and candles in the sidebar.
 const TRACKER_H := 32.0
+## The height of their row. With the gap above and below it, the row takes a
+## tap across at least UI.TOUCH pixels.
+const TRACKER_ROW_H := 46.0
+## Where the sidebar has room to spare, a touch area grows to this height,
+## about 48 Android dp on a Pixel 6a.
+const TOUCH_ROOMY := 84.0
+## The shortest that the army cells get, when a journey and seven stacks fill
+## the sidebar.
+const ARMY_MIN_H := 58.0
 ## The tallest the minimap grows. On a wide screen the look buttons take the
 ## width it leaves, so the lanterns and candles fit under the army.
 const MINIMAP_MAX_H := 136.0
@@ -107,10 +116,16 @@ var _hint_summary := ""
 var _hint_candle := ""
 var _end_day_armed := false
 ## True while the way drawn on the map is the one that Goal planned and the
-## view still shows the goal, so the next Goal tap walks it.
+## view still shows the goal, so the next Goal tap walks it. When the goal
+## stands next to the hero, `_goal_use` holds its id and the next Goal tap
+## uses it, as a tap on it does.
 var _goal_armed := false
+var _goal_use := ""
 ## The camera position that shows the goal Goal armed.
 var _goal_cam := Vector2.ZERO
+## The objective's text when the sidebar last refreshed, so advice about an
+## objective that is done can go.
+var _objective_was := ""
 ## The glide of the last look, while it runs.
 var _look_tween: Tween
 var _busy := false
@@ -139,6 +154,8 @@ var _moves_shown := -1.0
 var _moves_fill: Tween
 ## Three lanterns and four candle memories under the army.
 var _tracker: Control
+## The Hero and Goal buttons beside the minimap.
+var _look_buttons: Array = []
 ## The small gold dot on the Town button: something in town can be bought.
 var _town_dot: Control
 ## The gold the counter last settled on, the place on screen where the next
@@ -172,6 +189,7 @@ func _ready() -> void:
 	_route_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_route_marks.clip_contents = true
 	_route_marks.draw.connect(_draw_route_marks)
+	_route_marks.draw.connect(_draw_candle_mark)
 	add_child(_route_marks)
 
 	_top = UI.panel(null, Color(0.06, 0.08, 0.14, 0.88))
@@ -264,8 +282,9 @@ func _build_sidebar() -> void:
 	mrow.add_child(minimap)
 	var looks := UI.vbox(6)
 	looks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	looks.add_child(_icon_button("Hero", "hero", func(): look_at_hero()))
-	looks.add_child(_icon_button("Goal", "goal", func(): look_at_goal()))
+	_look_buttons = [_icon_button("Hero", "hero", func(): look_at_hero()), _icon_button("Goal", "goal", func(): look_at_goal())]
+	for b in _look_buttons:
+		looks.add_child(b)
 	mrow.add_child(looks)
 	col.add_child(mrow)
 
@@ -322,7 +341,7 @@ func _build_sidebar() -> void:
 
 	# The army: one cell per stack. A tap opens the sheet on that stack.
 	_army_strip = Control.new()
-	_army_strip.custom_minimum_size = Vector2(0, 70)
+	_army_strip.custom_minimum_size = Vector2(0, ARMY_MIN_H)
 	_army_strip.mouse_filter = Control.MOUSE_FILTER_STOP
 	# The strip takes the sidebar's spare height, so a small screen keeps the
 	# buttons and a tall one shows larger troops.
@@ -331,9 +350,11 @@ func _build_sidebar() -> void:
 	_army_strip.gui_input.connect(_army_input)
 	col.add_child(_army_strip)
 
-	# The lanterns lit so far and the candle memories seen.
-	_tracker = Control.new()
-	_tracker.custom_minimum_size = Vector2(0, TRACKER_H)
+	# The lanterns lit so far and the candle memories seen. The row is taller
+	# than its icons, and its touch area reaches into the gaps around it.
+	_tracker = ReachControl.new()
+	_tracker.hit = _hit_local
+	_tracker.custom_minimum_size = Vector2(0, TRACKER_ROW_H)
 	_tracker.mouse_filter = Control.MOUSE_FILTER_STOP
 	_tracker.tooltip_text = "Lanterns lit and candle memories seen"
 	_tracker.draw.connect(_draw_tracker)
@@ -392,12 +413,7 @@ func _build_sidebar() -> void:
 			_town_dot.offset_top = 4
 			_town_dot.offset_bottom = 22
 			_town_dot.visible = false
-			_town_dot.draw.connect(func():
-				var c := _town_dot.size / 2.0
-				_town_dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
-				_town_dot.draw_circle(c, 7.5, FRAME_DARK, true, -1.0, true)
-				_town_dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
-				_town_dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
+			_town_dot.draw.connect(_draw_town_dot)
 			b.add_child(_town_dot)
 	_end_day_btn = UI.button("End day", _end_day)
 	_end_day_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -405,9 +421,15 @@ func _build_sidebar() -> void:
 	col.add_child(buttons)
 	_side.add_child(decor)
 
-## A square button with a drawn glyph and a short word under it.
+## A square button with a drawn glyph and a short word under it. Its touch
+## area reaches into the margins and gaps around it, as `_hit_local` says.
 func _icon_button(word: String, glyph: String, cb: Callable) -> Button:
-	var b := UI.button("", cb)
+	var b := ReachButton.new()
+	b.hit = _hit_local
+	b.focus_mode = Control.FOCUS_ACCESSIBILITY
+	b.pressed.connect(func():
+		Sound.sfx("tap")
+		cb.call())
 	b.custom_minimum_size = Vector2(UI.TOUCH + 6, 0)
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.tooltip_text = "Show the hero" if glyph == "hero" else "Show the goal"
@@ -430,6 +452,71 @@ func _icon_button(word: String, glyph: String, cb: Callable) -> Button:
 	b.add_child(art)
 	b.resized.connect(art.queue_redraw)
 	return b
+
+## A button that takes taps in the rect that `hit` returns for it, in its own
+## coordinates, and not only inside its own edges.
+class ReachButton extends Button:
+	var hit: Callable
+	func _has_point(p: Vector2) -> bool:
+		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
+
+## A control that takes taps in the rect that `hit` returns for it.
+class ReachControl extends Control:
+	var hit: Callable
+	func _has_point(p: Vector2) -> bool:
+		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
+
+## The rect of `c` that takes a tap, in the coordinates of `c`. The Hero and
+## Goal buttons reach to the sidebar's edge and top, and halfway into the gaps
+## beside the minimap and between each other. They stop at the minimap and at
+## the hero card. The lanterns and candles reach into the gaps above and
+## below their row and, where the army cells leave room, up toward the army
+## until the area is TOUCH_ROOMY tall.
+func _hit_local(c: Control) -> Rect2:
+	var own := Rect2(Vector2.ZERO, c.size)
+	if _side == null or _look_buttons.size() < 2:
+		return own
+	var g := c.get_global_rect()
+	var left := 0.0
+	var top := 0.0
+	var right := 0.0
+	var bottom := 0.0
+	if c in _look_buttons:
+		var side := _side.get_global_rect()
+		var hero_b: Rect2 = (_look_buttons[0] as Control).get_global_rect()
+		var goal_b: Rect2 = (_look_buttons[1] as Control).get_global_rect()
+		var between := maxf(0.0, goal_b.position.y - hero_b.end.y) / 2.0
+		left = maxf(0.0, g.position.x - minimap.get_global_rect().end.x) / 2.0
+		right = maxf(0.0, side.end.x - g.end.x)
+		if c == _look_buttons[0]:
+			top = maxf(0.0, g.position.y - side.position.y)
+			bottom = between
+		else:
+			top = between
+			bottom = maxf(0.0, _hero_card.get_global_rect().position.y - g.end.y)
+	elif c == _tracker:
+		var strip := _army_strip.get_global_rect()
+		var gap_above := maxf(0.0, g.position.y - strip.end.y)
+		var below := _next_shown(c)
+		bottom = maxf(0.0, below.get_global_rect().position.y - g.end.y) if below else 0.0
+		# Below the army cells the strip is empty, and a tap there does nothing.
+		var spare := maxf(0.0, _army_strip.size.y - _army_cell_h())
+		top = minf(gap_above + spare, maxf(gap_above, TOUCH_ROOMY - g.size.y - bottom))
+	return Rect2(Vector2(-left, -top), c.size + Vector2(left + right, top + bottom))
+
+## The next visible control after `c` in its container, or null.
+func _next_shown(c: Control) -> Control:
+	var parent := c.get_parent()
+	for i in range(c.get_index() + 1, parent.get_child_count()):
+		var n := parent.get_child(i) as Control
+		if n and n.visible:
+			return n
+	return null
+
+## The rect of `c` that takes a tap, on the screen.
+func hit_rect(c: Control) -> Rect2:
+	var r := _hit_local(c)
+	return Rect2(c.get_global_rect().position + r.position, r.size)
 
 ## A labelled bar: Control with `value`, `max_value` and `text` metadata.
 func _bar(col: Color) -> Control:
@@ -502,10 +589,14 @@ func _layout() -> void:
 
 func _process(delta: float) -> void:
 	_hint_when_clear()
+	if not Game.state.is_empty():
+		_hide_bars_in_scenes()
+		_mark_new_crossing()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_advance_coins(delta)
+	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
 	# checks the treasury itself.
 	if not Game.state.is_empty() and _gold_last >= 0 and int(Game.state["gold"]) != _gold_last and not day_changing():
@@ -536,6 +627,7 @@ func _refresh() -> void:
 	if Game.state.is_empty():
 		return
 	_objective.text = "◆  " + Game.objective()["text"]
+	_forget_old_goal()
 	var st := Game.stats()
 	var h: Dictionary = Game.state["hero"]
 	if _portrait_key != h["class"]:
@@ -580,7 +672,7 @@ func _refresh() -> void:
 	_refresh_companions()
 	_end_day_btn.text = "Rest anyway" if _end_day_armed else "End day"
 	_update_action()
-	_town_dot.visible = Game.town_can_spend()
+	_show_town_dot()
 	_tracker.queue_redraw()
 	minimap.queue_redraw()
 	_route_marks.queue_redraw()
@@ -596,6 +688,26 @@ func _refresh_companions() -> void:
 			_comp_faces.add_child(UI.portrait(c, 34))
 		_ignore_mouse(_hero_card)
 
+## The Town button's mark: a gold dot while Saltmere can buy something and
+## keep its whole reserve, a gold ring while every purchase would spend part
+## of the reserve, and nothing while it can buy nothing.
+func _show_town_dot() -> void:
+	var kind := Game.town_spend()
+	_town_dot.visible = kind != ""
+	if _town_dot.get_meta("kind", "") != kind:
+		_town_dot.set_meta("kind", kind)
+		_town_dot.queue_redraw()
+
+func _draw_town_dot() -> void:
+	var c := _town_dot.size / 2.0
+	_town_dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
+	_town_dot.draw_circle(c, 7.5, FRAME_DARK, true, -1.0, true)
+	if _town_dot.get_meta("kind", "") == "reserve":
+		_town_dot.draw_arc(c, 5.0, 0, TAU, 24, UI.GOLD, 2.2, true)
+		return
+	_town_dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
+	_town_dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true)
+
 static func _thousands(n: int) -> String:
 	var s := str(absi(n))
 	var out := ""
@@ -608,7 +720,7 @@ static func _thousands(n: int) -> String:
 
 ## Cells grow with the spare height, up to a size where the troops read well.
 func _army_cell_h() -> float:
-	return clampf(_army_strip.size.y, 70.0, 100.0)
+	return clampf(_army_strip.size.y, ARMY_MIN_H, 100.0)
 
 func _army_cell_w() -> float:
 	var n: int = maxi(Game.state["army"].size(), 4)
@@ -688,22 +800,112 @@ func look_at_hero() -> void:
 	look_at_world(map.hero_px)
 
 ## Shows the objective and plans the way there, so a second tap on the goal
-## or on Goal sets off. If no way leads there, the hint says why.
+## or on Goal sets off. A goal next to the hero needs no way: the second Goal
+## tap uses it, as a tap on it does, and whatever it opens still asks before
+## a fight, a purchase or a companion. Both second taps need the view and the
+## goal unchanged. If no way leads there, the hint says why.
 func look_at_goal() -> void:
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]
 	# A drag of the map moves the view without a look. The glide to the goal
 	# still counts as a view of the goal.
 	var on_goal: bool = map.cam.distance_to(_goal_cam) < 1.0 or (_look_tween != null and _look_tween.is_running())
-	if _goal_armed and on_goal and map.preview_goal == p and not map.preview.is_empty() and not map.walking and not _busy:
-		var plan: Dictionary = map.preview
-		map.clear_preview()
-		map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
-		return
+	if _goal_armed and on_goal and not map.walking and not _busy and not day_changing():
+		var near := _goal_neighbour(p)
+		# Goal stays armed, so after Not yet the hint line's "tap Goal again"
+		# still holds. A new objective disarms it in `_forget_old_goal`.
+		if _goal_use != "" and near.get("id", "") == _goal_use:
+			map.clear_preview()
+			_goal_armed = true
+			_use_object(near)
+			return
+		if _goal_use == "" and map.preview_goal == p and not map.preview.is_empty():
+			var plan: Dictionary = map.preview
+			map.clear_preview()
+			map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
+			return
 	look_at_world(map.cell_center(p))
 	_goal_cam = map.clamp_cam(map.cell_center(p) - map.size / 2.0)
 	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
-	_goal_armed = map.preview_goal == p and not map.preview.is_empty()
+	_goal_use = String(_goal_neighbour(p).get("id", ""))
+	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
+
+## The object on the goal tile `p` when it stands next to the hero and the
+## player can see it, or {}.
+func _goal_neighbour(p: Vector2i) -> Dictionary:
+	var hero := Game.hero_pos()
+	if hero == p or absi(p.x - hero.x) > 1 or absi(p.y - hero.y) > 1 or not Game.is_explored(p):
+		return {}
+	return Game.object_at(p)
+
+## Once the objective changes, the hint line drops advice that names the old
+## one, or that offers a way the map no longer shows, and Goal plans again. A
+## tap on an object next to the hero skips the walk that would renew the hint
+## line and clears the way, so the sidebar checks on each refresh.
+func _forget_old_goal() -> void:
+	var now: String = Game.objective()["text"]
+	if now == _objective_was:
+		return
+	if _objective_was != "":
+		_goal_armed = false
+		_goal_use = ""
+		var old_way: bool = map.preview.is_empty() and journey.is_empty() \
+			and _info.text.contains("Tap it again to") and not _info.text.begins_with(HINT)
+		if _info.text.contains(_objective_was) or old_way:
+			_info.text = HINT
+	_objective_was = now
+
+## The objective and the hint line hide while a lantern scene or the ending
+## plays. The save moves on to the next objective before the scene that
+## reaches it ends, so the bars would name a goal the player has not seen yet.
+func _hide_bars_in_scenes() -> void:
+	var pending := String(Game.state.get("pending_story", ""))
+	var hide := pending.begins_with("lantern") or pending == "ending" or _lantern_moment_open()
+	if _top.visible == hide:
+		_top.visible = not hide
+		_bottom.visible = not hide
+
+## True once this screen has marked the tide road on the minimap.
+var _crossing_marked := false
+
+## When the ledger scene opens after the mill lantern, the minimap rings the
+## tide road that the lantern raised, far outside the view, and shows its
+## stones through the fog while the ring lasts. It rings once for each
+## screen, so Continue during the scene rings it again.
+func _mark_new_crossing() -> void:
+	if _crossing_marked or String(Game.state.get("pending_story", "")) != "lantern2_after":
+		return
+	if _lantern_moment_open() or not _overlay_open():
+		return
+	_crossing_marked = true
+	var road := tide_road()
+	minimap.pulse(road[road.size() / 2], road)
+
+## The tiles of the tide road, west to east.
+static func tide_road() -> Array:
+	var cells: Array = []
+	for y in range(World.HEIGHT):
+		for x in range(World.WIDTH):
+			if World.tile(Vector2i(x, y)) == "w":
+				cells.append(Vector2i(x, y))
+	return cells
+
+## True while the lighting of a lantern covers the map.
+func _lantern_moment_open() -> bool:
+	if map.lantern_moment_playing():
+		return true
+	var host := get_parent()
+	if host == null:
+		return false
+	for c in host.get_children():
+		if c.has_meta("lantern_moment") and not c.is_queued_for_deletion():
+			return true
+	return false
+
+## The hint for a goal next to the hero. A tap on Goal adds GOAL_AGAIN, as
+## the next Goal tap uses the goal. A tap on the lanterns does not add it.
+const NEXT_TO_YOU := "It is next to you. Tap it"
+const GOAL_AGAIN := ", or tap Goal again"
 
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
@@ -711,7 +913,7 @@ func _goal_hint(p: Vector2i) -> String:
 	if hero == p:
 		return "You are there. Look at the people and places nearby."
 	if not obj.is_empty() and absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
-		return "It is next to you. Tap it."
+		return NEXT_TO_YOU + GOAL_AGAIN + "."
 	if map.walking or _busy:
 		return ""
 	var plan: Dictionary = map.preview_to(p)
@@ -1588,20 +1790,23 @@ func _draw_tracker() -> void:
 	if Game.state.is_empty():
 		return
 	var w := _tracker.size.x
-	var h := _tracker.size.y
+	# The icons sit at the foot of the row, next to the buttons, and the room
+	# above them only takes taps.
+	var h := TRACKER_H
+	var y := _tracker.size.y - h / 2.0
 	var split := w * TRACKER_SPLIT
 	var lit := tracker_lit()
 	var lw := split / 3.0
 	for i in range(3):
-		_draw_lantern_icon(Vector2(lw * (i + 0.5), h / 2.0), h, i < lit)
-	_tracker.draw_line(Vector2(split, 6), Vector2(split, h - 6), Color(FRAME_GOLD, 0.35), 1.0)
+		_draw_lantern_icon(Vector2(lw * (i + 0.5), y), h, i < lit)
+	_tracker.draw_line(Vector2(split, y - h / 2.0 + 6), Vector2(split, y + h / 2.0 - 6), Color(FRAME_GOLD, 0.35), 1.0)
 	var mem := memories_seen()
 	var cw := (w - split) / maxf(1.0, mem.y)
 	var seen := 0
 	for o in World.OBJECTS:
 		if o["type"] != "candle":
 			continue
-		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), h / 2.0), h, Game.flag("memory_" + o["id"]))
+		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, Game.flag("memory_" + o["id"]))
 		seen += 1
 
 ## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows
@@ -1646,8 +1851,8 @@ func _draw_candle_icon(c: Vector2, h: float, seen: bool) -> void:
 
 var _tracker_press := Vector2(-1, -1)
 
-## A tap on the lanterns shows the goal. A tap on the candles counts the
-## memories seen. Neither tap ever walks.
+## A tap on the lanterns shows the goal. A tap on the candles shows a candle
+## with a memory left. Neither tap ever walks.
 func _tracker_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		return
@@ -1661,15 +1866,107 @@ func _tracker_input(event: InputEvent) -> void:
 	if event.position.x < _tracker.size.x * TRACKER_SPLIT:
 		show_goal()
 	else:
-		var mem := memories_seen()
-		_info.text = "Candle memories seen: %d of %d. Tap a blue candle on the map to see one." % [mem.x, mem.y]
+		show_candle()
 
 ## Shows the goal and its way, as Goal does, but a second tap here never walks.
 func show_goal() -> void:
 	_goal_armed = false
 	look_at_goal()
 	_goal_armed = false
-	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), _info.text]
+	var said := _info.text.replace(NEXT_TO_YOU + GOAL_AGAIN + ".", NEXT_TO_YOU + ".")
+	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), said]
+
+## Shows the nearest candle on explored land whose memory is unseen and marks
+## it for a moment. It only moves the view: the hero, the planned way and the
+## journey stay as they were. With no such candle in sight, the hint line says
+## where to look. Once every memory is seen, it counts the hearths lit too.
+func show_candle() -> void:
+	var mem := memories_seen()
+	var count := "Candle memories seen: %d of %d." % [mem.x, mem.y]
+	if mem.x >= mem.y:
+		_info.text = "%s Hearths lit: %d of %d." % [count, hearths_lit(), World.FAMILIES.size()]
+		return
+	var id := nearest_unseen_candle()
+	if id == "":
+		# The ledger names the families, and its light raises the tide road
+		# to their houses. Before that, the other candles stand where the hero
+		# cannot go yet, so the clue only says where they are.
+		var clue := "Look beside the houses across the tide road." if Game.flag("lantern2") \
+			else "The other candles are far to the east, past the cliffs."
+		_info.text = "%s %s" % [count, clue]
+		return
+	var p: Vector2i = World.object_by_id(id)["pos"]
+	look_at_world(map.cell_center(p))
+	_mark_candle(p)
+	var house: String = World.FAMILIES.get(id, {}).get("house", "")
+	var where := (" on the %s steps" % house) if house != "" else ""
+	_info.text = "%s A blue candle burns%s. Tap it to see the way there." % [count, where]
+
+## The id of the candle with an unseen memory that stands on explored land
+## nearest the hero, or "".
+func nearest_unseen_candle() -> String:
+	var hero := Game.hero_pos()
+	var best := ""
+	var best_d := INF
+	for o in Game.visible_objects():
+		if o["type"] != "candle" or Game.flag("memory_" + o["id"]) or not Game.is_explored(o["pos"]):
+			continue
+		var d := Vector2(o["pos"] - hero).length()
+		if d < best_d:
+			best_d = d
+			best = o["id"]
+	return best
+
+## The family hearths that Hester has lit.
+func hearths_lit() -> int:
+	var n := 0
+	var homes = Game.state.get("homes", {})
+	if not homes is Dictionary:
+		return 0
+	for id in World.FAMILIES:
+		if homes.get(id, false):
+			n += 1
+	return n
+
+## Seconds that the mark on a shown candle lasts.
+const CANDLE_MARK_TIME := 1.8
+## The candle that the mark rings, and the seconds left.
+var _mark_cell := Vector2i(-1, -1)
+var _mark_t := 0.0
+
+func _mark_candle(cell: Vector2i) -> void:
+	_mark_cell = cell
+	_mark_t = CANDLE_MARK_TIME
+	_route_marks.queue_redraw()
+
+func _advance_candle_mark(delta: float) -> void:
+	if _mark_t <= 0.0:
+		return
+	_mark_t = maxf(0.0, _mark_t - delta)
+	_route_marks.queue_redraw()
+
+## Two gold rings grow out of the shown candle and fade. With reduced motion
+## one ring holds still and fades out at the end.
+func _draw_candle_mark() -> void:
+	if _mark_t <= 0.0 or _mark_cell.x < 0:
+		return
+	var c: Vector2 = map._center(_mark_cell) - map.cam + Vector2(0, -6)
+	var fade := clampf(_mark_t / 0.3, 0.0, 1.0)
+	if Sound.reduced_motion:
+		_route_marks.draw_arc(c, 34.0, 0, TAU, 40, Color(0, 0, 0, 0.5 * fade), 6.0, true)
+		_route_marks.draw_arc(c, 34.0, 0, TAU, 40, Color(UI.GOLD, fade), 3.0, true)
+		return
+	var gone := CANDLE_MARK_TIME - _mark_t
+	for k in 2:
+		var phase := fmod(gone / 0.9 + k * 0.5, 1.0)
+		var r := 14.0 + 34.0 * phase
+		var a := (1.0 - phase) * fade
+		_route_marks.draw_arc(c, r, 0, TAU, 40, Color(0, 0, 0, 0.45 * a), 5.0, true)
+		_route_marks.draw_arc(c, r, 0, TAU, 40, Color(UI.GOLD, a), 2.5, true)
+
+## True while the mark on a shown candle lasts.
+func candle_marked() -> bool:
+	return _mark_t > 0.0
 
 # --- Gold to the counter ---------------------------------------------------------
 

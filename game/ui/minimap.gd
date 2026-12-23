@@ -6,7 +6,8 @@ extends Control
 ## guards, the planned route and the part of the map in view. A tap or a drag
 ## on it only moves the view: it never moves the hero or picks a target.
 ##
-## It redraws only when the view, the route or the game state changes.
+## It redraws only when the view, the route or the game state changes, and
+## while a short ring marks a tile, such as a crossing that just opened.
 
 signal look_requested(world_px: Vector2)
 
@@ -37,8 +38,16 @@ var _pressed := false
 var _stars: PackedVector2Array
 ## Number of redraws, for the idle-cost test.
 var draws := 0
+## Seconds that a ring on a tile lasts, such as on a crossing that just opened.
+const PULSE_TIME := 4.0
+## The tile that the ring marks, the tiles that show through the fog under
+## it, and the seconds left.
+var _pulse_cell := Vector2i(-1, -1)
+var _pulse_tiles: Array = []
+var _pulse_t := 0.0
 
 func _ready() -> void:
+	set_process(false)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_terrain = ImageTexture.create_from_image(_paint_terrain())
@@ -127,6 +136,7 @@ func _draw() -> void:
 	_draw_landmarks()
 	_draw_route()
 	_draw_objective()
+	_draw_pulse()
 	_draw_hero()
 	_draw_view()
 	_draw_frame(r)
@@ -178,6 +188,49 @@ func _draw_objective() -> void:
 	draw_circle(c, s * 1.6, Color(1.0, 0.8, 0.4, 0.25))
 	draw_colored_polygon(gem, UI.GOLD)
 	draw_polyline(gem + PackedVector2Array([gem[0]]), Color(0.2, 0.12, 0.02), 1.2, true)
+
+## Rings `cell` for PULSE_TIME seconds. The `tiles` show in their land
+## colour under the ring, also in the fog. The minimap redraws each frame
+## only while the ring shows.
+func pulse(cell: Vector2i, tiles: Array = []) -> void:
+	_pulse_cell = cell
+	_pulse_tiles = tiles
+	_pulse_t = PULSE_TIME
+	set_process(true)
+	queue_redraw()
+
+## True while a ring shows.
+func pulsing() -> bool:
+	return _pulse_t > 0.0
+
+func _process(delta: float) -> void:
+	_pulse_t = maxf(0.0, _pulse_t - delta)
+	if _pulse_t <= 0.0:
+		set_process(false)
+	queue_redraw()
+
+## Two gold rings grow out of the marked tile and fade. With reduced motion
+## one ring holds still and fades out at the end.
+func _draw_pulse() -> void:
+	if _pulse_t <= 0.0 or _pulse_cell.x < 0:
+		return
+	var c := _cell_px(_pulse_cell)
+	var k := map_rect().size.x / World.WIDTH
+	var fade := clampf(_pulse_t / 0.4, 0.0, 1.0)
+	for t in _pulse_tiles:
+		var land: Color = LAND.get(World.tile(t), LAND["."])
+		draw_rect(Rect2(_cell_px(t) - Vector2(k, k) / 2.0, Vector2(k, k)), Color(land.lightened(0.25), fade))
+	if Sound.reduced_motion:
+		draw_arc(c, k * 2.2, 0, TAU, 28, Color(0, 0, 0, 0.6 * fade), 3.5, true)
+		draw_arc(c, k * 2.2, 0, TAU, 28, Color(UI.GOLD, fade), 2.0, true)
+		return
+	var gone := PULSE_TIME - _pulse_t
+	for i in 2:
+		var phase := fmod(gone / 1.2 + i * 0.5, 1.0)
+		var r := k * (0.8 + 2.8 * phase)
+		var a := (1.0 - phase) * fade
+		draw_arc(c, r, 0, TAU, 28, Color(0, 0, 0, 0.5 * a), 3.5, true)
+		draw_arc(c, r, 0, TAU, 28, Color(UI.GOLD, a), 2.0, true)
 
 func _draw_hero() -> void:
 	var c := to_local_px(map.hero_px if map else (Vector2(Game.hero_pos()) + Vector2(0.5, 0.5)) * TILE)

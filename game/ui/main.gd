@@ -15,6 +15,7 @@ const HeroCards := preload("res://ui/town_hero_cards.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
 const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
+const RewardIcon := preload("res://ui/reward_icon.gd")
 
 var screen: Control
 var adventure: Control
@@ -668,7 +669,7 @@ func show_levelup() -> void:
 	var h := {}
 	for k in offers:
 		var key: String = k
-		row.add_child(UpgradeCard.build(Game.state, key, func():
+		var card := UpgradeCard.build(Game.state, key, func():
 			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
 				return
 			Sound.sfx("level")
@@ -682,7 +683,9 @@ func show_levelup() -> void:
 				show_ending()
 				_ending_hero()
 			else:
-				_check_level.call_deferred()))
+				_check_level.call_deferred())
+		_add_mana_line(card, _levelup_mana(key))
+		row.add_child(card)
 	col.add_child(row)
 	h["ov"] = UI.overlay(col, LEVELUP_DIM_RECAP if home else LEVELUP_DIM)
 	h["ov"].set_meta("levelup", true)
@@ -706,6 +709,27 @@ func show_levelup() -> void:
 	col.add_child(gate)
 	add_child(h["ov"])
 	Sound.sfx("level")
+
+## The mana that choosing `key` gives the hero now. Every level-up restores
+## some mana, up to the maximum after the choice.
+func _levelup_mana(key: String) -> int:
+	var after := Game.state.duplicate(true)
+	if not Progression.choose(after, key):
+		return 0
+	return int(after["hero"]["mana"]) - int(Game.state["hero"]["mana"])
+
+## Puts "+N mana" above the Choose button of a level-up card.
+func _add_mana_line(card: Control, gain: int) -> void:
+	if gain <= 0:
+		return
+	var line := UI.hbox(8)
+	line.name = "Mana"
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_child(RewardIcon.new("mana", 26.0))
+	line.add_child(UI.label("+%d mana now" % gain, 18, UI.BLUE))
+	var col: Control = card.get_child(0)
+	col.add_child(line)
+	col.move_child(line, col.get_child_count() - 2)
 
 # --- Town ----------------------------------------------------------------
 

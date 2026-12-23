@@ -133,7 +133,9 @@ func _run() -> void:
 		d._show()
 		await shot("32_families_page", 0.6)
 	if _want("levelup"):
-		await _scene("spellcaster", func(): game.state["hero"]["xp"] = 70)
+		await _scene("spellcaster", func():
+			game.state["hero"]["xp"] = 70
+			game.state["hero"]["mana"] = 4)
 		await shot("40_levelup_map", 0.8)
 		game.state["hero"]["xp"] = 720
 		game.state["lanterns"] = 3

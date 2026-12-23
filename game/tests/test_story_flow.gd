@@ -1932,3 +1932,40 @@ func test_the_goal_waits_for_the_candle_question() -> void:
 		check(adv._objective.text.contains("starry glade"), "after '%s' the goal is the glade: %s" % [effect, adv._objective.text])
 		check(_saved()["done"].has("candle_steps"), "after '%s' the save marks the candle" % effect)
 	_kill()
+
+## Each level-up card says how much mana the choice gives now, and the
+## choice gives exactly that. A card that gives none says nothing.
+func test_level_up_cards_say_what_mana_they_give() -> void:
+	for gap in [-1, 3, 0]:
+		for pick in 2:
+			_new_save("spellcaster", 75)
+			game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+			var top: int = game.stats()["max_mana"]
+			game.state["hero"]["mana"] = 0 if gap < 0 else top - gap
+			game.save()
+			await _continue_game()
+			await _frames(3)
+			var ov: Control = null
+			for c in main.get_children():
+				if c.has_meta("levelup") and not c.is_queued_for_deletion():
+					ov = c
+			check(ov != null, "the level-up opens")
+			if ov == null:
+				return
+			var chooses := ov.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose")
+			eq(chooses.size(), 2, "two cards")
+			var b: Button = chooses[pick]
+			var line: Node = b.get_parent().get_node_or_null("Mana")
+			var shown := 0
+			if line != null:
+				var words: String = line.get_child(1).text
+				check(words.ends_with(" mana now"), "the card names mana: " + words)
+				shown = int(words.trim_prefix("+").get_slice(" ", 0))
+				check(shown > 0, "a card shows only a gain")
+			var before: int = game.state["hero"]["mana"]
+			b.pressed.emit()
+			await _frames(2)
+			eq(int(game.state["hero"]["mana"]) - before, shown, "mana %d, card %d: the card says what the choice gives" % [before, pick])
+			if gap < 0:
+				check(shown == 10, "from empty every card gives 10 mana")
+			_kill()

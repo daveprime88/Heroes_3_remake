@@ -130,7 +130,28 @@ func _ending() -> void:
 			await shot("ending_%s_first_page" % ending)
 			var d := _dialogue()
 			if d:
+				d.index = d.pages.size() - 1
+				for i in d.pages.size():
+					if d.pages[i].has("families"):
+						d.index = i
+				d._show()
+				await shot("ending_%s_families" % ending)
 				d.queue_free()
+	# The longest line of each family: Arden warm, Pell and Quill seen, and
+	# Morrow neither.
+	game.state["homes"] = {"candle_steps": true}
+	game.state["flags"].erase("memory_candle_morrow")
+	game.set_flag("memory_candle_pell")
+	game.set_flag("memory_candle_quill")
+	main.story("ending")
+	await _wait(0.2)
+	var dl := _dialogue()
+	for i in dl.pages.size():
+		if dl.pages[i].has("families"):
+			dl.index = i
+	dl._show()
+	await shot("ending_families_longest_lines")
+	dl.queue_free()
 
 ## The night before a new week, with the steward building and hiring: the
 ## morning report shows the recruits ready to hire, the troops hired in town

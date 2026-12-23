@@ -470,19 +470,39 @@ static func chest_choices(state: Dictionary) -> Array:
 static func homecoming_pages(state: Dictionary) -> Array:
 	var out := []
 	for id in FAMILIES:
-		var line: String = FAMILIES[id]["arrive"]
-		if _home_ready(id, state):
-			line = FAMILIES[id]["ready"]
-		elif state.get("flags", {}).get("memory_" + id, false):
-			line = FAMILIES[id]["seen"]
-		out.append({"who": "narrator", "text": line})
+		out.append({"who": "narrator", "text": _family_line(id, state)})
 	return out
 
+## The homecoming line of one family: `ready` if Hester lit the hearth, `seen`
+## if the hero saw the memory, and `arrive` otherwise.
+static func _family_line(id: String, state: Dictionary) -> String:
+	if _home_ready(id, state):
+		return FAMILIES[id]["ready"]
+	if state.get("flags", {}).get("memory_" + id, false):
+		return FAMILIES[id]["seen"]
+	return FAMILIES[id]["arrive"]
+
+## Every family's homecoming on one page. "families" holds one row for each
+## family in FAMILIES order: {"id", "text": its line, "seen": the hero saw
+## its memory, "warm": Hester lit its hearth}. "text" holds the four lines,
+## one on each line, for a reader that does not draw the rows.
+static func families_page(state: Dictionary) -> Dictionary:
+	var rows := []
+	var lines := []
+	for id in FAMILIES:
+		var line := _family_line(id, state)
+		rows.append({"id": id, "text": line, "seen": bool(state.get("flags", {}).get("memory_" + id, false)),
+			"warm": _home_ready(id, state)})
+		lines.append(line)
+	return {"who": "narrator", "text": "\n".join(lines), "families": rows}
+
+## The homecoming: the chosen ending's pages, one page for all four
+## families, then the last words.
 static func ending_pages(state: Dictionary) -> Array:
 	var out := []
 	var e: String = state.get("ending", "")
 	if e != "":
 		out += pages("ending_" + e, state)
-	out += homecoming_pages(state)
+	out.append(families_page(state))
 	out += pages("ending_common", state)
 	return out

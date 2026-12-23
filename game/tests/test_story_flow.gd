@@ -168,6 +168,59 @@ func test_last_win_then_kill_still_asks_for_the_ending() -> void:
 	eq(_saved()["pending_story"], "", "nothing pending after the homecoming")
 	check(main.screen != null and not main.screen.has_meta("title") and main.screen != main.adventure, "the ending screen is shown")
 
+## The families' page of the homecoming shows four rows with their marks and
+## lines. With the longest line of each family, every row fits the story box
+## on each screen, and no line is cut. The next page shows text again.
+func test_the_families_page_fits_the_longest_lines() -> void:
+	_new_save("guardian", 23)
+	for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell", "memory_candle_quill"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 3
+	game.state["companion"] = "bram"
+	game.state["ending"] = "beacon"
+	game.state["homes"] = {"candle_steps": true}
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null, "the homecoming shows")
+	if d == null:
+		return
+	var at := -1
+	for i in d.pages.size():
+		if d.pages[i].has("families"):
+			at = i
+	check(at > 0, "the homecoming has a families page")
+	d.index = at
+	d._show()
+	for width in [1600, 1560, 1280]:
+		main.size = Vector2(width, 720)
+		await _frames(3)
+		var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+		check(screen.encloses(d._box.get_global_rect()), "width=%d: the story box fits the screen" % width)
+		check(not d._text.visible and d._hint.visible, "width=%d: rows in place of the text, and the hint" % width)
+		var rows: Array = d.find_children("Family_*", "HBoxContainer", true, false)
+		eq(rows.size(), 4, "width=%d: four rows" % width)
+		for i in rows.size():
+			var r: Rect2 = (rows[i] as Control).get_global_rect()
+			check(d._box.get_global_rect().encloses(r), "width=%d: %s is inside the box" % [width, rows[i].name])
+			if i > 0:
+				check(not (rows[i - 1] as Control).get_global_rect().intersects(r), "width=%d: rows do not overlap" % width)
+			var line: Label = rows[i].find_child("Line", false, false)
+			check(line != null and line.get_line_count() <= 3 and line.get_visible_line_count() == line.get_line_count(),
+				"width=%d: the %s line shows whole" % [width, rows[i].name])
+		var marks := {}
+		for m in d.find_children("*", "CenterContainer", true, false):
+			marks[String(m.get_parent().name) + "/" + String(m.name)] = true
+		for want in ["Family_candle_steps/MemoryCold", "Family_candle_steps/HearthLit", "Family_candle_pell/MemoryLit",
+				"Family_candle_pell/HearthCold", "Family_candle_morrow/MemoryCold", "Family_candle_quill/MemoryLit"]:
+			check(marks.has(want), "width=%d: mark %s" % [width, want])
+	d.index = at + 1
+	d._show()
+	await _frames(2)
+	check(d._text.visible and d.find_children("Family_*", "HBoxContainer", true, false).is_empty(), "the next page shows text again")
+	_kill()
+
 ## A save from before this change, with three lanterns and no ending, asks for
 ## the ending on Continue.
 func test_three_lanterns_without_an_ending_asks_again() -> void:

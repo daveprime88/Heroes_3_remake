@@ -307,6 +307,243 @@ func test_town_calls_troops_then_opens() -> void:
 			scouts = int(a["count"])
 	eq(scouts, 7 + 8, "all scouts joined the main hero")
 
+func _count(kind: String) -> int:
+	for a in game.state["army"]:
+		if a["type"] == kind:
+			return int(a["count"])
+	return 0
+
+## Walks from the hero to `goal` as a second tap on the map would.
+func _walk_to(goal: Vector2i) -> void:
+	var found: Dictionary = game.find_path(game.hero_pos(), goal, true)
+	await adv._walk(found["path"], found["costs"], found.get("target", {}))
+	await _frames(1)
+
+## The tiles on the joined card, by kind: [count, badge].
+func _card_tiles() -> Dictionary:
+	var out := {}
+	var card: Control = adv.joined_card()
+	if card == null:
+		return out
+	var stack: Array = [card]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Control and n.get_script() == preload("res://ui/unit_tile.gd"):
+			out[n.type_key] = [n.count, n.badge]
+		stack.append_array(n.get_children())
+	return out
+
+## With Auto-send on, the road past the signal post picks up the troops that
+## wait in town. The card shows each kind with the army's new count and a
+## green "+8", the hint line names them, and the walk goes on to its goal
+## without opening the town.
+func test_auto_send_collects_troops_while_passing_a_post() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk went on to its goal")
+	eq(_count("quay_guard"), guards + 8, "eight guards joined on the road")
+	eq(int(game.state["town"]["garrison"]["quay_guard"]), 0, "nobody waits in town")
+	eq(reached_log, [], "the town does not open")
+	eq(_card_tiles(), {"quay_guard": [guards + 8, "+8"]}, "the card shows the guards and the green count")
+	var card: Control = adv.joined_card()
+	check(card.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the card takes no taps")
+	check(card.get_rect().end.y < adv.map.size.y / 2.0 - 40.0, "the card stays clear of the hero")
+	check(adv._info.text.begins_with("Joined the army at the signal post: 8 Quay Guards."), "the hint names who joined: " + adv._info.text)
+	eq(adv._joined, {"quay_guard": 8}, "the army strip marks the new guards")
+	check(not adv._action.visible, "no call is offered for troops already sent")
+
+## Auto-send off: the road past the post leaves the troops in town, as before.
+func test_passing_a_post_without_auto_send_sends_nobody() -> void:
+	await _make("guardian", World.START, func(): game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(_count("quay_guard"), guards, "the army is unchanged")
+	eq(int(game.state["town"]["garrison"]["quay_guard"]), 8, "the guards wait in town")
+	check(adv.joined_card() == null, "no card")
+	eq(adv._info.text, adv.HINT, "the hint line is the usual one")
+
+## A post with nobody to send shows no card and no message, and a full army
+## takes no new kind.
+func test_passing_a_post_with_nobody_to_send_shows_nothing() -> void:
+	await _make("guardian", World.START, func(): game.state["town"]["auto_send"] = true)
+	await _walk_to(Vector2i(13, 10))
+	check(adv.joined_card() == null, "no card for an empty garrison")
+	eq(adv._info.text, adv.HINT, "the hint line is the usual one")
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["army"] = []
+		for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]:
+			game.state["army"].append({"type": t, "count": 1})
+		game.state["town"]["garrison"] = {"reed_drake": 3})
+	await _walk_to(Vector2i(13, 10))
+	check(adv.joined_card() == null, "no card when the army has no room")
+	eq(int(game.state["town"]["garrison"]["reed_drake"]), 3, "the drakes wait in town")
+
+## The garrison setting keeps its share in town. The hint says why some stay.
+func test_passing_a_post_keeps_the_garrison_share() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "half"
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(_count("quay_guard"), guards + 4, "half the guards joined")
+	eq(_card_tiles(), {"quay_guard": [guards + 4, "+4"]}, "the card shows the four that joined")
+	check(adv._info.text.contains("Keep in town holds some back."), "the hint says why some stay: " + adv._info.text)
+
+## A walk aimed at the post itself collects on the way in and makes no second,
+## empty call on arrival.
+func test_walking_to_the_post_calls_once() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(9, 9))
+	check(_adjacent(game.hero_pos(), Vector2i(9, 9)), "the hero stands at the post")
+	eq(_count("quay_guard"), guards + 8, "eight guards joined once")
+	eq(reached_log, [], "the town does not open")
+	check(adv._info.text.contains("Joined the army at the signal post"), "the hint keeps who joined: " + adv._info.text)
+	check(not adv._info.text.contains("No spare troops"), "no empty second call: " + adv._info.text)
+	# A tap on the post later still answers.
+	adv._use_object(World.object_by_id("post_road"))
+	check(adv._info.text.contains("No spare troops"), "a later tap on the post answers: " + adv._info.text)
+
+## A walk that runs out of moves next to the post collects there and keeps its
+## journey. After Camp and walk on, new troops join on the next step past the
+## post, and the hint keeps the day's news under them.
+func test_passing_a_post_when_stopping_and_after_a_camp() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 10)
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(game.hero_pos(), Vector2i(9, 10), "the moves ran out beside the post")
+	eq(_count("quay_guard"), guards + 8, "the guards joined before the stop")
+	check(not adv.journey.is_empty(), "the journey is kept")
+	eq(adv._action_btn.text, "Camp and walk on", "the journey action")
+	# Hester hires more overnight, and the next step still passes the post.
+	game.state["town"]["garrison"]["quay_guard"] = 5
+	await adv.walk_on()
+	await _frames(1)
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk arrived the next day")
+	eq(_count("quay_guard"), guards + 13, "five more joined on the next day")
+	eq(_card_tiles(), {"quay_guard": [guards + 13, "+5"]}, "the card shows the second group")
+	check(adv._info.text.contains("5 Quay Guards") and adv._info.text.contains("\nDay 2"), "the hint keeps the day's news: " + adv._info.text)
+
+## Troops that join mid-walk refresh the sidebar. The journey box keeps what
+## it showed when the walk began, because its stored route counts from the
+## start of the walk. Here the walk uses every move, so a count from the
+## moves left after the post would wrongly say "tomorrow".
+func test_journey_box_holds_still_while_troops_join() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 18)
+	adv.walk_step_time = 0.03
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(13, 10), true)
+	eq(int(found["costs"].back()), 18, "the walk uses every move")
+	adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	check(adv.map.walking, "the walk is under way")
+	var shown: bool = adv._action.visible
+	var box: String = adv._action_text.text
+	var guard := 0
+	while adv.map.walking and guard < 300:
+		check(adv._action.visible == shown and adv._action_text.text == box,
+			"the journey box changed while walking: %s %s" % [adv._action.visible, adv._action_text.text])
+		await _frames(1)
+		guard += 1
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk arrived today")
+	check(adv._info.text.contains("8 Quay Guards"), "the guards joined on the way: " + adv._info.text)
+
+## A second walk past the post collects again, and a walk past Saltmere works
+## the same way.
+func test_a_second_pass_and_saltmere_collect_again() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	game.state["hero"]["mp"] = 40
+	game.state["town"]["garrison"] = {"briar_scout": 3, "quay_guard": 2}
+	var scouts := _count("briar_scout")
+	await _walk_to(Vector2i(4, 11))
+	eq(_count("quay_guard"), guards + 10, "the second pass added two guards")
+	eq(_count("briar_scout"), scouts + 3, "and three scouts")
+	eq(_card_tiles().size(), 2, "the card shows both kinds")
+	game.state["hero"]["mp"] = 40
+	game.state["town"]["garrison"] = {"briar_scout": 4}
+	await _walk_to(Vector2i(1, 8))
+	eq(game.hero_pos(), Vector2i(1, 8), "the walk went past Saltmere to its goal")
+	eq(_count("briar_scout"), scouts + 7, "Saltmere sent four scouts on the way")
+	eq(reached_log, [], "the town does not open on a walk past it")
+
+## With reduced motion the card appears at once in place, and only fades out.
+func test_joined_card_with_reduced_motion_does_not_move() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	await _walk_to(Vector2i(13, 10))
+	var card: Control = adv.joined_card()
+	check(card != null, "the card shows")
+	var y := card.position.y
+	eq(card.modulate.a, 1.0, "the card shows at once")
+	await _frames(3)
+	eq(card.position.y, y, "the card does not move")
+	Sound.reduced_motion = was
+
+## The hero camped beside the post, and Hester hired guards overnight. A walk
+## that leaves the post at once takes them along. With Auto-send off they wait.
+func test_a_walk_that_starts_beside_a_post_takes_the_troops() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk went on to its goal")
+	eq(_count("quay_guard"), guards + 8, "the guards joined as the walk left the post")
+	eq(_card_tiles(), {"quay_guard": [guards + 8, "+8"]}, "the card shows them")
+	check(adv._info.text.begins_with("Joined the army at the signal post: 8 Quay Guards."), "the hint names them: " + adv._info.text)
+	await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"quay_guard": 8})
+	await _walk_to(Vector2i(13, 10))
+	eq(_count("quay_guard"), guards, "with Auto-send off the army is unchanged")
+	check(adv.joined_card() == null, "and no card shows")
+
+## The hint line shows two lines: the troop line and the day's news. Three
+## kinds that join while Keep in town holds half would fill both lines at
+## 1280 wide and hide the news, so the line drops the names, which the card
+## and the army strip show as pictures.
+func test_troops_joined_on_the_road_leave_room_for_the_news() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "half"
+		game.state["hero"]["mp"] = 10, 1280)
+	await _walk_to(Vector2i(13, 10))
+	game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4}
+	await adv.walk_on()
+	await _frames(2)
+	eq(_card_tiles().size(), 3, "the card shows the three kinds")
+	check(adv._info.text.begins_with("Troops joined the army at the signal post. Keep in town holds some back.\nDay 2"),
+		"a short troop line, then the news: " + adv._info.text)
+	check(adv._info.get_line_count() <= adv._info.max_lines_visible, "the news stays in view: %d lines" % adv._info.get_line_count())
+	# A full army names why a new kind waits.
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["army"] = []
+		for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]:
+			game.state["army"].append({"type": t, "count": 3})
+		game.state["town"]["garrison"] = {"reed_drake": 3, "quay_guard": 5}, 1280)
+	await _walk_to(Vector2i(13, 10))
+	check(adv._info.text.begins_with("Joined the army at the signal post: 5 Quay Guards. New kinds wait in town: the army has 7 groups."),
+		"the full army: " + adv._info.text)
+	check(adv._info.get_line_count() <= 1, "one line: %d" % adv._info.get_line_count())
+
 # --- Minimap and looking around ---------------------------------------------
 
 ## A tap on the minimap moves only the view. The hero, the moves and the
@@ -853,6 +1090,75 @@ func test_journey_names_the_place_after_the_fog_lifts() -> void:
 	check(game.is_explored(goal) and not adv.journey.is_empty(), "the goal comes into view before the journey ends")
 	check(not adv._info.text.contains("the fog") and not adv._action_text.text.contains("the fog"),
 		"the goal is in view, but the journey still says 'the fog': %s / %s" % [adv._info.text, adv._action_text.text])
+
+## A journey to a crossing names the crossing, not "the place you chose".
+func test_a_journey_to_a_crossing_names_it() -> void:
+	await _make("guardian", Vector2i(11, 4), func():
+		game.state["companion"] = "odile"
+		game.set_flag("moth")
+		game.state["hero"]["mp"] = 3)
+	var goal := Vector2i(15, 3)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(adv.journey.get("label", ""), "the marsh path", "the journey's name")
+	check(adv._action_text.text.contains("To the marsh path"), "the journey box names the marsh: " + adv._action_text.text)
+	game.set_flag("bridge_mended")
+	game.state["lanterns"] = 2
+	for cell in [Vector2i(14, 10), Vector2i(24, 10), Vector2i(6, 9)]:
+		game._reveal_around(cell)
+	eq(adv._what_at(Vector2i(14, 10)), "the river bridge", "the mended bridge")
+	eq(adv._what_at(Vector2i(24, 10)), "the tide road", "the tide road")
+	eq(adv._what_at(Vector2i(6, 9)), "the place you chose", "plain grass")
+
+## With 2 moves left, the next grass step costs 3 but a road step next to the
+## hero costs 2. The hint line counts the moves and asks the player to camp,
+## and nothing says "Out of moves". The hint line names neither the place nor
+## the day, because the journey box shows them. With no step left anywhere,
+## both say "Out of moves".
+func test_camp_to_continue_when_another_step_still_fits() -> void:
+	await _make("guardian", Vector2i(6, 9), func(): game.state["hero"]["mp"] = 2)
+	var goal := Vector2i(8, 6)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(game.hero_pos(), Vector2i(6, 9), "no grass step fits in 2 moves")
+	check(not game.out_of_moves(), "a road step still fits")
+	eq(adv._action_text.text, "To the place you chose: arrival tomorrow, day 2.", "the journey box")
+	eq(adv._action_btn.text, "Camp and walk on", "the journey button")
+	check(adv._info.text.begins_with("The next step costs 3 moves, and you have 2. Tap Camp and walk on to continue."), "the hint counts the moves: " + adv._info.text)
+	check(not adv._info.text.contains("Out of moves") and not adv._action_text.text.contains("Out of moves"), "no 'Out of moves' with a step left")
+	check(not adv._info.text.contains("tomorrow") and not adv._info.text.contains("place you chose"), "the hint does not repeat the journey box: " + adv._info.text)
+	game.state["hero"]["mp"] = 0
+	game.changed.emit()
+	check(adv._action_text.text.begins_with("Out of moves. To the place you chose"), "with no moves at all: " + adv._action_text.text)
+	# A walk that uses up every move says so.
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 10)
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(13, 10), true)
+	await adv._walk(found["path"], found["costs"], {})
+	check(game.out_of_moves(), "no step fits")
+	check(adv._info.text.begins_with("Out of moves for today. Tap Camp and walk on"), "the hint: " + adv._info.text)
+
+## When the walk starts, yesterday's advice and arrival day leave the hint
+## line, and the day's news stays. The journey box shows the destination and
+## the arrival day for the walk under way.
+func test_walking_clears_yesterdays_travel_hint() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 10)
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(13, 10), true)
+	await adv._walk(found["path"], found["costs"], {})
+	check(adv._info.text.contains("Tap Camp and walk on"), "yesterday's advice: " + adv._info.text)
+	adv.walk_step_time = 0.03
+	adv.walk_on()
+	await _frames(1)
+	check(adv.map.walking, "the walk is under way")
+	check(adv._info.text.begins_with("On the way.\nDay 2"), "the hint while walking: " + adv._info.text)
+	check(adv._action.visible, "the journey box shows")
+	eq(adv._action_text.text, "To the place you chose. Arrival today.", "the journey box while walking")
+	var guard := 0
+	while adv.map.walking and guard < 300:
+		await _frames(1)
+		guard += 1
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk arrived")
 
 ## While a journey is kept, the journey button shows only while the map shows
 ## the journey's way. Goal draws the way to another place and hides it. A tap

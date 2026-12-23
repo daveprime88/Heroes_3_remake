@@ -99,6 +99,9 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			say("no path from %s to %s" % [game.hero_pos(), target])
 			return false
 		var prev: Vector2i = game.hero_pos()
+		# A walk that starts beside a station takes the troops there first.
+		if not game.send_in_passing().is_empty():
+			say("troops joined at the start of a walk")
 		for step in p["path"]:
 			var cost: int = game.step_cost(prev, step)
 			var r: String = game.step_to(step, cost)
@@ -109,6 +112,9 @@ func _travel_and_interact(target: Vector2i) -> bool:
 				say("blocked at %s" % step)
 				return false
 			prev = step
+			# The walk on the screen collects troops at each station it passes.
+			if r == "moved" and not game.send_in_passing().is_empty():
+				say("troops joined in passing")
 			if r == "guard":
 				var g: Dictionary = game.guard_near(step)
 				if not _fight(g["id"]):

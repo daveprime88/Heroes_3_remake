@@ -219,6 +219,15 @@ static func troops_text(troops: Dictionary) -> String:
 static func call_troops(game: Node, place: String) -> Dictionary:
 	var state: Dictionary = game.state
 	var moved: Dictionary = Town.call_reinforcements(state)
+	var res := call_report(state, place, moved)
+	if not moved.is_empty():
+		game.save()
+		game.changed.emit()
+	return res
+
+## What a call that moved `moved` into the army means for the player, after
+## the call: who joined, who stays and why. Returns {moved, stay, text}.
+static func call_report(state: Dictionary, place: String, moved: Dictionary) -> Dictionary:
 	var stay: Dictionary = {}
 	for t in state["town"]["garrison"]:
 		if int(state["town"]["garrison"][t]) > 0:
@@ -243,7 +252,4 @@ static func call_troops(game: Node, place: String) -> Dictionary:
 		if not full.is_empty():
 			why = "the army already has seven kinds of troops"
 		lines.append("Waiting in Saltmere: %s (%s)." % [troops_text(stay), why])
-	if not moved.is_empty():
-		game.save()
-		game.changed.emit()
 	return {"moved": moved, "stay": stay, "text": " ".join(lines)}

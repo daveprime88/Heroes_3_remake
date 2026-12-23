@@ -51,6 +51,8 @@ var stuck_reason := ""        # Empty when the run reached the ending.
 var steps := 0                # Map tiles walked.
 var reinforce_calls := 0
 var troops_called := 0
+var passing_calls := 0         # Stations passed with Auto-send that sent troops.
+var troops_passing := 0        # Troops that joined that way, also in troops_called.
 var picked: Array = []        # Level-up choices, in order.
 var pickups_taken: Array = []
 var lost_to := {}             # Fight id -> losses in a row.
@@ -220,6 +222,8 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			stuck_reason = "no path from %s to %s" % [game.hero_pos(), target]
 			return false
 		var prev: Vector2i = game.hero_pos()
+		# A walk that starts beside a station takes the troops there first.
+		_collect_in_passing()
 		for step in p["path"]:
 			# A path through a guard's own tile: the player taps the guard to attack.
 			var there: Dictionary = game.object_at(step)
@@ -236,6 +240,8 @@ func _travel_and_interact(target: Vector2i) -> bool:
 				return false
 			steps += 1
 			prev = step
+			if r == "moved":
+				_collect_in_passing()
 			if r == "guard":
 				var g: Dictionary = game.guard_near(step)
 				_fight(g["id"])
@@ -243,6 +249,19 @@ func _travel_and_interact(target: Vector2i) -> bool:
 				return true
 	stuck_reason = "could not reach %s in 60 legs" % target
 	return false
+
+## The walk on the screen collects the spare troops at each station it passes
+## while Auto-send is on, so this walk does the same.
+func _collect_in_passing() -> void:
+	var moved: Dictionary = game.send_in_passing()
+	if moved.is_empty():
+		return
+	passing_calls += 1
+	fetched_since_loss = true
+	for t in moved:
+		troops_called += int(moved[t])
+		troops_passing += int(moved[t])
+	say("troops joined in passing %s" % str(moved))
 
 func _interact(target: Vector2i) -> bool:
 	var o: Dictionary = game.object_at(target)

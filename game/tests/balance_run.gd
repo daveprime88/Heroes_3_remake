@@ -99,6 +99,7 @@ func _one(game: Node, hero: String, comp: String, style: String, seed_value: int
 		"ending": ok, "stuck": p.stuck_reason, "day": int(game.state["day"]), "level": game.level(),
 		"battles": p.battles, "defeats": defeats, "steps": p.steps,
 		"reinforce_calls": p.reinforce_calls, "troops_called": p.troops_called,
+		"passing_calls": p.passing_calls, "troops_passing": p.troops_passing,
 		"picks": p.picked, "pickups": p.pickups_taken, "army_end": game.state["army"],
 		"gold_end": int(game.state["gold"]), "built": game.state["town"]["built"].keys(),
 		"log": p.log_lines if not ok else [],

@@ -101,12 +101,19 @@ static func stat_grid(state: Dictionary, stats: Array, columns: int) -> GridCont
 		grid.add_child(cell)
 	return grid
 
-## A copy of the save without the level choice at `index`. Its strengths are
-## the hero's before that choice took effect, so a card can show what the
-## choice adds.
+## A copy of the save without the level choice at `index`, and without any
+## later level that took the same choice. Its strengths are the hero's before
+## that choice took effect, so a card can show what the choice added at its
+## own level: with Attack at levels 2 and 4, the cards read "2 → 3" and
+## "3 → 4", not "3 → 4" twice. Earlier choices, buildings, finds and
+## companions count as they are now.
 static func without(state: Dictionary, index: int) -> Dictionary:
 	var sim: Dictionary = state.duplicate(true)
-	sim["hero"]["picks"][index]["pick"] = ""
+	var picks: Array = sim["hero"]["picks"]
+	var key: String = picks[index]["pick"]
+	for i in range(index, picks.size()):
+		if picks[i]["pick"] == key:
+			picks[i]["pick"] = ""
 	return sim
 
 ## What `key` gives in place of the choice at `index`: {"from", "to", "unit"}

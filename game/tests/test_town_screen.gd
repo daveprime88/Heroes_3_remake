@@ -897,6 +897,32 @@ func test_hero_card_shows_who_travels_with_her() -> void:
 	check(_all_text(ts._dialog).contains(load("res://ui/hero_sheet.gd").COMPANIONS["bram"]), "the look says what Bram does")
 	_close()
 
+## When she took the same choice at several levels, each card shows what it
+## added at its own level, and so does the swap look. Together they count up
+## to her Attack now.
+func test_the_same_choice_twice_shows_each_level() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 300
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "power"], "pick": "attack"},
+		{"level": 3, "offers": ["defense", "spell:mend"], "pick": "defense"},
+		{"level": 4, "offers": ["attack", "fortune"], "pick": "attack"}]
+	Town.restore(game.state["town"], "forge")
+	var now := int(game.stats()["attack"])
+	var ts := _screen()
+	ts.show_page("hero")
+	var a: Control = ts._scroll.find_child("Pick_0", true, false).find_child("Value", true, false)
+	var d: Control = ts._scroll.find_child("Pick_1", true, false).find_child("Value", true, false)
+	var b: Control = ts._scroll.find_child("Pick_2", true, false).find_child("Value", true, false)
+	eq(a.text, "%d → %d" % [now - 2, now - 1], "level 2 Attack")
+	eq(b.text, "%d → %d" % [now - 1, now], "level 4 Attack")
+	var def := int(game.stats()["defense"])
+	eq(d.text, "%d → %d" % [def - 1, def], "Defence between them is as before")
+	ts.open_pick(0)
+	var mine: Control = ts._dialog.find_child("Chosen", true, false)
+	check(_all_text(mine).contains("%d → %d" % [now - 2, now - 1]), "the swap look shows level 2: " + _all_text(mine))
+	_close()
+
 ## A level-up that she earned and did not choose waits on the page as a gold
 ## card with both choices, in place of the quiet card. Choose opens both as
 ## level-up cards. Their buttons wait before they take a tap, and a choice

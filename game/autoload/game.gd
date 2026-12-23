@@ -500,6 +500,26 @@ func out_of_moves() -> bool:
 			return false
 	return open
 
+## The station next to the hero: "town" for Saltmere, "waypoint" for a signal
+## post, or "". A station sends troops to any tile next to it.
+func station_near() -> String:
+	var here := hero_pos()
+	for o in visible_objects():
+		if o["type"] != "waypoint" and o["type"] != "town":
+			continue
+		var p: Vector2i = o["pos"]
+		if absi(p.x - here.x) <= 1 and absi(p.y - here.y) <= 1:
+			return o["type"]
+	return ""
+
+## With Auto-send on, a hero next to a station collects the spare troops
+## without a stop, by the usual transfer rule. Returns the troops that joined,
+## or {} when none did. The caller saves.
+func send_in_passing() -> Dictionary:
+	if not state["town"].get("auto_send", false) or station_near() == "":
+		return {}
+	return Town.call_reinforcements(state)
+
 # --- Map -----------------------------------------------------------------
 
 func tile_cost(p: Vector2i) -> int:

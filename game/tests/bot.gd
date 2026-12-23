@@ -109,6 +109,9 @@ func _travel_and_interact(target: Vector2i) -> bool:
 				say("blocked at %s" % step)
 				return false
 			prev = step
+			# The walk on the screen collects troops at each station it passes.
+			if r == "moved" and not game.send_in_passing().is_empty():
+				say("troops joined in passing")
 			if r == "guard":
 				var g: Dictionary = game.guard_near(step)
 				if not _fight(g["id"]):

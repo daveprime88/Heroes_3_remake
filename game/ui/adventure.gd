@@ -19,6 +19,7 @@ const Minimap := preload("res://ui/minimap.gd")
 const Journey := preload("res://ui/journey.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const DayChange := preload("res://ui/day_change.gd")
+const UnitTile := preload("res://ui/unit_tile.gd")
 
 ## Sidebar width limits. The sidebar takes about a fifth of the screen.
 const PANEL_MIN := 300.0
@@ -117,6 +118,16 @@ var _busy := false
 var _detour := false
 ## Troops that joined at the last signal post or town, shown as badges.
 var _joined: Dictionary = {}
+## What the walk under way collected at stations with Auto-send, as one line
+## for the hint, or "". The card that shows the troops as they join.
+var _passing_text := ""
+var _joined_card: Control
+## True while the walk uses the station that it already collected from, so
+## an empty call there keeps the hint line.
+var _after_passing := false
+## Seconds that the joined card stays, and its fade.
+const JOINED_HOLD := 2.4
+const JOINED_FADE := 0.4
 var _panel_w := PANEL_MAX
 var _since_side := 0.0
 var _seen := ""
@@ -911,6 +922,10 @@ func _can_walk_today() -> bool:
 ## way. While the map shows the way to another place, the action hides, so
 ## its button never walks a way that is not on the map.
 func _update_action() -> void:
+	# A walk keeps the arrival that it showed at its start. The stored route
+	# is the whole way, so a count from the moves left would be wrong.
+	if map.walking:
+		return
 	var show := false
 	_cancel_btn.visible = true
 	if not journey.is_empty():
@@ -981,16 +996,10 @@ static func _cap(s: String) -> String:
 	return s.substr(0, 1).to_upper() + s.substr(1) if s != "" else s
 
 ## A station can send troops from any adjacent tile. The town panel and
-## the adventure shortcut use the same test after a walk or a reload.
+## the adventure shortcut use the same test after a walk or a reload, and
+## Auto-send uses it on every step of a walk.
 func nearby_station() -> String:
-	var hero := Game.hero_pos()
-	for o in Game.visible_objects():
-		if o["type"] != "waypoint" and o["type"] != "town":
-			continue
-		var p: Vector2i = o["pos"]
-		if absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
-			return o["type"]
-	return ""
+	return Game.station_near()
 
 func _reinforce_place() -> String:
 	return {"town": "Saltmere", "waypoint": "the signal post"}.get(nearby_station(), "")
@@ -1112,6 +1121,7 @@ func _walk(path: Array, costs: Array, target: Dictionary) -> void:
 func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_end_day_armed = false
 	_joined = {}
+	_passing_text = ""
 	map.walking = true
 	var prev := Game.hero_pos()
 	var goal := Journey.goal_of(path, target)
@@ -1169,6 +1179,8 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 		walked += 1
 		if noticed == "":
 			noticed = candle_near(step)
+		if r == "moved":
+			_collect_in_passing()
 		if r == "guard":
 			stopped = "guard"
 			met = Game.guard_near(step)
@@ -1193,19 +1205,21 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			reached.emit("@battle:" + String(met["id"]), met)
 			return
 	journey = {}
-	_say(summary, HINT)
+	_say(summary, HINT if _passing_text == "" else _passing_text)
 	_refresh()
 	# Use the object the walk was heading for once the hero stands next to it.
 	var used := ""
 	if not target.is_empty() and Game.object_visible(target):
 		var d: Vector2i = target["pos"] - Game.hero_pos()
 		if absi(d.x) <= 1 and absi(d.y) <= 1:
+			_after_passing = _passing_text != ""
 			used = _use_object(target)
+			_after_passing = false
 	# Saltmere and a signal post open the town or put a troop call on the hint
-	# line, so no hint follows them. After any other object, the hint waits
-	# until its scene closes, and only a walk that used no object names a
-	# candle.
-	if used == "@town" or used == "@reinforce":
+	# line, so no hint follows them, and neither does a walk that collected
+	# troops on the way. After any other object, the hint waits until its
+	# scene closes, and only a walk that used no object names a candle.
+	if used == "@town" or used == "@reinforce" or _passing_text != "":
 		return
 	_hint_due = true
 	_hint_clear = 0
@@ -1269,12 +1283,85 @@ func _call_troops(place: String) -> void:
 	if place == "":
 		return
 	var res := Journey.call_troops(Game, place)
+	# The walk already collected here, so an empty call says nothing new.
+	if res["moved"].is_empty() and _after_passing:
+		return
 	_joined = res["moved"]
 	_info.text = res["text"]
 	if not res["moved"].is_empty():
 		Sound.sfx("pickup")
 		toast("+ " + Journey.troops_text(res["moved"]))
 	_refresh()
+
+## With Auto-send on, the spare troops at a station that the walk passes join
+## the army without a stop. Their pictures show once, the hint line names
+## them, and the walk goes on. A station with nobody to send shows nothing.
+func _collect_in_passing() -> void:
+	var place := _reinforce_place()
+	var moved := Game.send_in_passing()
+	if moved.is_empty():
+		return
+	for t in moved:
+		_joined[t] = int(_joined.get(t, 0)) + int(moved[t])
+	_passing_text = Journey.call_report(Game.state, place, moved)["text"]
+	_info.text = _passing_text
+	_show_joined(moved)
+	_refresh()
+
+## The card of the troops that joined on the way: each kind's picture with
+## the army's new count and a green "+N". It takes no taps, and it goes by
+## itself. With reduced motion it appears at once and only fades out.
+func _show_joined(moved: Dictionary) -> void:
+	if _joined_card != null and is_instance_valid(_joined_card):
+		_joined_card.queue_free()
+	var row := UI.hbox(8)
+	for t in moved:
+		var now := 0
+		for a in Game.state["army"]:
+			if a["type"] == t:
+				now += int(a["count"])
+		var tile := UnitTile.new(t, now, 76.0)
+		tile.badge = "+%d" % int(moved[t])
+		row.add_child(tile)
+	var col := UI.vbox(6)
+	var head := UI.label("Joined the army", 18, UI.GOLD)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(head)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_child(row)
+	var card := UI.panel(col, Color(0.06, 0.08, 0.14, 0.9))
+	_compact(card, 12, 8)
+	card.name = "JoinedCard"
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ignore_mouse(card)
+	add_child(card)
+	# Above the map and its marks, under the sidebar's coins.
+	move_child(card, _toast.get_index() + 1)
+	_joined_card = card
+	card.reset_size()
+	var map_w := size.x - _panel_w
+	card.position = Vector2(roundf((map_w - card.size.x) / 2.0), _top.get_rect().end.y + 12.0)
+	if not is_inside_tree():
+		return
+	var tw := card.create_tween()
+	if Sound.reduced_motion:
+		tw.tween_interval(JOINED_HOLD)
+	else:
+		card.modulate.a = 0.0
+		var end_y := card.position.y
+		card.position.y += 14.0
+		tw.set_parallel()
+		tw.tween_property(card, "modulate:a", 1.0, 0.25)
+		tw.tween_property(card, "position:y", end_y, 0.25).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.chain().tween_interval(JOINED_HOLD)
+	tw.chain().tween_property(card, "modulate:a", 0.0, JOINED_FADE)
+	tw.chain().tween_callback(card.queue_free)
+
+## The card of the troops that joined on the way, while it shows, or null.
+func joined_card() -> Control:
+	if _joined_card != null and is_instance_valid(_joined_card) and not _joined_card.is_queued_for_deletion():
+		return _joined_card
+	return null
 
 # --- Hints -------------------------------------------------------------------
 

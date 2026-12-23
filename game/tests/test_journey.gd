@@ -138,6 +138,85 @@ func test_call_troops_explains_a_full_army() -> void:
 	eq(res["moved"], {}, "nothing moved")
 	check(res["text"].contains("seven kinds"), "the report explains the full army: " + res["text"])
 
+## Every troop in the army and the garrison.
+func _troops(state: Dictionary) -> int:
+	var n := 0
+	for a in state["army"]:
+		n += int(a["count"])
+	for t in state["town"]["garrison"]:
+		n += int(state["town"]["garrison"][t])
+	return n
+
+func _one_group_per_kind(army: Array, what: String) -> void:
+	var seen := {}
+	for a in army:
+		check(not seen.has(a["type"]), "%s holds two groups of %s: %s" % [what, a["type"], army])
+		seen[a["type"]] = true
+
+## `Town.call_reinforcements()` adds the sent troops to every group of their
+## kind, so an army with two groups of one kind would take them twice. No
+## army that a game reaches holds two groups of one kind: a new game, a call,
+## a won battle, a lost battle with Auto-send and every old save. So a call
+## moves each troop exactly once.
+func test_no_army_holds_two_groups_of_one_kind() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		_fresh(cls)
+		_one_group_per_kind(game.state["army"], cls + " at the start")
+		game.state["town"]["garrison"] = {"quay_guard": 5, "briar_scout": 4, "hillrunner": 3, "bell_warden": 2}
+		var before := _troops(game.state)
+		Journey.call_troops(game, "Saltmere")
+		_one_group_per_kind(game.state["army"], cls + " after a call")
+		eq(_troops(game.state), before, cls + ": a call moves each troop once")
+		eq(game.state["town"]["garrison"].values().reduce(func(a, b): return a + b, 0), 0, cls + ": the garrison sent everyone")
+		# A won battle keeps one group for each group that fought.
+		for a in game.state["army"]:
+			a["count"] = int(a["count"]) * 20
+		var b: Battle = game.begin_battle("glade_wisps")
+		b.apply({"t": "auto"})
+		eq(game.finish_battle(b)["outcome"], "win", cls + " wins the glade")
+		_one_group_per_kind(game.state["army"], cls + " after a win")
+		# A lost battle restores the checkpoint and Auto-send joins the garrison.
+		game.state["army"] = [{"type": "quay_guard", "count": 1}]
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 6, "briar_scout": 3}
+		before = _troops(game.state)
+		b = game.begin_battle("lantern_market")
+		b.apply({"t": "auto"})
+		eq(game.finish_battle(b)["outcome"], "lose", cls + " loses the market")
+		_one_group_per_kind(game.state["army"], cls + " after a defeat")
+		eq(_troops(game.state), before, cls + ": the defeat call moves each troop once")
+	var dir := "res://tests/old_saves/"
+	var files := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.ends_with(".json"))
+	check(files.size() >= 4, "old saves found")
+	for f in files:
+		var s: Dictionary = game._from_json(JSON.parse_string(FileAccess.get_file_as_string(dir + f)))
+		_one_group_per_kind(s["army"], f)
+		if not s["battle"].is_empty():
+			var cp: Dictionary = game._from_json(JSON.parse_string(s["battle"]["checkpoint"]))
+			_one_group_per_kind(cp["army"], f + " checkpoint")
+
+## With Auto-send on, a hero next to a station collects the spare troops by
+## the usual rule. Away from a station, or with Auto-send off, nothing moves.
+func test_send_in_passing_needs_auto_send_and_a_station() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	game.state["town"]["keep"] = "half"
+	game.state["hero"]["pos"] = [8, 10]
+	eq(game.station_near(), "waypoint", "the signal post stands next to the hero")
+	var before: String = game.snapshot()
+	eq(game.send_in_passing(), {}, "Auto-send off sends nobody")
+	eq(game.snapshot(), before, "nothing changed with Auto-send off")
+	game.state["town"]["auto_send"] = true
+	game.state["hero"]["pos"] = [6, 10]
+	eq(game.station_near(), "", "no station next to the hero")
+	eq(game.send_in_passing(), {}, "away from a station nobody joins")
+	game.state["hero"]["pos"] = [8, 10]
+	eq(game.send_in_passing(), {"quay_guard": 4}, "the kept share stays at the post")
+	eq(int(game.state["town"]["garrison"]["quay_guard"]), 4, "four wait in Saltmere")
+	eq(game.send_in_passing(), {}, "a second step beside the post sends nobody")
+	game.state["hero"]["pos"] = [3, 11]
+	eq(game.station_near(), "town", "Saltmere stands next to the hero")
+
 # --- Routes and guards ------------------------------------------------------
 
 ## Bram has mended the bridge and the first lantern burns, so the mill road

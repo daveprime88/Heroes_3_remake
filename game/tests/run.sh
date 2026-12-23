@@ -38,6 +38,8 @@ run_engine() {
 run_engine import --editor --import
 # If loading a suite fails, its runner can stay in the scene tree without
 # reaching quit(). The frame limit lets the log check report that failure.
+# The adventure suite needed about 4,500 frames at 127 tests, so the limit
+# leaves room for more.
 for suite in tests/run_tests.gd tests/run_*_tests.gd; do
-    run_engine "${suite:t:r}" --quit-after 4500 --script "res://$suite"
+    run_engine "${suite:t:r}" --quit-after 15000 --script "res://$suite"
 done

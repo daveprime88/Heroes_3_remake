@@ -1599,22 +1599,31 @@ func _troops_title(text: String) -> Label:
 ## The wide card that hires every kind at once. Its first row spends only the
 ## gold above the reserve, as Hester would. When all the gold buys more, a
 ## second row buys that and carries the reserve badge. Each row shows the
-## troops it hires as pictures with counts and the total on its button.
+## troops it hires as pictures with counts, and its button says how many it
+## hires and for how much gold, such as "Hire 3 · 180".
 func _troops_hire_card(safe: Dictionary, all: Dictionary, glow: bool) -> PanelContainer:
 	var col := UI.vbox(10)
 	col.add_child(_troops_title("Hire every kind"))
 	var same := int(all["cost"]) == int(safe["cost"])
 	if not safe["bought"].is_empty():
-		var row := _troops_hire_row(safe["bought"], "Hire all" if same else "Hire", int(safe["cost"]), false, func(): request_hire(true))
+		var what := "%s %d" % ["Hire all" if same else "Hire", _troops_total(safe["bought"])]
+		var row := _troops_hire_row(safe["bought"], what, int(safe["cost"]), false, func(): request_hire(true))
 		row.name = "KeepReserve"
 		col.add_child(row)
 	if not same:
-		var row := _troops_hire_row(all["bought"], "Hire all", int(all["cost"]), true, func(): request_hire(false))
+		var row := _troops_hire_row(all["bought"], "Hire all %d" % _troops_total(all["bought"]), int(all["cost"]), true, func(): request_hire(false))
 		row.name = "UseReserve"
 		col.add_child(row)
 	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
 	card.name = "HireAll"
 	return card
+
+## How many troops `counts` holds in all.
+static func _troops_total(counts: Dictionary) -> int:
+	var n := 0
+	for t in counts:
+		n += int(counts[t])
+	return n
 
 func _troops_hire_row(counts: Dictionary, what: String, cost: int, reserve: bool, cb: Callable) -> HBoxContainer:
 	var row := UI.hbox(10)

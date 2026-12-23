@@ -1255,7 +1255,7 @@ func test_the_first_card_is_the_likely_action() -> void:
 	for tile in _tiles(first):
 		tiles.append([tile.type_key, tile.count])
 	eq(tiles, [["quay_guard", 8]], "the hire card shows who it hires")
-	_exact(first, "Hire all · 480").pressed.emit()
+	_exact(first, "Hire all 8 · 480").pressed.emit()
 	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "the guards wait in the garrison")
 	eq(int(game.state["gold"]), 1020, "gold after the hire")
 	first = _first_in_list(ts)
@@ -1284,7 +1284,8 @@ func test_the_first_card_is_the_likely_action() -> void:
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
 ## all the gold buys more, a second row with the reserve badge buys that and
-## asks before it spends the reserve.
+## asks before it spends the reserve. Each row's button says how many troops
+## it hires.
 func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	_fresh(700)
 	var ts := _screen(true)
@@ -1296,11 +1297,13 @@ func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	eq([_tiles(keep)[0].count, _tiles(use)[0].count], [3, 8], "each row shows who it hires")
 	check(keep.find_child("ReserveBadge", true, false) == null, "the first row keeps the reserve")
 	check(use.find_child("ReserveBadge", true, false) != null, "the second row carries the reserve badge")
-	_exact(use, "Hire all · 480").pressed.emit()
+	check(_exact(keep, "Hire 3 · 180") != null, "the first row says how many it hires")
+	check(_exact(use, "Hire all 8 · 480") != null, "the second row says how many it hires")
+	_exact(use, "Hire all 8 · 480").pressed.emit()
 	check(ts._dialog != null and _all_text(ts._dialog).contains("uses 280 gold of the reserve"), "the reserve question")
 	_exact(ts._dialog, "Keep my reserve").pressed.emit()
 	eq(int(game.state["gold"]), 700, "nothing spent after no")
-	_exact(keep, "Hire · 180").pressed.emit()
+	_exact(keep, "Hire 3 · 180").pressed.emit()
 	check(ts._dialog == null, "no question above the reserve")
 	eq(int(game.state["gold"]), 520, "gold after the hire")
 	eq(game.state["town"]["garrison"], {"quay_guard": 3}, "three hired")
@@ -1390,7 +1393,7 @@ func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 		ts.show_page("troops")
 		for i in range(4):
 			await game.get_tree().process_frame
-		var hire := _exact(ts, "Hire all · 480")
+		var hire := _exact(ts, "Hire all 8 · 480")
 		hire.pressed.emit()
 		for i in range(3):
 			await game.get_tree().process_frame

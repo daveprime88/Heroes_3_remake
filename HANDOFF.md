@@ -29,7 +29,7 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ### Work in progress
 
-Version 0.5.0 (Android version code 6) is on the build branch since 24 December. `game/tests/run.sh` passed 536 tests at `29140eb`. `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-6.apk` from `29140eb`, and all 14 checks passed. This APK is an interim build: one more polish branch is still to merge, and the release files in `build/release/` are still 0.4.0.
+Version 0.5.0 (Android version code 6) is on the build branch since 24 December. `game/tests/run.sh` passed 536 tests at `29140eb`. `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-6.apk` from `29140eb`, and all 14 checks passed. This APK is an interim build: the fixes for the playtest findings are still to merge, and the release files in `build/release/` are still 0.4.0.
 
 Merged into the build branch for 0.5.0, each after a second agent reviewed it and fixed what it confirmed:
 
@@ -44,13 +44,19 @@ Merged into the build branch for 0.5.0, each after a second agent reviewed it an
 | `agent/astra-autosend-fix` | Astra's item 1: with Auto-send on, troops join when the hero passes a signal post or Saltmere (`Game.send_in_passing`). Item 12: travel messages. The balance tables are `build/review/astra-autosend/tables.md`. |
 | `agent/astra-map-guide-fix` | Astra's items 7, 8, 13 and the Town mark of 18. |
 | `agent/astra-map-look-fix` | Astra's items 5, 9 and 11, and one page for the four families at the ending. |
+| `agent/last-polish-fix` (merge `9f15662`) | Twelve small points that the reviewers left open. A paid home shows firelight, a brighter window and a lit doorstep. The Auto-send notes say that troops join near Saltmere or a signal post. A find on the map uses the words of its equipment card (`Game.interact` returns `@find:<key>`). A reviewer ran 540 tests on this code. |
 
-Still running in the workflow `wf_2c98b3b8-13a`:
+**The emulator playtest of 0.5.0 (24 December).** An Opus agent played `three-lanterns-6.apk` for about 60 minutes: Thea with Bram to the beacon ending with the three switches on, and Wren with Odile to the flotilla ending with the switches off. The game did not crash and lost no progress. Its verdict is "Yes, with a few small fixes first". The 22 findings are in `build/review/playtest-0.5.0/report.json`, with 369 screenshots in `shots/`.
 
-- `agent/last-polish`, then `agent/last-polish-fix`, from `29140eb`: twelve small points that the reviewers left open, among them the Auto-send wording in the town and a warm window that is too small to see.
-- An Opus agent plays `three-lanterns-6.apk` on the emulator and writes to `build/review/playtest-0.5.0/`. It owns the emulator until it finishes.
+Running in the workflow `wf_f068708a-d15`, each branch from `9f15662` with a reviewer that fixes on `<branch>-fix`:
 
-To finish 0.5.0: merge `agent/last-polish-fix`, fix what the playtest finds, run `game/tests/run.sh`, rebuild with `tools/android-build.sh --ref HEAD` and `tools/desktop-build.sh --ref HEAD`, check the new APK on the emulator, copy the release files to `build/release/` as for 0.4.0, add a 0.5.0 section to `docs/PLAYTEST.md`, and create `backup/12-version-0.5.0`. The music page for David is `build/feedback/Music-0.5.html`.
+- `agent/play-story`: F01 a tap through a candle memory declines the hearth offer, F03 the candles stay blue when the ending says they turn gold, F04 one lost tap on "Begin as Wren", F06 the saved level-up page overlaps the recap, F09 extra taps after a scene plan a walk, F13 the goal line moves on before the candle choice, F19 a level-up raises mana with no word.
+- `agent/play-map`: F07 a "+2" badge survives the change of day, F08 the morning report is lost on Home or a stop, F14 Auto-send does not send troops that wait where the hero camped, F15 "Rest anyway" stays armed, F16 labels far from their cause, F17 the Goal preview shows only fog.
+- `agent/play-town`: F05 the Quay Guard card says "strikes back" twice, F10 the disabled send button does not say where to stand, F11 Build and Hire all spend with one tap and the list jumps, F12 no feedback after a send, F18 pictures that look tappable and do nothing.
+
+Findings that nobody is fixing: F02, F20, F21 and F22. F02: the first Continue after the install over 0.4.0 said "Your latest save was damaged" and loaded the save before it. The damaged `save.json` was 0 bytes and dated 23 December 22:33, when the earlier playtest stopped the emulator with `adb emu kill`. The coordinator infers that the kill cut power before Android wrote the file, which a phone does only when its battery dies. `Game._write` already writes to a temporary file, reads it back and renames it, and the load took the backup as designed. F20: Quick combat lost both Hillrunners in Wren's first fight. F21: stacks overlap when enemies swarm the moths. F22: the mill battle uses the glade background.
+
+To finish 0.5.0: merge the three `-fix` branches, run `game/tests/run.sh`, rebuild with `tools/android-build.sh --ref HEAD` and `tools/desktop-build.sh --ref HEAD`, check the new APK on the emulator, copy the release files to `build/release/` as for 0.4.0, add a 0.5.0 section to `docs/PLAYTEST.md`, and create `backup/12-version-0.5.0`. The music page for David is `build/feedback/Music-0.5.html`.
 
 `game/tests/run.sh` gives each suite 15,000 frames. The adventure suite needed more than the earlier 4,500, and the script then reported a failure with no failed test.
 

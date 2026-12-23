@@ -801,10 +801,11 @@ func look_at_goal() -> void:
 	var on_goal: bool = map.cam.distance_to(_goal_cam) < 1.0 or (_look_tween != null and _look_tween.is_running())
 	if _goal_armed and on_goal and not map.walking and not _busy and not day_changing():
 		var near := _goal_neighbour(p)
+		# Goal stays armed, so after Not yet the hint line's "tap Goal again"
+		# still holds. A new objective disarms it in `_forget_old_goal`.
 		if _goal_use != "" and near.get("id", "") == _goal_use:
-			_goal_armed = false
-			_goal_use = ""
 			map.clear_preview()
+			_goal_armed = true
 			_use_object(near)
 			return
 		if _goal_use == "" and map.preview_goal == p and not map.preview.is_empty():

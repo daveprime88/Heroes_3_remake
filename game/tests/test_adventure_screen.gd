@@ -868,6 +868,26 @@ func test_lanterns_next_to_the_goal_say_tap_it() -> void:
 	check(adv._info.text.ends_with("It is next to you. Tap it."), "the lanterns say tap it: " + adv._info.text)
 	check(not adv._info.text.contains("Goal again"), "the lanterns promise no Goal tap: " + adv._info.text)
 
+## After the goal next to the hero opened and the player stepped back, as
+## with Not yet, the hint line still says to tap Goal again. That tap opens
+## the goal again, as a tap on it does, while the view and the goal stay.
+func test_goal_opens_the_goal_again_after_not_yet() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _make("guardian", Vector2i(8, 2), func(): game.state["done"]["candle_steps"] = true)
+	adv.look_at_goal()
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@battle:glade_wisps"], "the second Goal tap asks about the wisps")
+	check(adv._info.text.ends_with("tap Goal again."), "the hint line still says tap Goal again: " + adv._info.text)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@battle:glade_wisps", "@battle:glade_wisps"], "the next Goal tap asks again")
+	eq(walks_log.size(), 0, "no walk")
+	check(game.state.get("battle", {}).is_empty(), "no battle starts")
+	Sound.reduced_motion = was
+
 ## A tap on the goal itself skips the walk that would renew the hint line.
 ## The advice about the old objective still goes once the objective changes.
 func test_a_new_objective_clears_the_old_goal_advice() -> void:

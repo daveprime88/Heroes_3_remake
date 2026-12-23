@@ -1323,13 +1323,18 @@ func _card_box(key: String, focused: bool, is_next := false) -> StyleBoxFlat:
 		box.set_border_width_all(3)
 	return box
 
-## The benefit row. A creature in it shows its strengths when tapped. `back`
-## runs when the player leaves the creature's look.
+## The benefit row. A creature in it shows its strengths when tapped, and a
+## spell opens the spellbook at that spell. `back` runs when the player
+## leaves the creature's look or the spellbook.
 func _benefit(key: String, big := false, back := Callable()) -> Control:
 	var row := Info.benefit_row(key, big)
 	var unit := row.get_node_or_null("Unit")
 	if unit != null:
 		unit.tapped.connect(func(t): open_unit(t, -1, back))
+	for cell in row.get_children():
+		if cell.has_meta("spell"):
+			var sp: String = cell.get_meta("spell")
+			_tappable(cell, func(): _open_spellbook(sp, back))
 	return row
 
 ## "Needs" with the picture and the name of the building it waits for. The
@@ -2640,11 +2645,13 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	return card
 
 ## The spellbook as a guide. `at` names a spell to show first: its card is
-## lit, and its picture plays unless motion is reduced.
-func _open_spellbook(at := "") -> void:
+## lit, and its picture plays unless motion is reduced. Close and Android
+## Back close it and then run `back`, if given.
+func _open_spellbook(at := "", back := Callable()) -> void:
 	_close_dialog()
 	var book := Spellbook.new()
-	_dialog = book.guide(_close_dialog)
+	_dialog = book.guide(_dismiss)
+	_dialog_back = back
 	add_child(_dialog)
 	if book.cards.has(at):
 		var card: Button = book.cards[at]

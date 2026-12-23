@@ -3239,3 +3239,62 @@ func test_away_the_send_card_says_where_to_stand() -> void:
 			eq(note.get_line_count(), 2, "%d, Auto-send %s: two lines, each on one line: %s" % [w, auto, note.text])
 			check(card.get_global_rect().encloses(note.get_global_rect()), "%d: the lines fit the card" % w)
 			_close()
+
+# --- Pictures that look tappable answer a tap (playtest F18) ---------------
+
+## A spell's picture in a building's closer look opens the spellbook at that
+## spell: its card is lit. Close and Android Back return to the closer look.
+## The spell pictures on a building card in the list open the book too, and
+## the tap does not ring the building as well.
+func test_a_spell_picture_in_a_building_opens_the_book() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		ts.open_building("library")
+		for i in range(2):
+			await game.get_tree().process_frame
+		var cell: Control = ts._dialog.find_child("SpellCell_haste", true, false)
+		check(cell != null and cell.get_global_rect().size.y >= UI.TOUCH, "%d: the Tailwind picture is a touch target" % w)
+		await _tap_on(cell)
+		var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+		check(book != null, "%d: the tap opens the spellbook" % w)
+		if book != null:
+			check(book.cards["haste"].get_meta("shown", false), "%d: the book shows Tailwind first" % w)
+		check(ts.handle_back(), "%d: Back closes the book" % w)
+		eq(_look(ts), "CloserLook", "%d: Back returns to the closer look" % w)
+		check(_all_text(ts._dialog).contains("Star Library"), "%d: the same closer look" % w)
+		ts._dismiss()
+		ts._set_focus("")
+		var card: Control = ts._cards["study"]
+		ts._scroll.ensure_control_visible(card)
+		for i in range(3):
+			await game.get_tree().process_frame
+		await _tap_on(card.find_child("SpellCell_mend", true, false))
+		book = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+		check(book != null and book.cards["mend"].get_meta("shown", false), "%d: a card's spell picture opens the book at Mend" % w)
+		eq(ts._focus, "", "%d: the tap rings nothing" % w)
+		_exact(ts._dialog, "Close").pressed.emit()
+		check(ts._dialog == null, "%d: Close closes the book" % w)
+		_close()
+
+## In town, the spellbook's hint says what a tap does: the picture plays.
+## Before the first level-up, the level-up line has no frame, so it does not
+## look like a card to tap, and a tap on it opens nothing.
+func test_the_book_hint_and_the_first_level_up_line_promise_no_more_than_they_do() -> void:
+	_fresh()
+	var ts := _screen(true)
+	ts.show_page("hero")
+	_exact(ts, "Spellbook").pressed.emit()
+	await game.get_tree().process_frame
+	check(_all_text(ts._dialog).contains("Tap a picture to watch the spell."), "the hint says the picture plays: " + _all_text(ts._dialog))
+	check(not _all_text(ts._dialog).contains("to see the spell"), "no promise of more")
+	ts._dismiss()
+	var first: Control = ts._scroll.find_child("FirstPick", true, false)
+	check(first != null and first.get_theme_stylebox("panel") is StyleBoxEmpty, "the first level-up line has no frame")
+	ts._scroll.ensure_control_visible(first)
+	for i in range(3):
+		await game.get_tree().process_frame
+	await _tap_on(first)
+	eq(_look(ts), "none", "a tap on it opens nothing")
+	_close()

@@ -47,7 +47,7 @@ func _ready() -> void:
 		var used := _battle.hero_cast_round == _battle.round_no
 		hint = "You can cast again next round." if used else "Choose a spell to see its targets. One cast per round."
 	elif not Sound.reduced_motion:
-		hint = "Tap any picture to see the spell. It costs no mana here."
+		hint = "Tap a picture to watch the spell. It costs no mana here."
 	var tip := UI.prose(hint, 21)
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(self, tip, Rect2(420, 8, 582, 56))

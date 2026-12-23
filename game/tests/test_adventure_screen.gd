@@ -2721,3 +2721,48 @@ func test_rest_anyway_disarms_on_any_other_action() -> void:
 	check(adv._end_day_armed, "a press on Rest anyway keeps it armed")
 	adv._end_day()
 	eq(int(game.state["day"]), 2, "the second tap rests")
+
+# --- Floating labels on the map (playtest F16) ---------------------------------
+
+## The screen rect of the toast's plate.
+func _toast_rect() -> Rect2:
+	return adv._toast_plate.get_global_rect()
+
+## "Call them to the army" floats "+1 Hillrunner" just above the hero, on a
+## parchment plate like the map's place names, inside the map on every screen.
+## A toast with no place, such as a find, sits under the objective bar.
+func test_the_joined_label_floats_over_the_hero_on_a_plate() -> void:
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"hillrunner": 1}, width)
+		check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "width=%d: the call shows" % width)
+		adv._on_action()
+		await _frames(2)
+		eq(adv._toast.text, "+1 Hillrunner", "width=%d: the label" % width)
+		check(adv._toast_plate.visible and adv._toast_plate.modulate.a > 0.9, "width=%d: the plate shows" % width)
+		var r := _toast_rect()
+		var hero: Vector2 = adv.map.get_global_transform() * (adv.map.hero_px - adv.map.cam)
+		check(absf(r.get_center().x - hero.x) < 2.0, "width=%d: the label is centred over the hero: %s, hero %s" % [width, r, hero])
+		check(r.end.y < hero.y and hero.y - r.end.y < 80.0, "width=%d: the label sits just above the hero: %s, hero %s" % [width, r, hero])
+		check(r.size.y < 40.0, "width=%d: the label is small: %s" % [width, r.size])
+		var box: StyleBoxFlat = adv._toast_plate.get_theme_stylebox("panel")
+		check(box.bg_color.v > 0.8 and box.bg_color.a == 1.0, "width=%d: the plate is opaque parchment" % width)
+		check(adv._toast.get_theme_color("font_color").v < 0.4, "width=%d: the words are dark on the plate" % width)
+		var map_r: Rect2 = adv.map.get_global_rect()
+		check(map_r.encloses(r), "width=%d: the label stays on the map: %s in %s" % [width, r, map_r])
+		# The label follows the hero when the view moves.
+		adv.map.cam += Vector2(-60, 30)
+		await _frames(1)
+		var moved := _toast_rect()
+		check(moved.position.distance_to(r.position + Vector2(60, -30)) < 2.0, "width=%d: the label follows the view: %s to %s" % [width, r, moved])
+		# A toast with no place sits under the objective bar, in the middle of the map.
+		adv.toast("Back where you stood before the battle.")
+		await _frames(1)
+		r = _toast_rect()
+		check(r.position.y >= adv._top.get_global_rect().end.y, "width=%d: under the objective bar: %s" % [width, r])
+		check(absf(r.get_center().x - map_r.get_center().x) < 2.0, "width=%d: in the middle of the map: %s" % [width, r])
+	eq(Adventure.joined_text({"quay_guard": 8, "briar_scout": 2}), "+8 Quay Guards, +2 Briar Scouts", "each kind has its plus")
+	# The toast goes by itself.
+	adv.toast("Learned Mend")
+	await tree.create_timer(3.4).timeout
+	check(not adv._toast_plate.visible, "the label goes after a few seconds")
+

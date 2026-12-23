@@ -90,6 +90,12 @@ var _objective: Label
 var _info: Label
 var _toast: Label
 var _toast_t := 0.0
+## The plate under the toast, and the big-map point it floats over, or
+## (-1, -1) for the top of the map.
+var _toast_plate: PanelContainer
+var _toast_at := Vector2(-1, -1)
+## How far above its point a toast's plate ends, so it clears the hero.
+const TOAST_ABOVE := 58.0
 var _route_marks: Control
 var _hero_card: PanelContainer
 var _hero_portrait_slot: Control
@@ -220,13 +226,28 @@ func _ready() -> void:
 	_bottom.add_child(_info)
 	add_child(_bottom)
 
-	_toast = UI.label("", 24, UI.GOLD, true)
+	# The toast sits on a parchment plate like the map's place names.
+	_toast = UI.label("", 18, Color(0.27, 0.17, 0.08))
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.add_theme_constant_override("outline_size", 8)
-	_toast.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.modulate.a = 0.0
-	add_child(_toast)
+	_toast_plate = PanelContainer.new()
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(0.94, 0.87, 0.7)
+	plate.border_color = Color(0.55, 0.4, 0.22)
+	plate.set_border_width_all(2)
+	plate.set_corner_radius_all(3)
+	plate.content_margin_left = 12
+	plate.content_margin_right = 12
+	plate.content_margin_top = 4
+	plate.content_margin_bottom = 4
+	plate.shadow_color = Color(0, 0, 0, 0.35)
+	plate.shadow_size = 3
+	plate.shadow_offset = Vector2(1.5, 2.5)
+	_toast_plate.add_theme_stylebox_override("panel", plate)
+	_toast_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_plate.add_child(_toast)
+	_toast_plate.visible = false
+	add_child(_toast_plate)
 
 	_build_sidebar()
 	_coin_layer = Control.new()
@@ -591,10 +612,6 @@ func _layout() -> void:
 	_bottom.offset_right = -_panel_w - 12
 	_bottom.offset_bottom = -10
 	_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	_toast.offset_left = 40
-	_toast.offset_right = -_panel_w - 40
-	_toast.offset_top = 84
 	_info.custom_minimum_size.x = 0
 	# The minimap keeps the world's shape in the width left by the look buttons.
 	var inner := _panel_w - 24.0
@@ -614,7 +631,9 @@ func _process(delta: float) -> void:
 		_mark_new_crossing()
 	if _toast_t > 0.0:
 		_toast_t -= delta
-		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		_toast_plate.visible = _toast_t > 0.0
+		_place_toast()
 	_advance_coins(delta)
 	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
@@ -638,10 +657,32 @@ func _process(delta: float) -> void:
 		minimap.queue_redraw()
 		_route_marks.queue_redraw()
 
-func toast(text: String) -> void:
+## Shows `text` on a small plate for a few seconds. With `at`, a point on the
+## big map such as the hero, the plate floats just above that point and
+## follows it as the view moves. Without it, the plate sits at the top of
+## the map.
+func toast(text: String, at := Vector2(-1, -1)) -> void:
 	_toast.text = text
+	_toast_at = at
 	_toast_t = 3.2
-	_toast.modulate.a = 1.0
+	_toast_plate.modulate.a = 1.0
+	_toast_plate.visible = true
+	_place_toast()
+
+## Keeps the toast's plate over its point, inside the map and under the
+## objective bar.
+func _place_toast() -> void:
+	_toast_plate.reset_size()
+	var sz := _toast_plate.size
+	var map_w := size.x - _panel_w
+	var top := (_top.get_rect().end.y if _top.visible else 0.0) + 10.0
+	var pos := Vector2((map_w - sz.x) / 2.0, top)
+	if _toast_at.x >= 0.0:
+		var c: Vector2 = _toast_at - map.cam
+		pos = Vector2(c.x - sz.x / 2.0, c.y - TOAST_ABOVE - sz.y)
+	pos.x = clampf(pos.x, 8.0, maxf(8.0, map_w - sz.x - 8.0))
+	pos.y = clampf(pos.y, top, maxf(top, size.y - sz.y - 8.0))
+	_toast_plate.position = pos.round()
 
 func _refresh() -> void:
 	if Game.state.is_empty():
@@ -1617,8 +1658,16 @@ func _call_troops(place: String) -> void:
 	_info.text = res["text"]
 	if not res["moved"].is_empty():
 		Sound.sfx("pickup")
-		toast("+ " + Journey.troops_text(res["moved"]))
+		toast(joined_text(res["moved"]), map.hero_px)
 	_refresh()
+
+## The toast over the hero for troops that joined, such as "+1 Hillrunner"
+## or "+8 Quay Guards, +2 Briar Scouts".
+static func joined_text(moved: Dictionary) -> String:
+	var parts: Array = []
+	for t in moved:
+		parts.append("+" + Journey.troops_text({t: moved[t]}))
+	return ", ".join(parts)
 
 ## With Auto-send on, the spare troops at a station that the walk passes join
 ## the army without a stop. Their pictures show once, the hint line says
@@ -1683,7 +1732,7 @@ func _show_joined(moved: Dictionary) -> void:
 	_ignore_mouse(card)
 	add_child(card)
 	# Above the map and its marks, under the sidebar's coins.
-	move_child(card, _toast.get_index() + 1)
+	move_child(card, _toast_plate.get_index() + 1)
 	_joined_card = card
 	card.reset_size()
 	var map_w := size.x - _panel_w

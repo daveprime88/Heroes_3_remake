@@ -117,7 +117,8 @@ static func without(state: Dictionary, index: int) -> Dictionary:
 	return sim
 
 ## What `key` gives in place of the choice at `index`: {"from", "to", "unit"}
-## as on the level-up card. For the chosen key it is what the choice gives now.
+## as on the level-up card. For the chosen key it is what the choice gave at
+## its own level, as `without` describes.
 static func figure(state: Dictionary, index: int, key: String) -> Dictionary:
 	return UpgradeCard.figure(without(state, index), key)
 

@@ -214,9 +214,10 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	ts = _screen(false, true)
 	eq(ts.page, "troops", "a signal post opens on the troops")
 	var joins := []
-	for tile in _tiles(ts._scroll.find_child("Joins", true, false)):
-		joins.append([tile.type_key, tile.count])
-	eq(joins, [["quay_guard", 6]], "the preview shows who joins")
+	for tile in _tiles(ts._scroll.find_child("Army", true, false)):
+		if tile.badge != "":
+			joins.append([tile.type_key, tile.badge])
+	eq(joins, [["quay_guard", "+6"]], "the hero's army marks who joins")
 	_button(ts, "Send troops to the hero").pressed.emit()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "a quarter stays")
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
@@ -432,8 +433,10 @@ func test_auto_hire_shows_the_next_expected_purchase() -> void:
 	_close()
 
 ## The recorded flow: hire four of eight Quay Guards with Half, then send
-## them to the hero. The picker shows the price and the gold left. The hire
-## saves at once but moves nobody. The send button waits at the top.
+## them to the hero. The card's button opens the picker at the number and
+## price it names. The picker shows the price and the gold left. The hire
+## saves at once but moves nobody. The send card then comes first. Its Send
+## button ignores the second tap of a double tap, then sends.
 func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
 	_fresh(1500)
 	var ts := _screen(true)
@@ -441,9 +444,11 @@ func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
 	var army := int(game.state["army"][0]["count"])
 	var changes := [0]
 	game.changed.connect(func(): changes[0] += 1)
-	_exact(ts, "Hire Quay Guards").pressed.emit()
+	var hire := _hire_button(ts, "quay_guard")
+	eq(hire.text, "Hire 8 · 480", "the card's button")
+	hire.pressed.emit()
 	check(ts._dialog != null, "the picker opens")
-	check(_all_text(ts._dialog).contains("Price: 60 gold  ·  Gold left: 1440"), _all_text(ts._dialog))
+	check(_all_text(ts._dialog).contains("Price: 480 gold  ·  Gold left: 1020"), _all_text(ts._dialog))
 	_exact(ts._dialog, "Half").pressed.emit()
 	eq(ts.picker_count, 4, "half of eight")
 	var body := _all_text(ts._dialog)
@@ -455,20 +460,30 @@ func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
 	eq(int(game.state["gold"]), 1260, "gold after hiring")
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
 	eq(changes[0], 1, "the hire announces a change")
-	var text := _all_text(ts)
-	check(text.contains("You hired 4 Quay Guards. They wait in Saltmere until you send them to the hero."), text)
+	var card: Control = ts._scroll.find_child("SendCard", true, false)
+	eq(ts._scroll.get_child(0).get_child(0).get_child(0), card, "the send card comes first")
+	check(_all_text(card).contains("4 Quay Guards wait here for you."), _all_text(card))
+	var hired := []
+	for tile in _tiles(card.find_child("Garrison", true, false)):
+		hired.append([tile.type_key, tile.count, tile.badge])
+	eq(hired, [["quay_guard", 4, "+4"]], "the hired guards are marked in Saltmere")
+	_button(ts, "Send troops to the hero").pressed.emit()
+	eq(int(game.state["army"][0]["count"]), army, "the second tap of a double tap sends nobody")
+	await game.get_tree().create_timer(0.7).timeout
 	_button(ts, "Send troops to the hero").pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army + 4, "four join the hero")
-	check(not _all_text(ts).contains("You hired"), "the note goes once they are sent")
+	check(not _all_text(ts).contains("wait here for you"), "the note goes once they are sent")
 	_close()
 
 ## Plus and minus stay between one and what the gold buys. Max uses all the
 ## gold and warns that it reaches into the reserve. Cancel spends nothing.
+## With no gold above the reserve, the card's button offers all the gold buys.
 func test_picker_limits_and_cancel() -> void:
 	_fresh(300)
 	var ts := _screen()
 	ts.show_page("troops")
-	_exact(ts, "Hire Quay Guards").pressed.emit()
+	eq(_hire_button(ts, "quay_guard").text, "Hire 5 · 300", "the card offers what the gold buys")
+	ts.open_hire_picker("quay_guard")
 	check(_exact(ts._dialog, "−").disabled, "minus stops at one")
 	_exact(ts._dialog, "Max").pressed.emit()
 	eq(ts.picker_count, 5, "300 gold buys five")
@@ -491,14 +506,14 @@ func test_picker_asks_before_it_spends_the_reserve() -> void:
 	_fresh(700)
 	var ts := _screen()
 	ts.show_page("troops")
-	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_hire_button(ts, "quay_guard").pressed.emit()
 	_exact(ts._dialog, "Max").pressed.emit()
 	_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
 	var body := _all_text(ts._dialog)
 	check(body.contains("Hiring 8 Quay Guards costs 480 gold") and body.contains("uses 280 gold of the reserve") and body.contains("leaves 220 gold"), body)
 	_exact(ts._dialog, "Keep my reserve").pressed.emit()
 	eq(int(game.state["gold"]), 700, "nothing spent after no")
-	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_hire_button(ts, "quay_guard").pressed.emit()
 	_exact(ts._dialog, "Max").pressed.emit()
 	_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
 	_exact(ts._dialog, "Hire anyway").pressed.emit()
@@ -507,32 +522,36 @@ func test_picker_asks_before_it_spends_the_reserve() -> void:
 	_close()
 
 ## Auto-send is a separate switch on the troops page. A save without the key
-## reads as Off. The text says what happens at Saltmere, at a signal post and
-## after a lost battle. Keep in town never turns it on. A manual hire with
-## Auto-send on still moves nobody until the player sends them.
+## reads as Off. One short line says what each setting does, including after a
+## lost battle. Keep in town never turns it on. A manual hire with Auto-send on
+## still moves nobody until the player sends them.
 func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	_fresh(1500)
 	game.state["town"].erase("auto_send")
+	game.state["town"]["pool"] = {}
 	var ts := _screen(true)
 	ts.show_page("troops")
 	check(_exact(ts, "Auto-send: Off") != null, "a missing key reads as Off")
-	check(_all_text(ts).contains("A lost battle sends nobody."), "Off explains the loss case")
+	check(_all_text(ts).contains("Off: troops wait here until you send them."), "Off says the troops wait")
 	_exact(ts, "Half").pressed.emit()
 	eq(game.state["town"].get("auto_send", false), false, "Keep in town leaves Auto-send off")
 	_exact(ts, "Auto-send: Off").pressed.emit()
 	eq(game.state["town"]["auto_send"], true, "Auto-send on")
 	var text := _all_text(ts)
-	check(text.contains("when the hero reaches Saltmere or a signal post") and text.contains("After a lost battle they join before the retry."), text)
+	check(text.contains("On: they join at each visit and after a lost battle."), text)
+	game.state["town"]["pool"] = {"quay_guard": 8}
 	var army := int(game.state["army"][0]["count"])
 	_exact(ts, "None").pressed.emit()
-	_exact(ts, "Hire Quay Guards").pressed.emit()
+	_hire_button(ts, "quay_guard").pressed.emit()
+	ts.set_picker_count(1)
 	_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
-	check(_all_text(ts).contains("Auto-send also sends them"), "the note mentions Auto-send")
+	check(_all_text(ts).contains("Auto-send takes them on the next visit."), "the note mentions Auto-send")
 	_close()
 
-## When Keep in town holds every hired troop, the note after the hire names it
-## as the reason the send button is off, and it promises no Auto-send.
+## When Keep in town holds every hired troop, the send card comes first. Its
+## line names Keep in town as the reason the send button is off, the share's
+## None is in the same card, and the line promises no Auto-send.
 func test_hire_notice_explains_a_kept_hire() -> void:
 	for auto in [false, true]:
 		_fresh(1500)
@@ -540,15 +559,17 @@ func test_hire_notice_explains_a_kept_hire() -> void:
 		game.state["town"]["auto_send"] = auto
 		var ts := _screen(true)
 		ts.show_page("troops")
-		_exact(ts, "Hire Quay Guards").pressed.emit()
+		_hire_button(ts, "quay_guard").pressed.emit()
+		ts.set_picker_count(1)
 		_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
 		var notice: Control = ts._scroll.get_child(0).get_child(0).get_child(0)
+		eq(notice.name, "SendCard", "auto_send=%s: the send card comes first" % auto)
 		var text := _all_text(notice)
 		var send := _exact(notice, "Send troops to the hero")
 		check(send != null and send.disabled, "auto_send=%s: the send button is off because the guard is kept" % auto)
-		check(text.contains("Keep in town holds them in Saltmere") and text.contains("Set Keep in town to None"),
-			"auto_send=%s: the note names Keep in town as the reason: %s" % [auto, text])
-		check(not text.contains("Auto-send also sends them"), "auto_send=%s: no Auto-send promise for a kept guard: %s" % [auto, text])
+		check(text.contains("Keep in town holds them here."), "auto_send=%s: the note names Keep in town as the reason: %s" % [auto, text])
+		check(_exact(notice, "None") != null, "auto_send=%s: None is one tap away" % auto)
+		check(not text.contains("Auto-send takes them"), "auto_send=%s: no Auto-send promise for a kept guard: %s" % [auto, text])
 		_close()
 
 ## At both landscape phone sizes, no button or one-line label is cut off or
@@ -643,7 +664,7 @@ func test_reserve_question_returns_to_the_picker() -> void:
 		_fresh(700)
 		var ts := _screen()
 		ts.show_page("troops")
-		_exact(ts, "Hire Quay Guards").pressed.emit()
+		_hire_button(ts, "quay_guard").pressed.emit()
 		_exact(ts._dialog, "Max").pressed.emit()
 		_exact(ts._dialog, "Hire 8 for 480 gold").pressed.emit()
 		check(_all_text(ts._dialog).contains("Use your reserve?"), "%s: the reserve question is open" % way)
@@ -655,6 +676,267 @@ func test_reserve_question_returns_to_the_picker() -> void:
 		eq(int(game.state["gold"]), 700, "%s: nothing spent" % way)
 		ts.handle_back()
 		eq(ts._dialog, null, "%s: Back on the picker closes it" % way)
+		_close()
+
+## The Hire button on the card of one kind of troop.
+func _hire_button(ts: Control, t: String) -> Button:
+	return ts._scroll.find_child("Hire_" + t, true, false) as Button
+
+## The card of one kind of troop on the troops page.
+func _troop_card_of(ts: Control, t: String) -> Control:
+	for card in ts._scroll.find_child("Recruits", true, false).get_children():
+		if card.get_meta("troop", "") == t:
+			return card
+	return null
+
+## The first card or line of the troops list.
+func _first_in_list(ts: Control) -> Control:
+	return ts._scroll.get_child(0).get_child(0).get_child(0)
+
+## The troop cards come two to a row in the order of the dwellings. Each
+## card's picture and words show its state: ready to hire, nobody waiting
+## until the next week, a dwelling still to build, gold only from the
+## reserve, and too little gold for one. No card shows more than one line of
+## running text. A tap on a card outside its picture rings its dwelling.
+func test_troop_cards_show_each_state() -> void:
+	_fresh(1500)
+	Town.restore(game.state["town"], "briar")
+	game.state["town"]["pool"] = {"quay_guard": 8}
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("troops")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var grid: GridContainer = ts._scroll.find_child("Recruits", true, false)
+	eq(grid.columns, 2, "two cards to a row")
+	var order := []
+	var looks := {}
+	for card in grid.get_children():
+		var t: String = card.get_meta("troop")
+		order.append(t)
+		looks[t] = card.find_child("Troop_" + t, true, false).state
+	eq(order, ["quay_guard", "briar_scout", "hillrunner", "bell_warden"], "the order of the dwellings")
+	eq(looks, {"quay_guard": "ready", "briar_scout": "none", "hillrunner": "locked", "bell_warden": "locked"}, "the states")
+	var b := _hire_button(ts, "quay_guard")
+	check(b != null and not b.disabled and b.text == "Hire 8 · 480" and b.icon != null, "ready: the Hire button names the number and the total")
+	eq(_troop_card_of(ts, "quay_guard").find_child("Troop_quay_guard", true, false).ribbon, "8 ready", "ready: the ribbon counts who waits")
+	check(_hire_button(ts, "briar_scout") == null, "none: no Hire button")
+	check(_all_text(_troop_card_of(ts, "briar_scout")).contains("Next on day 8"), "none: the card says when recruits come")
+	var locked := _troop_card_of(ts, "hillrunner")
+	check(_hire_button(ts, "hillrunner") == null, "locked: no Hire button")
+	check(locked.find_child("Picture_stables", true, false) != null, "locked: the picture of the Hill Stables")
+	check(_all_text(locked).contains("Needs Hill Stables"), _all_text(locked))
+	check(_all_text(locked).contains("+4 a week"), "locked: what the dwelling would give: " + _all_text(locked))
+	for card in grid.get_children():
+		for n in card.find_children("*", "Label", true, false):
+			var l := n as Label
+			if l.is_visible_in_tree() and l.autowrap_mode != TextServer.AUTOWRAP_OFF:
+				check(l.get_line_count() <= 1, "%s: '%s' takes %d lines" % [card.get_meta("troop"), l.text, l.get_line_count()])
+	var facts: Control = _troop_card_of(ts, "quay_guard").find_child("Facts", true, false)
+	ts._scroll.ensure_control_visible(facts)
+	for i in range(3):
+		await game.get_tree().process_frame
+	await _tap_on(facts)
+	eq(ts.vista.focus_key, "barracks", "a tap on the card rings the Quay Barracks")
+	eq(_look(ts), "none", "and opens nothing")
+	var chip: Control = locked.find_child("Needs", true, false)
+	ts._scroll.ensure_control_visible(chip)
+	for i in range(3):
+		await game.get_tree().process_frame
+	await _tap_on(chip)
+	eq(_look(ts), "CloserLook", "locked: a tap on the needed dwelling opens its look")
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Hill Stables"), "the look of the Hill Stables")
+	ts.handle_back()
+	game.state["gold"] = 100
+	ts._refresh()
+	var pic: Control = ts._scroll.find_child("Troop_quay_guard", true, false)
+	eq(pic.state, "reserve", "100 gold: only the reserve pays")
+	eq(pic.tag, "Uses reserve", "reserve: the badge on the picture")
+	b = _hire_button(ts, "quay_guard")
+	check(not b.disabled and b.text == "Hire 1 · 60", "reserve: the button offers what the gold buys: " + b.text)
+	game.state["gold"] = 40
+	ts._refresh()
+	eq(ts._scroll.find_child("Troop_quay_guard", true, false).state, "short", "40 gold: too little for one")
+	b = _hire_button(ts, "quay_guard")
+	check(b.disabled and b.text == "Hire 1 · 60", "short: the button is greyed: " + b.text)
+	check(_all_text(_troop_card_of(ts, "quay_guard")).contains("20 more gold needed"), "short: the gold still missing")
+	_close()
+
+## The wide first card is the action the player most likely wants. With
+## recruits waiting, it hires every kind and glows. After the hire, the send
+## card takes its place, glows, and marks the hired troops in Saltmere and
+## with the hero. Its Send button shows its short wait and ignores the second
+## tap of a double tap. With nobody to hire or send, the recruits come first.
+func test_the_first_card_is_the_likely_action() -> void:
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var army := int(game.state["army"][0]["count"])
+	var first := _first_in_list(ts)
+	eq(first.name, "HireAll", "recruits wait, so hiring comes first")
+	check(first.get_meta("glow"), "the hire card glows")
+	check(first.find_child("UseReserve", true, false) == null, "one row when the reserve buys nothing more")
+	var tiles := []
+	for tile in _tiles(first):
+		tiles.append([tile.type_key, tile.count])
+	eq(tiles, [["quay_guard", 8]], "the hire card shows who it hires")
+	_exact(first, "Hire all · 480").pressed.emit()
+	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "the guards wait in the garrison")
+	eq(int(game.state["gold"]), 1020, "gold after the hire")
+	first = _first_in_list(ts)
+	eq(first.name, "SendCard", "after the hire, sending comes first")
+	check(first.get_meta("glow"), "the send card glows")
+	var marks := []
+	for tile in _tiles(first):
+		if tile.badge != "":
+			marks.append([tile.type_key, tile.badge])
+	eq(marks, [["quay_guard", "+8"], ["quay_guard", "+8"]], "hired in Saltmere and joining the hero")
+	var send := _exact(first, "Send troops to the hero")
+	check(send.disabled, "the Send button waits under the finger")
+	send.pressed.emit()
+	eq(int(game.state["army"][0]["count"]), army, "the second tap of a double tap sends nobody")
+	await game.get_tree().create_timer(0.7).timeout
+	check(not send.disabled, "the Send button is ready after the wait")
+	send.pressed.emit()
+	eq(int(game.state["army"][0]["count"]), army + 8, "eight join the hero")
+	check(_first_in_list(ts) is Label, "nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	var after: Control = ts._scroll.find_child("SendCard", true, false)
+	check(after != null, "the send card stays on the page")
+	if after != null:
+		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
+	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
+	_close()
+
+## The hire-all card keeps the reserve on its first row, as Hester does. When
+## all the gold buys more, a second row with the reserve badge buys that and
+## asks before it spends the reserve.
+func test_hire_all_rows_keep_or_use_the_reserve() -> void:
+	_fresh(700)
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var card: Control = ts._scroll.find_child("HireAll", true, false)
+	var keep: Control = card.find_child("KeepReserve", true, false)
+	var use: Control = card.find_child("UseReserve", true, false)
+	check(keep != null and use != null, "two rows")
+	eq([_tiles(keep)[0].count, _tiles(use)[0].count], [3, 8], "each row shows who it hires")
+	check(keep.find_child("ReserveBadge", true, false) == null, "the first row keeps the reserve")
+	check(use.find_child("ReserveBadge", true, false) != null, "the second row carries the reserve badge")
+	_exact(use, "Hire all · 480").pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("uses 280 gold of the reserve"), "the reserve question")
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(int(game.state["gold"]), 700, "nothing spent after no")
+	_exact(keep, "Hire · 180").pressed.emit()
+	check(ts._dialog == null, "no question above the reserve")
+	eq(int(game.state["gold"]), 520, "gold after the hire")
+	eq(game.state["town"]["garrison"], {"quay_guard": 3}, "three hired")
+	_close()
+
+## The send card's one line says why nobody can leave: the hero is away, the
+## army has seven groups, or Keep in town holds them. A kind that the army
+## lacks shows with the hero as a new picture with its number.
+func test_the_send_card_says_why_nobody_leaves() -> void:
+	_fresh(1500)
+	game.state["town"]["garrison"] = {"bell_warden": 2}
+	var ts := _screen(false)
+	ts.show_page("troops")
+	var card: Control = ts._scroll.find_child("SendCard", true, false)
+	check(_all_text(card).contains("Send them at Saltmere or a signal post."), _all_text(card))
+	check(_exact(card, "Send troops to the hero").disabled, "away: the Send button is off")
+	_close()
+	ts = _screen(true)
+	ts.show_page("troops")
+	card = ts._scroll.find_child("SendCard", true, false)
+	var fresh := []
+	for tile in _tiles(card.find_child("Army", true, false)):
+		if tile.type_key == "bell_warden":
+			fresh.append([tile.count, tile.label_text(), tile.badge])
+	eq(fresh, [[0, "new", "+2"]], "a new kind joins as a new picture")
+	_close()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "hillrunner", "count": 3},
+		{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "hillrunner", "count": 1},
+		{"type": "moth_swarm", "count": 2}, {"type": "briar_scout", "count": 1}]
+	ts = _screen(true)
+	ts.show_page("troops")
+	card = ts._scroll.find_child("SendCard", true, false)
+	check(_all_text(card).contains("The army has 7 groups. New kinds stay here."), _all_text(card))
+	check(_exact(card, "Send troops to the hero").disabled, "full: the Send button is off")
+	_close()
+
+## A tap on Keep in town keeps the list where it is, so a second tap on the
+## same spot changes the same setting. A screen of another width builds the
+## troop cards again so they fit their panel.
+func test_troops_settings_keep_the_scroll_and_cards_follow_the_width() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1600, 720)
+	ts.show_page("troops")
+	for i in range(4):
+		await game.get_tree().process_frame
+	ts._scroll.scroll_vertical = 100000
+	for i in range(3):
+		await game.get_tree().process_frame
+	check(ts._scroll.scroll_vertical > 0, "the list scrolls")
+	var before := _exact(ts, "Half").get_global_rect()
+	_exact(ts, "Half").pressed.emit()
+	for i in range(4):
+		await game.get_tree().process_frame
+	eq(game.state["town"]["keep"], "half", "Keep in town is Half")
+	check(_exact(ts, "Half").get_global_rect().position.distance_to(before.position) < 1.0, "Half stayed where it was")
+	_holder.size = Vector2(1280, 720)
+	for i in range(4):
+		await game.get_tree().process_frame
+	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the list fits its panel: %d > %d" % [int(ts._panel.get_combined_minimum_size().x), int(ts._panel.size.x)])
+	eq(ts._troops_width, ts._card_width(), "cards built for the new width")
+	_close()
+
+## The unit look shows the creature large, in front of its dwelling, with
+## the group's count on it and its strengths beside it.
+func test_the_unit_look_shows_a_large_picture() -> void:
+	for w in [1280, 1600]:
+		_fresh()
+		var ts := _screen(true, false, w, 720)
+		ts.open_unit("quay_guard", 14)
+		for i in range(3):
+			await game.get_tree().process_frame
+		var pic: Control = ts._dialog.find_child("Troop_quay_guard", true, false)
+		check(pic != null and pic.size.x >= 240 and pic.size.y >= 180, "%d: the picture is %s" % [w, str(pic.size) if pic != null else "missing"])
+		if pic != null:
+			eq(pic.ribbon, "14", "%d: the group's count on the picture" % w)
+			check(pic.get_parent().get_child(1).find_child("Stats", true, false) != null, "%d: the strengths beside the picture" % w)
+		_close()
+
+## After Hire all, the send card takes the place of the hire card, so the
+## second tap of a double tap lands on a picture of the hero's army. That tap
+## opens nothing, and Keep in town ignores a tap that soon too. After the
+## short wait the same picture opens its look.
+func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("troops")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var hire := _exact(ts, "Hire all · 480")
+		var at := hire.get_global_rect().get_center()
+		hire.pressed.emit()
+		for i in range(3):
+			await game.get_tree().process_frame
+		var under: Control = null
+		for tile in _tiles(ts._scroll.find_child("Army", true, false)):
+			if tile.get_global_rect().has_point(at):
+				under = tile
+		check(under != null, "%d: a picture of the army lies under the finger" % w)
+		_push(at, true)
+		_push(at, false)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "none", "%d: the second tap opens nothing" % w)
+		_exact(ts, "Half").pressed.emit()
+		eq(game.state["town"]["keep"], "none", "%d: Keep in town ignores a tap that soon" % w)
+		await game.get_tree().create_timer(0.7).timeout
+		_push(at, true)
+		_push(at, false)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "UnitLook", "%d: after the wait the picture opens its look" % w)
 		_close()
 
 ## The first enabled Build button inside the visible part of the list.
@@ -936,9 +1218,9 @@ func test_closer_look_reserve_question_returns_to_the_look() -> void:
 	eq(int(game.state["gold"]), 1200, "nothing spent")
 	_close()
 
-## Every unit in town is a picture with a count: each hire row, the army on
-## the Troops and Hero pages, and the troops that would join. A tap on one
-## shows its strengths as icons with the numbers from the creature table.
+## Every unit in town is a picture with a count: each hire card, the army on
+## the Troops and Hero pages, and the troops in Saltmere. A tap on one shows
+## its strengths as icons with the numbers from the creature table.
 func test_every_unit_row_has_a_picture() -> void:
 	_fresh(1500)
 	game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 4}
@@ -947,11 +1229,11 @@ func test_every_unit_row_has_a_picture() -> void:
 	var ts := _screen(true)
 	ts.show_page("troops")
 	for t in ["quay_guard", "briar_scout"]:
-		var tile: Control = ts._scroll.find_child("Hire_" + t, true, false)
-		check(tile != null, "%s: the hire row has a picture" % t)
-		if tile != null:
-			eq(tile.count, int(game.state["town"]["pool"][t]), "%s: the picture counts who is ready" % t)
-			check(tile.label_text().contains("ready"), "%s: the band says ready" % t)
+		var pic: Control = ts._scroll.find_child("Troop_" + t, true, false)
+		check(pic != null, "%s: the hire card has a picture" % t)
+		if pic != null:
+			eq(pic.type_key, t, "%s: the card shows its own creature" % t)
+			eq(pic.ribbon, "%d ready" % int(game.state["town"]["pool"][t]), "%s: the picture counts who is ready" % t)
 	var army: Control = ts._scroll.find_child("Army", true, false)
 	var seen := []
 	for tile in _tiles(army):
@@ -1110,7 +1392,8 @@ func _look(ts: Control) -> String:
 	return "none" if ts._dialog == null else String(ts._dialog.get_meta("look", ts._dialog.name))
 
 ## A swipe that starts on a building picture, a building's name, a card's
-## benefit row or a hire tile scrolls the list and opens nothing. The list
+## benefit row, a troop picture or a troop's name scrolls the list and opens
+## nothing. The list
 ## stays where the finger left it.
 func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
 	for w in [1280, 1600]:
@@ -1120,8 +1403,8 @@ func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
 		var spots := [["buildings", func(): return ts._cards["hall"].find_child("Picture_hall", true, false)],
 			["buildings", func(): return ts._cards["hall"].find_child("Name", true, false)],
 			["buildings", func(): return ts._cards["inn"].find_child("Benefit", true, false)],
-			["troops", func(): return ts._scroll.find_child("Hire_quay_guard", true, false)],
-			["troops", func(): return ts._scroll.find_child("Hire_quay_guard", true, false).get_parent().get_child(1).get_child(0)]]
+			["troops", func(): return ts._scroll.find_child("Troop_quay_guard", true, false)],
+			["troops", func(): return ts._scroll.find_child("Troop_quay_guard", true, false).get_parent().get_node("Name")]]
 		for spot in spots:
 			ts.show_page(spot[0])
 			for i in range(4):
@@ -1692,9 +1975,10 @@ func test_the_suggested_building_comes_first_and_the_list_is_compact() -> void:
 		_close()
 
 ## Pictures and numbers carry the page: the Build buttons show a coin, a
-## building the player can build now has a hammer on its picture, the hire
-## rows show the weekly growth and the troops in town as icons, and the
-## troops that join or stay show as pictures without a sentence that repeats them.
+## building the player can build now has a hammer on its picture, the troop
+## cards show the price and the weekly growth as icons, the Keep in town share
+## has a house, and the troops that join or stay show as pictures without a
+## sentence that repeats them.
 func test_pictures_replace_repeated_words() -> void:
 	_fresh(1500)
 	game.state["town"]["garrison"] = {"quay_guard": 3}
@@ -1705,12 +1989,13 @@ func test_pictures_replace_repeated_words() -> void:
 	check(ts._cards["hall"].find_child("Picture_hall", true, false).get_node_or_null("Badge") != null, "a hammer on a building that can be built now")
 	check(ts._cards["forge"].find_child("Picture_forge", true, false).get_node_or_null("Badge") == null, "no hammer on one that costs too much")
 	ts.show_page("troops")
-	var row: Control = ts._scroll.find_child("Hire_quay_guard", true, false).get_parent()
 	var kinds := []
-	for n in row.find_children("*", "Control", true, false):
-		if n.get_script() == load("res://ui/town_icon.gd"):
-			kinds.append(n.kind)
-	check("growth" in kinds and "house" in kinds, "the hire row icons: %s" % str(kinds))
+	for card in [ts._scroll.find_child("Troop_quay_guard", true, false).get_parent(), ts._scroll.find_child("SendCard", true, false)]:
+		for n in card.find_children("*", "Control", true, false):
+			if n.get_script() == load("res://ui/town_icon.gd"):
+				kinds.append(n.kind)
+	check("coin" in kinds and "growth" in kinds and "house" in kinds, "the troops icons: %s" % str(kinds))
+	check(_hire_button(ts, "quay_guard").icon != null, "the Hire button shows a coin")
 	var text := _all_text(ts)
 	check(not text.contains("Joins the army:") and not text.contains("Waiting in Saltmere:"), text)
 	_close()

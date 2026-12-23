@@ -29,7 +29,7 @@ const PLAN_WORDS := {"growth": "Gold first", "defence": "Troops first", "magic":
 const JOBS := [
 	{"key": "auto_build", "name": "Auto-build", "icon": "hammer", "words": "Builds daily"},
 	{"key": "auto_recruit", "name": "Auto-hire", "icon": "troop", "words": "Hires daily"},
-	{"key": "auto_send", "name": "Auto-send", "icon": "speed", "words": "To the hero"},
+	{"key": "auto_send", "name": "Auto-send", "icon": "send", "words": "To the hero"},
 ]
 
 const CARD := Color(0.1, 0.12, 0.2, 0.92)
@@ -131,7 +131,8 @@ static func ignore_mouse(n: Node) -> void:
 	for c in n.get_children():
 		ignore_mouse(c)
 
-## The small picture of a job: a hammer, a recruit or the arrows that send.
+## The small picture of a job: a hammer, a recruit, or a house with an arrow
+## out of its door for the troops that leave.
 static func job_icon(kind: String, px: float) -> Control:
 	if kind == "troop":
 		var t := UI.troop_icon("quay_guard", int(px))

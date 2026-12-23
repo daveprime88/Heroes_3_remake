@@ -2366,6 +2366,29 @@ func test_steward_job_cards_say_what_they_do() -> void:
 		check(need.x <= b.size.x + 1.0, "%s: the content needs %d of %d wide" % [b.name, int(need.x), int(b.size.x)])
 	_close()
 
+## Auto-send has its own picture, a house with an arrow out of its door. The
+## chevrons mean Speed in a creature's strengths, so neither the job card nor
+## the send card on the Troops tab uses them.
+func test_auto_send_has_its_own_icon() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 3}
+	var ts := _screen(true)
+	var kinds := func(root: Node) -> Array:
+		var out := []
+		for n in root.find_children("*", "Control", true, false):
+			if n.get_script() == load("res://ui/town_icon.gd"):
+				out.append(n.kind)
+		return out
+	var job: Array = kinds.call(_named(ts, "Auto-send: Off"))
+	eq(job, ["send"], "the Auto-send card")
+	ts.show_page("troops")
+	var send: Array = kinds.call(ts._scroll.find_child("SendCard", true, false))
+	check("send" in send and not "speed" in send, "the send card: %s" % str(send))
+	ts.show_page("steward")
+	ts.open_steward_help()
+	check("send" in kinds.call(ts._dialog) and not "speed" in kinds.call(ts._dialog), "the help panel")
+	_close()
+
 ## The building list has no half-empty rows and stays about as short as the
 ## list in version 0.3.1. The building that the plan suggests is the first
 ## card, in view with its Build button when the page opens, and it is marked

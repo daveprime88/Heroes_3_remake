@@ -1685,7 +1685,7 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var here := _troops_row(_caption("In Saltmere"), _troops_present(town["garrison"]), "Garrison", _last_hire)
 	here.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(here)
-	var arrow := TownIcon.new("speed", 30)
+	var arrow := TownIcon.new("send", 30)
 	arrow.name = "Arrow"
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rows.add_child(arrow)

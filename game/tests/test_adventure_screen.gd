@@ -1801,8 +1801,14 @@ func test_candle_tap_gives_a_clue_and_counts_hearths() -> void:
 			game.set_flag("memory_candle_steps"))
 		eq(adv.nearest_unseen_candle(), "", "%d lit: no candle with a memory left is in sight" % lit)
 		_tracker_tap(false)
-		var clue := "Look beside the houses across the tide road." if lit >= 2 else "Look for blue candles on the steps of empty houses."
+		# Before the mill lantern raises the tide road, the other candles stand
+		# where the player cannot go yet, so the clue only says where they are.
+		var clue := "Look beside the houses across the tide road." if lit >= 2 else "The other candles are far to the east, past the cliffs."
 		eq(adv._info.text, "Candle memories seen: 1 of 4. " + clue, "%d lit: the clue" % lit)
+		if lit < 2:
+			for id in ["candle_pell", "candle_morrow", "candle_quill"]:
+				var path: Array = game.find_path(game.hero_pos(), World.object_by_id(id)["pos"])["path"]
+				check(path.is_empty(), "%d lit: no way leads to %s yet" % [lit, id])
 		check(not adv.candle_marked(), "%d lit: nothing is marked" % lit)
 	await _make("spellcaster", Vector2i(10, 16), func():
 		game.set_flag("moth")

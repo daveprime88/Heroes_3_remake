@@ -1761,9 +1761,10 @@ func show_candle() -> void:
 	var id := nearest_unseen_candle()
 	if id == "":
 		# The ledger names the families, and its light raises the tide road
-		# to their houses.
+		# to their houses. Before that, the other candles stand where the hero
+		# cannot go yet, so the clue only says where they are.
 		var clue := "Look beside the houses across the tide road." if Game.flag("lantern2") \
-			else "Look for blue candles on the steps of empty houses."
+			else "The other candles are far to the east, past the cliffs."
 		_info.text = "%s %s" % [count, clue]
 		return
 	var p: Vector2i = World.object_by_id(id)["pos"]

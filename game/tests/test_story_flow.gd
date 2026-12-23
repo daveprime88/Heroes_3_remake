@@ -1907,3 +1907,28 @@ func test_taps_after_a_scene_do_not_walk() -> void:
 	check(not adv.map.preview.is_empty(), "a tap a moment later plans the walk")
 	eq(game.hero_pos(), hero, "one tap only plans it")
 	_kill()
+
+## While the first candle asks its question, the goal line still names the
+## candle. It names the glade once the player answers, with either choice.
+func test_the_goal_waits_for_the_candle_question() -> void:
+	for effect in ["glimmer", ""]:
+		_new_save("spellcaster", 42)
+		game.state["hero"]["mp"] = 60
+		game.save()
+		await _continue_game()
+		var adv: Control = main.adventure
+		await _walk_to(World.object_by_id("candle_steps")["pos"])
+		var d := _dialogue()
+		check(d != null and _read(d).contains("as if it remembers something"), "the walk opens the candle")
+		if d == null:
+			return
+		check(adv._objective.text.contains("blue candle on the Arden steps"), "under the question the goal is the candle: " + adv._objective.text)
+		await _finish(d, effect)
+		await _frames(3)
+		var memory := _dialogue()
+		if memory != null:
+			await _finish(memory, "")
+			await _frames(3)
+		check(adv._objective.text.contains("starry glade"), "after '%s' the goal is the glade: %s" % [effect, adv._objective.text])
+		check(_saved()["done"].has("candle_steps"), "after '%s' the save marks the candle" % effect)
+	_kill()

@@ -512,7 +512,13 @@ func _candle(id: String) -> void:
 	if Game.flag("memory_" + id):
 		story(o["memory"])
 		return
+	# The goal line names the candle until the player answers its question.
+	Game.state["done"].erase(id)
+	Game.changed.emit()
 	_pages(World.pages("candle", Game.state), func(e):
+		Game.state["done"][id] = true
+		Game.save()
+		Game.changed.emit()
 		if e == "glimmer":
 			Sound.sfx("spell")
 			var key := Game.glimmer_candle(id)

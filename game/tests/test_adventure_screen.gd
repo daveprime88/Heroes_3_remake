@@ -382,7 +382,7 @@ func test_passing_a_post_with_nobody_to_send_shows_nothing() -> void:
 	check(adv.joined_card() == null, "no card when the army has no room")
 	eq(int(game.state["town"]["garrison"]["reed_drake"]), 3, "the drakes wait in town")
 
-## The garrison setting keeps its share in town. The hint says who stays.
+## The garrison setting keeps its share in town. The hint says why some stay.
 func test_passing_a_post_keeps_the_garrison_share() -> void:
 	await _make("guardian", World.START, func():
 		game.state["town"]["auto_send"] = true
@@ -392,7 +392,7 @@ func test_passing_a_post_keeps_the_garrison_share() -> void:
 	await _walk_to(Vector2i(13, 10))
 	eq(_count("quay_guard"), guards + 4, "half the guards joined")
 	eq(_card_tiles(), {"quay_guard": [guards + 4, "+4"]}, "the card shows the four that joined")
-	check(adv._info.text.contains("Waiting in Saltmere: 4 Quay Guards"), "the hint says who stays: " + adv._info.text)
+	check(adv._info.text.contains("Keep in town holds some back."), "the hint says why some stay: " + adv._info.text)
 
 ## A walk aimed at the post itself collects on the way in and makes no second,
 ## empty call on arrival.
@@ -514,6 +514,35 @@ func test_a_walk_that_starts_beside_a_post_takes_the_troops() -> void:
 	await _walk_to(Vector2i(13, 10))
 	eq(_count("quay_guard"), guards, "with Auto-send off the army is unchanged")
 	check(adv.joined_card() == null, "and no card shows")
+
+## The hint line shows two lines: the troop line and the day's news. Three
+## kinds that join while Keep in town holds half would fill both lines at
+## 1280 wide and hide the news, so the line drops the names, which the card
+## and the army strip show as pictures.
+func test_troops_joined_on_the_road_leave_room_for_the_news() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "half"
+		game.state["hero"]["mp"] = 10, 1280)
+	await _walk_to(Vector2i(13, 10))
+	game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4}
+	await adv.walk_on()
+	await _frames(2)
+	eq(_card_tiles().size(), 3, "the card shows the three kinds")
+	check(adv._info.text.begins_with("Troops joined the army at the signal post. Keep in town holds some back.\nDay 2"),
+		"a short troop line, then the news: " + adv._info.text)
+	check(adv._info.get_line_count() <= adv._info.max_lines_visible, "the news stays in view: %d lines" % adv._info.get_line_count())
+	# A full army names why a new kind waits.
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["army"] = []
+		for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]:
+			game.state["army"].append({"type": t, "count": 3})
+		game.state["town"]["garrison"] = {"reed_drake": 3, "quay_guard": 5}, 1280)
+	await _walk_to(Vector2i(13, 10))
+	check(adv._info.text.begins_with("Joined the army at the signal post: 5 Quay Guards. New kinds wait in town: the army has 7 groups."),
+		"the full army: " + adv._info.text)
+	check(adv._info.get_line_count() <= 1, "one line: %d" % adv._info.get_line_count())
 
 # --- Minimap and looking around ---------------------------------------------
 

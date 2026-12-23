@@ -1315,8 +1315,9 @@ func _call_troops(place: String) -> void:
 	_refresh()
 
 ## With Auto-send on, the spare troops at a station that the walk passes join
-## the army without a stop. Their pictures show once, the hint line names
-## them, and the walk goes on. A station with nobody to send shows nothing.
+## the army without a stop. Their pictures show once, the hint line says
+## that they joined, and the walk goes on. A station with nobody to send
+## shows nothing.
 func _collect_in_passing() -> void:
 	var place := _reinforce_place()
 	var moved := Game.send_in_passing()
@@ -1324,10 +1325,29 @@ func _collect_in_passing() -> void:
 		return
 	for t in moved:
 		_joined[t] = int(_joined.get(t, 0)) + int(moved[t])
-	_passing_text = Journey.call_report(Game.state, place, moved)["text"]
+	_passing_text = passing_line(place, moved)
 	_info.text = _passing_text
 	_show_joined(moved)
 	_refresh()
+
+## The hint for troops that joined on the way, in one line, so that the
+## day's news keeps the second line. It names the troops when they fit, and
+## says why some stay in town. The card and the army strip show the
+## troops as pictures.
+func passing_line(place: String, moved: Dictionary) -> String:
+	var rest := ""
+	var stay: Dictionary = Journey.call_report(Game.state, place, moved)["stay"]
+	if not stay.is_empty():
+		rest = " Keep in town holds some back."
+		for t in stay:
+			if Game.state["army"].size() >= 7 and Game.state["army"].all(func(a): return a["type"] != t):
+				rest = " New kinds wait in town: the army has 7 groups."
+	var named := "Joined the army at %s: %s.%s" % [place, Journey.troops_text(moved), rest]
+	var font := _info.get_theme_font("font")
+	var px := _info.get_theme_font_size("font_size")
+	if _info.size.x <= 0.0 or font.get_string_size(named, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= _info.size.x:
+		return named
+	return "Troops joined the army at %s.%s" % [place, rest]
 
 ## The card of the troops that joined on the way: each kind's picture with
 ## the army's new count and a green "+N". It takes no taps, and it goes by

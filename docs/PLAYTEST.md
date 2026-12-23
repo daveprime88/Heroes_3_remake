@@ -149,3 +149,44 @@ The final APK from `aae224f` then ran on the emulator for a short check only. It
 Nobody has listened to the six new tracks. The composers judged them from notation and loudness measurements. The six earlier tracks, the effects and the stings are byte for byte the files of 0.3.1. David auditions the new tracks in `build/feedback/Music-0.4.html`.
 
 No real phone has run any version. Nobody has run the Windows build.
+
+## Version 0.5.0: Astra's review, picture tabs and two emulator playtests
+
+David saw version 0.4.0 on 23 December. He kept the town pictures, the change of day, the level-up cards and the recap. He asked for five changes: remove the green reach outline, rebuild the Steward, Troops and Hero tabs as picture cards like the Buildings tab, shuffle the music on each town visit and each new area, make the `map` and `town` tracks more orchestral, and have an Astra 6.3 agent assess the music and the gameplay.
+
+Astra 6.3 reworked four tracks and played 0.4.0 on the emulator to the beacon ending. It ranked 18 changes, which are in `build/review/astra-assessment/report.md`. Opus agents built all 18, and a second agent reviewed each branch and fixed what it confirmed. The largest is Auto-send on the road: with Auto-send on, hired troops join when the hero passes a signal post or Saltmere.
+
+**First playtest, on an interim build from `29140eb`.** An Opus agent played for about 60 minutes on the Pixel 6a emulator. The build installed over 0.4.0. Thea with Bram reached the beacon ending on day 8 with Auto-build, Auto-hire and Auto-send on. Wren with Odile reached the flotilla ending on day 6 with the three switches off. The game did not crash and lost no progress, and the log showed no fatal signal, no ANR and no exception from the game. The agent reported 22 findings (`build/review/playtest-0.5.0/report.json`). Three implementers fixed 18 of them, and three reviewers checked the fixes and added eight fixes of their own.
+
+**Retest, on the build from `3152307`.** A second Opus agent replayed each fixed finding on the emulator (`build/review/retest-0.5.0/report.json`). It continued the earlier save to its ending, played a new Wren adventure from day 1 to the beacon ending on day 9, and started a Thea adventure. Its verdict was "Yes, I would give version 0.5.0 to a beginner tomorrow. Nothing has to change first." The log showed no error from the game.
+
+| Finding | Result on the emulator |
+| --- | --- |
+| F01 A tap through a candle memory declined the hearth | Fixed. The choices sit above the story box, and late taps on the box chose nothing. |
+| F03 The candles stayed blue at the ending | Fixed in both endings. The candles on the map, the families page and the recap show gold. |
+| F04 A tap on "Begin as Wren" seemed lost | Fixed. The button reads "Setting out…" at once, and a second tap did not skip the first page. |
+| F05 The Quay Guard card repeated a line | Fixed. |
+| F06 The saved level-up page overlapped the recap | Fixed. |
+| F07 A "+N" badge stayed after the night | Fixed. |
+| F08 The morning report was lost on Home or a stop | Partly fixed. The report came back after Home, and after a stop on a normal night with news. It did not come back after a stop on a "Camp and walk on" night or on a night that brought only gold. |
+| F09 Extra taps after a scene planned a walk | Fixed after the intro and the Mote scene. Not replayed after the market scene. |
+| F10 The disabled send button gave no advice | Partly fixed. The card says where the hero must stand. The hero's first tile still does not count as Saltmere's gate. |
+| F11 Build and Hire all spent on one tap | Fixed. Each purchase takes two taps, and the list keeps its place. |
+| F12 No feedback after a send | Fixed. |
+| F13 The goal line moved on before the candle answer | Fixed. |
+| F14 Auto-send left troops at the hero's camp | Fixed. The troops joined at dawn with a card. |
+| F15 "Rest anyway" stayed armed | Fixed, also with Android Back. |
+| F16 Labels far from their cause | Fixed. |
+| F17 The Goal preview showed only fog | Fixed. |
+| F18 Pictures that looked tappable | Fixed for the spell pictures. The Swap control on the Hero tab was not tapped. |
+| F19 A level-up raised mana with no word | Fixed. The card says "+N mana now", and the number matched the change. |
+
+The retest reported six new points. Two are fixed in `6879354`, each checked by the coordinator on the emulator with the final package: a Goal tap on the morning after a preview walked at once, and an armed Build button went back to normal after 4 seconds. Goal now starts each day unarmed, and the button waits 8 seconds. Four stay open: the morning report after a stop on a journey night, a "+8" badge on the hero's row of the Troops tab while the send is disabled, a saved level-up at the ending that only a gold dot on View hero marks, and one line of Old Callum's that the tester read as a mistake. The line is "Thank you for seeing through me", and it shows only when the player guessed that Callum kept the ledger, so it means what it says.
+
+**The final package.** `game/tests/run.sh` passed 578 tests at `6879354`. `tools/android-build.sh --ref HEAD` built the signed APK from that commit and all 14 checks passed. Its SHA-256 starts `aebd2198`. `tools/desktop-build.sh --ref HEAD` built the Mac and Windows archives and all 17 checks passed. The coordinator installed the final APK over the retest build on the emulator. Continue opened the save, a Goal tap after a night showed the way and did not walk, a swipe on the Buildings list bought nothing, and a Build bought on a second tap about 6 seconds after the first. The log showed no error from the game. Nobody has played the final APK further than that.
+
+Four findings of the first playtest were not fixed. F02: the first Continue after the install over 0.4.0 said that the latest save was damaged and loaded the save before it. The damaged file was empty and dated 23 December 22:33, before that install. The coordinator infers that an earlier playtest stopped the emulator with `adb emu kill` just after a save, and that the kill acted as a power cut. Nobody reproduced it. F20: Quick combat lost both Hillrunners in Wren's first fight, in both playtests. F21: the stacks overlap when enemies crowd the moths. F22: the mill battle uses the glade background.
+
+Nobody has heard the reworked tracks in the game on a phone speaker. Astra judged them from mono excerpts and loudness measurements. David auditions them in `build/feedback/Music-0.5.html`. The effects and the stings are unchanged since 0.3.1.
+
+No real phone has run any version. Nobody has run the Windows build.

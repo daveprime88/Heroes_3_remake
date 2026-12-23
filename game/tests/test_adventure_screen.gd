@@ -2165,6 +2165,15 @@ func test_town_dot_is_a_ring_when_every_purchase_uses_the_reserve() -> void:
 		eq(adv._town_dot.visible, st[1] != "", "%d gold: the mark shows" % st[0])
 		eq(adv._town_dot.get_meta("kind", ""), st[1], "%d gold: the mark's kind" % st[0])
 		eq(game.town_can_spend(), st[1] != "", "%d gold: the town hint's test" % st[0])
+		if st[1] != "":
+			eq(adv.town_hint(), adv.TOWN_RESERVE_HINT if st[1] == "reserve" else adv.HINTS["town"], "%d gold: the town hint matches the mark" % st[0])
+	# The one-time hint after a walk says the truth for a ring.
+	game.mark_hint("move")
+	game.state["gold"] = reserve + cheapest - 1
+	game.changed.emit()
+	adv._offer_hint("")
+	check(adv._info.text.contains(adv.TOWN_RESERVE_HINT), "the hint names the reserve: " + adv._info.text)
+	check(game.hint_shown("town"), "it is the one town hint, and it shows once")
 
 # --- Gold to the counter ---------------------------------------------------------------
 

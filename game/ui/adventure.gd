@@ -34,6 +34,9 @@ const HINTS := {
 	"end_day": "You are out of moves, so tap End day to rest until morning.",
 	"town": "Saltmere has gold to spend. Tap Town, and Hester can build and hire for you.",
 }
+## The town hint when the Town button shows a gold ring: every purchase would
+## spend part of the reserve, so Hester would buy nothing.
+const TOWN_RESERVE_HINT := "Saltmere can spend only from the reserve. Tap Town to see what it can buy."
 const FRAME_GOLD := Color(0.86, 0.68, 0.36)
 const FRAME_DARK := Color(0.3, 0.19, 0.08)
 ## A walk that passes this close to a candle with an unseen memory names the
@@ -1640,7 +1643,12 @@ func _offer_hint(summary: String) -> void:
 	if key == "":
 		return
 	Game.mark_hint(key)
-	_say(summary, HINTS[key])
+	_say(summary, town_hint() if key == "town" else HINTS[key])
+
+## The words of the town hint for the mark that the Town button shows now: a
+## full dot for gold above the reserve, a ring for the reserve only.
+static func town_hint() -> String:
+	return TOWN_RESERVE_HINT if Game.town_spend() == "reserve" else HINTS["town"]
 
 ## After the town hint, the Town button has a gold frame and pulses until the
 ## player opens the town. The End day button does the same while its hint is on

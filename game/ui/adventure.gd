@@ -25,6 +25,8 @@ const UnitTile := preload("res://ui/unit_tile.gd")
 const PANEL_MIN := 300.0
 const PANEL_MAX := 344.0
 const HINT := "Tap a place to see the way. Tap it again to go."
+## The start of the hint line while End day waits for a second tap.
+const REST_WARNING := "You still have "
 ## Short hints for a beginner. Each shows once, and the save records it.
 ## HINT is the first hint of all. The end_day and town hints show on the hint
 ## line after a walk, once no scene covers the map. The guard hint shows in
@@ -46,6 +48,10 @@ const CANDLE_NOTICE := 2
 ## ends, in milliseconds. `_tap_shield` takes them meanwhile.
 const TAP_GRACE_MS := 350
 var _tap_shield: Control
+## The save key for the day whose morning report shows now. The change of
+## day sets it, and its end removes it. A save without it, as from an older
+## version, has no report waiting.
+const REPORT_KEY := "report_day"
 ## The lanterns that the map showed lit when the sidebar last refreshed.
 var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
@@ -84,6 +90,12 @@ var _objective: Label
 var _info: Label
 var _toast: Label
 var _toast_t := 0.0
+## The plate under the toast, and the big-map point it floats over, or
+## (-1, -1) for the top of the map.
+var _toast_plate: PanelContainer
+var _toast_at := Vector2(-1, -1)
+## How far above its point a toast's plate ends, so it clears the hero.
+const TOAST_ABOVE := 58.0
 var _route_marks: Control
 var _hero_card: PanelContainer
 var _hero_portrait_slot: Control
@@ -174,6 +186,8 @@ var _gold_flash := 0.0
 ## True from the start of a night until the change of day shows, so the
 ## night's gold waits for morning.
 var _night := false
+## The last night's news as one line for the hint line, or "".
+var _night_news := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -212,13 +226,28 @@ func _ready() -> void:
 	_bottom.add_child(_info)
 	add_child(_bottom)
 
-	_toast = UI.label("", 24, UI.GOLD, true)
+	# The toast sits on a parchment plate like the map's place names.
+	_toast = UI.label("", 18, Color(0.27, 0.17, 0.08))
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.add_theme_constant_override("outline_size", 8)
-	_toast.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.modulate.a = 0.0
-	add_child(_toast)
+	_toast_plate = PanelContainer.new()
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(0.94, 0.87, 0.7)
+	plate.border_color = Color(0.55, 0.4, 0.22)
+	plate.set_border_width_all(2)
+	plate.set_corner_radius_all(3)
+	plate.content_margin_left = 12
+	plate.content_margin_right = 12
+	plate.content_margin_top = 4
+	plate.content_margin_bottom = 4
+	plate.shadow_color = Color(0, 0, 0, 0.35)
+	plate.shadow_size = 3
+	plate.shadow_offset = Vector2(1.5, 2.5)
+	_toast_plate.add_theme_stylebox_override("panel", plate)
+	_toast_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_plate.add_child(_toast)
+	_toast_plate.visible = false
+	add_child(_toast_plate)
 
 	_build_sidebar()
 	_coin_layer = Control.new()
@@ -231,6 +260,7 @@ func _ready() -> void:
 	Game.changed.connect(_refresh)
 	_refresh()
 	Sound.music_for("map", Game.state)
+	_replay_morning.call_deferred()
 
 ## Smaller margins than the shared panel, so the sidebar keeps its room for
 ## the minimap and the army.
@@ -402,7 +432,15 @@ func _build_sidebar() -> void:
 	buttons.columns = 2
 	buttons.add_theme_constant_override("h_separation", 6)
 	buttons.add_theme_constant_override("v_separation", 6)
-	for pair in [["Town", func(): open_town.emit()], ["Journal", func(): open_journal.emit()], ["Menu", func(): open_menu.emit()]]:
+	for pair in [["Town", func():
+				_disarm_end_day()
+				open_town.emit()],
+			["Journal", func():
+				_disarm_end_day()
+				open_journal.emit()],
+			["Menu", func():
+				_disarm_end_day()
+				open_menu.emit()]]:
 		var b := UI.button(pair[0], pair[1])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		buttons.add_child(b)
@@ -574,10 +612,6 @@ func _layout() -> void:
 	_bottom.offset_right = -_panel_w - 12
 	_bottom.offset_bottom = -10
 	_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	_toast.offset_left = 40
-	_toast.offset_right = -_panel_w - 40
-	_toast.offset_top = 84
 	_info.custom_minimum_size.x = 0
 	# The minimap keeps the world's shape in the width left by the look buttons.
 	var inner := _panel_w - 24.0
@@ -597,7 +631,9 @@ func _process(delta: float) -> void:
 		_mark_new_crossing()
 	if _toast_t > 0.0:
 		_toast_t -= delta
-		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		_toast_plate.visible = _toast_t > 0.0
+		_place_toast()
 	_advance_coins(delta)
 	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
@@ -621,10 +657,32 @@ func _process(delta: float) -> void:
 		minimap.queue_redraw()
 		_route_marks.queue_redraw()
 
-func toast(text: String) -> void:
+## Shows `text` on a small plate for a few seconds. With `at`, a point on the
+## big map such as the hero, the plate floats just above that point and
+## follows it as the view moves. Without it, the plate sits at the top of
+## the map.
+func toast(text: String, at := Vector2(-1, -1)) -> void:
 	_toast.text = text
+	_toast_at = at
 	_toast_t = 3.2
-	_toast.modulate.a = 1.0
+	_toast_plate.modulate.a = 1.0
+	_toast_plate.visible = true
+	_place_toast()
+
+## Keeps the toast's plate over its point, inside the map and under the
+## objective bar.
+func _place_toast() -> void:
+	_toast_plate.reset_size()
+	var sz := _toast_plate.size
+	var map_w := size.x - _panel_w
+	var top := (_top.get_rect().end.y if _top.visible else 0.0) + 10.0
+	var pos := Vector2((map_w - sz.x) / 2.0, top)
+	if _toast_at.x >= 0.0:
+		var c: Vector2 = _toast_at - map.cam
+		pos = Vector2(c.x - sz.x / 2.0, c.y - TOAST_ABOVE - sz.y)
+	pos.x = clampf(pos.x, 8.0, maxf(8.0, map_w - sz.x - 8.0))
+	pos.y = clampf(pos.y, top, maxf(top, size.y - sz.y - 8.0))
+	_toast_plate.position = pos.round()
 
 func _refresh() -> void:
 	if Game.state.is_empty():
@@ -777,6 +835,7 @@ func _army_input(event: InputEvent) -> void:
 ## Opens the hero and army sheet over the whole screen. Main's Android Back
 ## handler closes it, because it is a closable child of main.
 func open_sheet(focus: int) -> Control:
+	_disarm_end_day()
 	var ov := HeroSheet.build(focus)
 	var host: Node = get_parent() if get_parent() != null else self
 	host.add_child(ov)
@@ -788,6 +847,7 @@ func open_sheet(focus: int) -> Control:
 ## A look elsewhere disarms Goal.
 func look_at_world(px: Vector2, smooth: bool = true) -> void:
 	_goal_armed = false
+	_disarm_end_day()
 	var target: Vector2 = map.clamp_cam(px - map.size / 2.0)
 	if not smooth or Sound.reduced_motion or not is_inside_tree():
 		map.cam = target
@@ -827,11 +887,33 @@ func look_at_goal() -> void:
 			map.clear_preview()
 			map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
 			return
-	look_at_world(map.cell_center(p))
-	_goal_cam = map.clamp_cam(map.cell_center(p) - map.size / 2.0)
-	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
+	# The hint plans the way first, so the view can frame it.
+	var hint := _goal_hint(p)
+	var focus := _goal_focus(p)
+	look_at_world(focus)
+	_goal_cam = map.clamp_cam(focus - map.size / 2.0)
+	_info.text = "Goal: %s %s" % [ob["text"], hint]
 	_goal_use = String(_goal_neighbour(p).get("id", ""))
 	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
+
+## Where Goal points the view: at a goal the player can see, the goal
+## itself. A goal in unexplored fog would leave only the starfield in view,
+## so the view frames the hero and the part of the planned way that the
+## player can see, and the way runs on into the fog. With no way planned, the
+## view shows the hero. The hero always stays GOAL_MARGIN inside the view.
+func _goal_focus(p: Vector2i) -> Vector2:
+	if Game.is_explored(p):
+		return map.cell_center(p)
+	var hero: Vector2 = map.cell_center(Game.hero_pos())
+	var seen := hero
+	if map.preview_goal == p:
+		for cell in map.preview.get("path", []):
+			if not Game.is_explored(cell):
+				break
+			seen = map.cell_center(cell)
+	var focus := (hero + seen) / 2.0
+	var half: Vector2 = (map.size / 2.0 - GOAL_MARGIN).max(Vector2.ZERO)
+	return Vector2(clampf(focus.x, hero.x - half.x, hero.x + half.x), clampf(focus.y, hero.y - half.y, hero.y + half.y))
 
 ## The object on the goal tile `p` when it stands next to the hero and the
 ## player can see it, or {}.
@@ -909,6 +991,9 @@ func _lantern_moment_open() -> bool:
 ## the next Goal tap uses the goal. A tap on the lanterns does not add it.
 const NEXT_TO_YOU := "It is next to you. Tap it"
 const GOAL_AGAIN := ", or tap Goal again"
+## How far inside the edges of the view Goal keeps the hero when the goal is
+## in the fog, clear of the bars over the map.
+const GOAL_MARGIN := Vector2(110, 150)
 
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
@@ -970,7 +1055,7 @@ func _end_day() -> void:
 	# Ending a day with moves left needs a second tap, so a mis-tap cannot waste a day.
 	if int(Game.state["hero"]["mp"]) > 6 and not _end_day_armed:
 		_end_day_armed = true
-		_info.text = "You still have %d moves. Tap Rest anyway to end the day." % int(Game.state["hero"]["mp"])
+		_info.text = REST_WARNING + "%d moves. Tap Rest anyway to end the day." % int(Game.state["hero"]["mp"])
 		_refresh()
 		return
 	_end_day_armed = false
@@ -982,25 +1067,61 @@ func _end_day() -> void:
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
 	_info.text = (tail + "\n" if tail != "" else "") + summary
+	# Without a change of day on screen, the morning is now.
+	if not day_changing():
+		_morning_troops()
 	_refresh()
+
+## "Rest anyway" stays armed only until the next action. Any press on the
+## screen other than on End day disarms it, as does each sidebar action, so
+## a later tap on End day never ends the day by surprise. The warning on the
+## hint line goes with it.
+func _disarm_end_day() -> void:
+	if not _end_day_armed:
+		return
+	_end_day_armed = false
+	if _info.text.begins_with(REST_WARNING):
+		_info.text = HINT
+	_refresh()
+
+func _input(event: InputEvent) -> void:
+	if not _end_day_armed or not is_visible_in_tree():
+		return
+	var press: bool = (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed
+	if press and not _end_day_btn.get_global_rect().has_point(event.position):
+		_disarm_end_day()
+	elif event.is_action_pressed("ui_cancel"):
+		# Escape opens the menu on a computer, as Back does on a phone.
+		_disarm_end_day()
+
+func _notification(what: int) -> void:
+	# Android Back opens the menu, so it disarms Rest anyway as Menu does.
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_disarm_end_day()
 
 ## Ends the day once and shows the change of day. A night on a journey is
 ## `short`. Returns the news as one line.
 func _rest(short: bool = false) -> String:
 	Sound.sfx("turn")
+	# The army's "+N" badges belong to the day that ends.
+	_joined = {}
 	var mp_before := int(Game.state["hero"]["mp"])
 	var growth := Town.weekly_growth(Game.state["town"])
 	var gold_before := int(Game.state["gold"])
 	if day_change_scale > 0.0:
 		_moves_shown = mp_before
 		_night = true
+		# The save that ends the day records that its report waits to be seen,
+		# so Continue after a stop during the report shows it again.
+		Game.state[REPORT_KEY] = int(Game.state["day"]) + 1
 	else:
 		# Without the change of day, the day's gold comes from Saltmere.
 		_gold_from = _screen_at(World.TOWN)
 	var news := Game.end_day()
 	day_ended.emit(news)
+	_night_news = Journey.news_summary(news, int(Game.state["day"]))
 	_show_day_change(news, growth, short, gold_before)
-	return Journey.news_summary(news, int(Game.state["day"]))
+	return _night_news
 
 # --- Change of day -------------------------------------------------------------
 
@@ -1066,6 +1187,12 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
+	# A rest on a journey walks on at once, and the walk takes the troops.
+	if not _busy:
+		_morning_troops()
+	if Game.state.has(REPORT_KEY):
+		Game.state.erase(REPORT_KEY)
+		Game.save()
 	# A double tap that skips the night must not walk with its second tap, or
 	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
@@ -1088,6 +1215,44 @@ func _shield_taps() -> void:
 	timer.timeout.connect(_tap_shield.queue_free)
 	_tap_shield.add_child(timer)
 	add_child(_tap_shield)
+
+## After a stop of the app during a morning report, Continue shows that
+## report again. It waits a frame, so that a story, a level-up or a notice
+## that Continue opens over the map comes first, and then it shows nothing.
+func _replay_morning() -> void:
+	if Game.state.is_empty() or not is_inside_tree():
+		return
+	var day = Game.state.get(REPORT_KEY, 0)
+	if not (day is int or day is float) or int(day) != int(Game.state["day"]):
+		return
+	await get_tree().process_frame
+	if not is_inside_tree() or Game.state.get(REPORT_KEY, 0) != day:
+		return
+	var calm: bool = String(Game.state.get("pending_story", "")) == "" and Game.state["ending"] == "" \
+		and Game.state.get("battle", {}).is_empty() and not _overlay_open()
+	var report := DayChange.last_morning(Game.state)
+	if not calm or report.is_empty() or day_changing() or day_change_scale <= 0.0:
+		Game.state.erase(REPORT_KEY)
+		Game.save()
+		return
+	var dc: Control = DayChange.new()
+	dc.setup(int(Game.state["day"]), report, (int(Game.state["day"]) - 1) % 7 == 0, false, Sound.reduced_motion, day_change_scale)
+	dc.finished.connect(_on_day_changed)
+	_day_change = dc
+	add_child(dc)
+
+## With Auto-send on, the troops that came overnight to the station beside
+## the camp join at dawn, after the morning report, as on a walk past it: by
+## the Keep in town rule, with the card and the hint line. The night's news
+## keeps the second line.
+func _morning_troops() -> void:
+	_passing_text = ""
+	_collect_in_passing()
+	if _passing_text == "":
+		return
+	if _night_news != "":
+		_say(_night_news, _passing_text)
+	Game.save()
 
 ## Returns once the change of day has ended, or at once when none shows.
 func _day_changed() -> void:
@@ -1219,6 +1384,7 @@ func _reinforce_place() -> String:
 	return {"town": "Saltmere", "waypoint": "the signal post"}.get(nearby_station(), "")
 
 func _on_action() -> void:
+	_disarm_end_day()
 	if _action_btn.get_meta("kind", "") == "call":
 		_call_troops(_reinforce_place())
 	else:
@@ -1227,6 +1393,7 @@ func _on_action() -> void:
 func cancel_journey() -> void:
 	if map.walking:
 		return
+	_disarm_end_day()
 	var label: String = journey.get("label", "")
 	journey = {}
 	_detour = false
@@ -1248,6 +1415,12 @@ func walk_on() -> void:
 	_relabel()
 	var r := Journey.reassess(Game, journey)
 	var label: String = journey["label"]
+	# After a night with no walk to follow, the morning's troops join here.
+	# A walk takes them as it starts.
+	var took := false
+	if summary != "" and r["verdict"] != "go":
+		_morning_troops()
+		took = _passing_text != ""
 	match r["verdict"]:
 		"arrived":
 			var tid: String = journey.get("target_id", "")
@@ -1256,7 +1429,9 @@ func walk_on() -> void:
 			_busy = false
 			_say(summary, "You are at %s." % label)
 			if tid != "":
+				_after_passing = took
 				_use_object(World.object_by_id(tid))
+				_after_passing = false
 			return
 		"gone":
 			journey = {}
@@ -1491,7 +1666,7 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 ## Uses `obj` and returns what `Game.interact()` returned. An empty result
 ## means that nothing opened and the hint line kept its text.
 func _use_object(obj: Dictionary) -> String:
-	_end_day_armed = false
+	_disarm_end_day()
 	if obj.get("type", "") == "gold":
 		_gold_from = _screen_at(obj["pos"])
 	var r := Game.interact(obj)
@@ -1516,8 +1691,16 @@ func _call_troops(place: String) -> void:
 	_info.text = res["text"]
 	if not res["moved"].is_empty():
 		Sound.sfx("pickup")
-		toast("+ " + Journey.troops_text(res["moved"]))
+		toast(joined_text(res["moved"]), map.hero_px)
 	_refresh()
+
+## The toast over the hero for troops that joined, such as "+1 Hillrunner"
+## or "+8 Quay Guards, +2 Briar Scouts".
+static func joined_text(moved: Dictionary) -> String:
+	var parts: Array = []
+	for t in moved:
+		parts.append("+" + Journey.troops_text({t: moved[t]}))
+	return ", ".join(parts)
 
 ## With Auto-send on, the spare troops at a station that the walk passes join
 ## the army without a stop. Their pictures show once, the hint line says
@@ -1582,7 +1765,7 @@ func _show_joined(moved: Dictionary) -> void:
 	_ignore_mouse(card)
 	add_child(card)
 	# Above the map and its marks, under the sidebar's coins.
-	move_child(card, _toast.get_index() + 1)
+	move_child(card, _toast_plate.get_index() + 1)
 	_joined_card = card
 	card.reset_size()
 	var map_w := size.x - _panel_w
@@ -1871,6 +2054,7 @@ func _tracker_input(event: InputEvent) -> void:
 		return
 	_tracker_press = Vector2(-1, -1)
 	Sound.sfx("tap")
+	_disarm_end_day()
 	if event.position.x < _tracker.size.x * TRACKER_SPLIT:
 		show_goal()
 	else:

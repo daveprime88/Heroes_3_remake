@@ -2423,3 +2423,415 @@ func test_a_long_troop_call_counts_what_does_not_fit() -> void:
 	check(named == 4 or text.contains("%d more kind" % (4 - named)), "every kind is named or counted: " + text)
 	check(named < 4, "at 1280 wide, four large groups do not all fit, so the test checks the count: " + text)
 	eq(adv.call_text("Saltmere", {"quay_guard": 8}), "New troops at Saltmere: 8 Quay Guards.", "a short call is whole")
+
+# --- The morning report after the app was away (playtest F08) ----------------
+
+## Sets up a night that brings a new week, a building, hires and the salt
+## mine, so the morning report has every kind of entry.
+func _busy_night() -> void:
+	game.state["hero"]["mp"] = 0
+	game.state["day"] = 7
+	game.state["town"]["last_day"] = 7
+	game.state["mines"] = 1
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["auto_recruit"] = true
+
+## Home during the morning report: the change of day stands still while the
+## app is away, even when the first frame back reports the whole time away.
+## Back in the app, the report shows in full and holds for HOLD and
+## RETURN_HOLD seconds, and a tap at once does not end it.
+func test_the_morning_report_waits_while_the_app_is_away() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _make("guardian", World.START, _busy_night)
+		adv.day_change_scale = 1.0
+		adv._end_day()
+		var dc: Control = adv._day_change
+		if dc == null:
+			check(false, "the change of day shows")
+			continue
+		dc.set_process(false)
+		# Leave late, when the report has begun to fade.
+		while not dc.is_over() and dc.progress() < 0.85:
+			dc.advance(0.02)
+		check(not dc.is_over(), "reduced=%s: the change still shows when the app leaves" % reduced)
+		dc.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		dc._process(30.0)
+		check(not dc.is_over(), "reduced=%s: the change stands still while the app is away" % reduced)
+		dc.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		dc._process(30.0)
+		check(not dc.is_over(), "reduced=%s: the first frame back does not end the change" % reduced)
+		check(dc.report_alpha() >= 0.99, "reduced=%s: the report shows in full again: %.2f" % [reduced, dc.report_alpha()])
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = true
+		dc._gui_input(press)
+		check(not dc.is_over(), "reduced=%s: a tap at once does not end the report" % reduced)
+		var readable := 0.0
+		while not dc.is_over():
+			dc.advance(0.02)
+			if not dc.is_over() and dc.report_alpha() >= 0.9:
+				readable += 0.02
+		check(readable >= DayChange.HOLD + DayChange.RETURN_HOLD - 0.1,
+			"reduced=%s: the report holds for %.2f s after the return" % [reduced, readable])
+	Sound.reduced_motion = was
+
+## A stop of the app during the morning report: the save holds the day of
+## the report, and the next adventure screen shows the same report again from
+## the town's news. Once it ends, the save forgets it, and the screen after
+## that shows no report.
+func test_continue_shows_the_morning_report_again_after_a_stop() -> void:
+	await _make("guardian", World.START, _busy_night)
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var dc: Control = adv._day_change
+	if dc == null:
+		check(false, "the change of day shows")
+		return
+	dc.set_process(false)
+	eq(game.state.get(adv.REPORT_KEY, 0), 8, "the save holds the day of the report")
+	var shown: Array = dc.entries.duplicate(true)
+	check(shown.any(func(e): return e["kind"] == "built") and shown.any(func(e): return e["kind"] == "hired")
+		and shown.any(func(e): return e["kind"] == "spent"), "the night built, hired and spent: %s" % [shown])
+	# The app stops: the screen goes, and the saved game comes back.
+	var saved: String = game.snapshot()
+	for c in holder.get_children():
+		c.free()
+	game.restore_snapshot(saved)
+	adv = Adventure.new()
+	adv.walk_step_time = 0.0
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(adv.day_changing(), "the report shows again")
+	if adv.day_changing():
+		eq(adv._day_change.day, 8, "the report of day 8")
+		eq(adv._day_change.entries, shown, "the same report")
+		check(adv._day_change.week_begins, "the new week is named again")
+		adv._day_change.finish()
+	await _frames(1)
+	check(not game.state.has(adv.REPORT_KEY), "the save forgets the report once it ends")
+	for c in holder.get_children():
+		c.free()
+	adv = Adventure.new()
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(not adv.day_changing(), "the next screen shows no report")
+
+## A save without the report key, as from an older version, shows no report.
+## Neither does a save whose story or level-up comes first after Continue.
+func test_no_old_morning_report_without_the_key_or_under_a_story() -> void:
+	for c in [["no key", func(): pass], ["a story", func():
+			game.state[Adventure.REPORT_KEY] = int(game.state["day"])
+			game.state["pending_story"] = "bram"]]:
+		await _make("guardian", World.START, func():
+			game.state["day"] = 8
+			game.state["town"]["news"] = ["Day 8: +500 gold.", "Hester hired 4 Quay Guards for the garrison."]
+			c[1].call())
+		for ch in holder.get_children():
+			ch.free()
+		adv = Adventure.new()
+		adv.day_change_scale = 1.0
+		holder.add_child(adv)
+		await _frames(3)
+		check(not adv.day_changing(), "%s: no report" % c[0])
+		check(not game.state.has(Adventure.REPORT_KEY), "%s: the save holds no report day" % c[0])
+
+# --- The army's joined badges (playtest F07) -----------------------------------
+
+## The "+8" badge on the army strip marks the troops that joined today. The
+## change of day clears it, with or without the change shown, and a short
+## night on a journey clears it too.
+func test_the_joined_badge_goes_when_the_day_changes() -> void:
+	for scale in [0.0, 1.0]:
+		await _make("guardian", World.START, func():
+			game.state["town"]["auto_send"] = true
+			game.state["town"]["garrison"] = {"quay_guard": 8})
+		await _walk_to(Vector2i(13, 10))
+		eq(adv._joined, {"quay_guard": 8}, "scale=%s: the badge marks the guards" % scale)
+		adv.day_change_scale = scale
+		game.state["hero"]["mp"] = 0
+		adv._end_day()
+		eq(adv._joined, {}, "scale=%s: the badge goes at night" % scale)
+		if adv.day_changing():
+			adv._day_change.finish()
+		await _frames(1)
+		eq(adv._joined, {}, "scale=%s: no badge in the morning" % scale)
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 10)
+	await _walk_to(Vector2i(13, 10))
+	eq(adv._joined, {"quay_guard": 8}, "the badge after the stop beside the post")
+	adv.walk_step_time = 0.0
+	adv._rest(true)
+	eq(adv._joined, {}, "a night on a journey clears the badge")
+
+# --- Auto-send at dawn (playtest F14) -------------------------------------------
+
+## The hero camps beside the signal post with Auto-send on, and troops wait
+## in town. In the morning they join as on a walk past the post: the card
+## shows them, the hint line names them over the night's news, and no call
+## is offered. While the morning report shows, the army is unchanged, so the
+## card never shows under the report.
+func test_auto_send_takes_the_troops_at_dawn_beside_a_post() -> void:
+	for scale in [0.0, 1.0]:
+		await _make("guardian", Vector2i(10, 10), func():
+			game.state["town"]["auto_send"] = true
+			game.state["town"]["garrison"] = {"hillrunner": 1}
+			game.state["hero"]["mp"] = 0)
+		eq(game.station_near(), "waypoint", "scale=%s: the hero camps beside the post" % scale)
+		var runners := _count("hillrunner")
+		adv.day_change_scale = scale
+		adv._end_day()
+		if scale > 0.0:
+			check(adv.day_changing(), "scale=%s: the morning report shows" % scale)
+			eq(_count("hillrunner"), runners, "scale=%s: nobody joins under the report" % scale)
+			check(adv.joined_card() == null, "scale=%s: no card under the report" % scale)
+			adv._day_change.finish()
+		await _frames(1)
+		eq(_count("hillrunner"), runners + 1, "scale=%s: the Hillrunner joined at dawn" % scale)
+		eq(int(game.state["town"]["garrison"].get("hillrunner", 0)), 0, "scale=%s: nobody waits in town" % scale)
+		eq(_card_tiles(), {"hillrunner": [runners + 1, "+1"]}, "scale=%s: the card shows the Hillrunner" % scale)
+		eq(adv._joined, {"hillrunner": 1}, "scale=%s: the army strip marks it" % scale)
+		check(adv._info.text.begins_with("Joined the army at the signal post: 1 Hillrunner.\nDay 2"),
+			"scale=%s: the hint names who joined over the news: %s" % [scale, adv._info.text])
+		check(not adv._action.visible, "scale=%s: no call is offered" % scale)
+
+## At dawn, Keep in town holds its share back, as on the road. With Auto-send
+## off, the troops wait and the sidebar offers the call, as before.
+func test_dawn_keeps_the_garrison_share_and_needs_auto_send() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "half"
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	var guards := _count("quay_guard")
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards + 4, "half the guards joined")
+	check(adv._info.text.contains("Keep in town holds some back."), "the hint says why some stay: " + adv._info.text)
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards, "with Auto-send off the army is unchanged")
+	check(adv.joined_card() == null, "and no card shows")
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "the sidebar offers the call")
+	# Away from any station, nobody joins at dawn.
+	await _make("guardian", Vector2i(13, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards, "away from a station the army is unchanged")
+	check(adv.joined_card() == null, "no card away from a station")
+
+## After a stop during the morning report, the report shows again on
+## Continue, and the troops join after it.
+func test_dawn_troops_join_after_the_replayed_report() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"hillrunner": 2}
+		game.state["hero"]["mp"] = 0)
+	var runners := _count("hillrunner")
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var saved: String = game.snapshot()
+	for c in holder.get_children():
+		c.free()
+	game.restore_snapshot(saved)
+	adv = Adventure.new()
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(adv.day_changing(), "the report shows again")
+	eq(_count("hillrunner"), runners, "nobody joins under the report")
+	if adv.day_changing():
+		adv._day_change.finish()
+	await _frames(1)
+	eq(_count("hillrunner"), runners + 2, "the Hillrunners joined after the report")
+	check(adv.joined_card() != null, "the card shows them")
+
+## Camp and walk on to the signal post, when the hero already stands beside
+## it: the journey arrives without a walk, so the troops join at dawn, and
+## the post makes no second, empty call.
+func test_dawn_troops_join_when_a_journey_arrives_without_a_walk() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 5}
+		game.state["hero"]["mp"] = 0)
+	var post: Dictionary = World.object_by_id("post_road")
+	check(_adjacent(game.hero_pos(), post["pos"]), "the hero stands beside the post")
+	var guards := _count("quay_guard")
+	adv.journey = {"goal": post["pos"], "target_id": "post_road", "label": "the signal post", "expected": 1 << 30}
+	await adv.walk_on()
+	await _frames(1)
+	eq(int(game.state["day"]), 2, "the hero camped")
+	eq(_count("quay_guard"), guards + 5, "the guards joined at dawn")
+	eq(_card_tiles(), {"quay_guard": [guards + 5, "+5"]}, "the card shows them")
+	check(not adv._info.text.contains("No spare troops"), "no empty second call: " + adv._info.text)
+
+# --- Rest anyway (playtest F15) ----------------------------------------------
+
+## Arms End day with moves left, as a first tap does.
+func _arm_end_day() -> void:
+	game.state["hero"]["mp"] = 36
+	adv._end_day()
+	check(adv._end_day_armed and adv._end_day_btn.text == "Rest anyway", "End day is armed")
+
+## A first tap on End day with moves left arms Rest anyway. Any other action
+## disarms it: the troop call, the other sidebar buttons and pictures, and a
+## press anywhere on the screen. The warning leaves the hint line, and the
+## next End day tap only arms it again.
+func test_rest_anyway_disarms_on_any_other_action() -> void:
+	var actions := {
+		"Call them to the army": func(): adv._on_action(),
+		"Town": func(): _button("Town").pressed.emit(),
+		"Journal": func(): _button("Journal").pressed.emit(),
+		"Menu": func(): _button("Menu").pressed.emit(),
+		"Hero": func(): adv.look_at_hero(),
+		"Goal": func(): adv.look_at_goal(),
+		"the hero card": func(): adv.open_sheet(-1),
+		"the lanterns": func(): _tracker_tap(true),
+		"a press on the map": func(): _press_at(_screen_of(Vector2i(4, 12)), true),
+	}
+	for name in actions:
+		await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"hillrunner": 1}, 1280)
+		_arm_end_day()
+		actions[name].call()
+		await _frames(1)
+		check(not adv._end_day_armed, "%s disarms Rest anyway" % name)
+		eq(adv._end_day_btn.text, "End day", "%s: the button reads End day" % name)
+		check(not adv._info.text.contains("Tap Rest anyway"), "%s: the warning goes: %s" % [name, adv._info.text])
+		for c in holder.get_children():
+			if c.has_meta("hero_sheet"):
+				c.free()
+		adv._end_day()
+		eq(int(game.state["day"]), 1, "%s: the next End day tap ends no day" % name)
+	# A press on End day itself keeps it armed, so the second tap rests.
+	await _make("guardian", Vector2i(10, 10), func(): pass, 1280)
+	_arm_end_day()
+	_press_at(tree.root.get_final_transform() * adv._end_day_btn.get_global_rect().get_center(), true)
+	await _frames(1)
+	check(adv._end_day_armed, "a press on Rest anyway keeps it armed")
+	adv._end_day()
+	eq(int(game.state["day"]), 2, "the second tap rests")
+
+# --- Floating labels on the map (playtest F16) ---------------------------------
+
+## The screen rect of the toast's plate.
+func _toast_rect() -> Rect2:
+	return adv._toast_plate.get_global_rect()
+
+## "Call them to the army" floats "+1 Hillrunner" just above the hero, on a
+## parchment plate like the map's place names, inside the map on every screen.
+## A toast with no place, such as a find, sits under the objective bar.
+func test_the_joined_label_floats_over_the_hero_on_a_plate() -> void:
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"hillrunner": 1}, width)
+		check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "width=%d: the call shows" % width)
+		adv._on_action()
+		await _frames(2)
+		eq(adv._toast.text, "+1 Hillrunner", "width=%d: the label" % width)
+		check(adv._toast_plate.visible and adv._toast_plate.modulate.a > 0.9, "width=%d: the plate shows" % width)
+		var r := _toast_rect()
+		var hero: Vector2 = adv.map.get_global_transform() * (adv.map.hero_px - adv.map.cam)
+		check(absf(r.get_center().x - hero.x) < 2.0, "width=%d: the label is centred over the hero: %s, hero %s" % [width, r, hero])
+		check(r.end.y < hero.y and hero.y - r.end.y < 80.0, "width=%d: the label sits just above the hero: %s, hero %s" % [width, r, hero])
+		check(r.size.y < 40.0, "width=%d: the label is small: %s" % [width, r.size])
+		var box: StyleBoxFlat = adv._toast_plate.get_theme_stylebox("panel")
+		check(box.bg_color.v > 0.8 and box.bg_color.a == 1.0, "width=%d: the plate is opaque parchment" % width)
+		check(adv._toast.get_theme_color("font_color").v < 0.4, "width=%d: the words are dark on the plate" % width)
+		var map_r: Rect2 = adv.map.get_global_rect()
+		check(map_r.encloses(r), "width=%d: the label stays on the map: %s in %s" % [width, r, map_r])
+		# The label follows the hero when the view moves.
+		adv.map.cam += Vector2(-60, 30)
+		await _frames(1)
+		var moved := _toast_rect()
+		check(moved.position.distance_to(r.position + Vector2(60, -30)) < 2.0, "width=%d: the label follows the view: %s to %s" % [width, r, moved])
+		# A toast with no place sits under the objective bar, in the middle of the map.
+		adv.toast("Back where you stood before the battle.")
+		await _frames(1)
+		r = _toast_rect()
+		check(r.position.y >= adv._top.get_global_rect().end.y, "width=%d: under the objective bar: %s" % [width, r])
+		check(absf(r.get_center().x - map_r.get_center().x) < 2.0, "width=%d: in the middle of the map: %s" % [width, r])
+	eq(Adventure.joined_text({"quay_guard": 8, "briar_scout": 2}), "+8 Quay Guards, +2 Briar Scouts", "each kind has its plus")
+	# The toast goes by itself.
+	adv.toast("Learned Mend")
+	await tree.create_timer(3.4).timeout
+	check(not adv._toast_plate.visible, "the label goes after a few seconds")
+
+# --- Goal into the fog (playtest F17) -----------------------------------------
+
+## The harbour lies in unexplored fog after the mill. Goal keeps the hero in
+## view, with the start of the way, and the way runs off into the fog. The
+## view no longer centres on the empty starfield. A second Goal tap still
+## sets off. A goal in sight is still the middle of the view.
+func test_goal_in_the_fog_frames_the_hero_and_the_way() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", Vector2i(21, 3), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2, width)
+		var goal: Vector2i = game.objective()["pos"]
+		check(not game.is_explored(goal), "width=%d: the goal is in the fog" % width)
+		adv.look_at_goal()
+		await _frames(1)
+		var mv: Control = adv.map
+		var path: Array = mv.preview.get("path", [])
+		check(mv.preview_goal == goal and not path.is_empty(), "width=%d: the way is planned" % width)
+		var view := Rect2(mv.cam, mv.size)
+		var hero: Vector2 = mv._center(game.hero_pos())
+		check(view.grow_individual(-100, -140, -100, -140).has_point(hero), "width=%d: the hero is in view, clear of the bars: %s, view %s" % [width, hero, view])
+		check(not view.has_point(mv._center(goal)), "width=%d: the view is not on the goal in the fog" % width)
+		var seen := 0
+		var fogged := 0
+		for cell in path:
+			if view.has_point(mv._center(cell)):
+				if game.is_explored(cell):
+					seen += 1
+				else:
+					fogged += 1
+		check(seen >= 2, "width=%d: the start of the way is in view: %d tiles" % [width, seen])
+		check(fogged >= 1, "width=%d: the way runs into the fog in view: %d tiles" % [width, fogged])
+		check(adv._info.text.contains("Tap it again"), "width=%d: the hint offers the next tap: %s" % [width, adv._info.text])
+		adv.look_at_goal()
+		await _frames(1)
+		eq(walks_log.size(), 1, "width=%d: the second Goal tap sets off" % width)
+	# A goal in sight is the middle of the view, as before.
+	await _make("guardian", Vector2i(10, 16), func(): game.set_flag("moth"))
+	var p: Vector2i = game.objective()["pos"]
+	check(game.is_explored(p), "the market lantern is in sight")
+	adv.look_at_goal()
+	var want: Vector2 = adv.map._clamp_cam(adv.map._center(p) - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the goal in sight")
+	Sound.reduced_motion = was
+
+# --- Rest anyway and Back (review of playtest F15) ----------------------------
+
+## Android Back on the map opens the menu, and Escape does the same on a
+## computer. Both disarm Rest anyway, as a tap on Menu does, so that Back,
+## Back and a later tap on End day never end the day by surprise.
+func test_back_disarms_rest_anyway() -> void:
+	for how in ["Android Back", "Escape"]:
+		await _make("guardian", Vector2i(10, 10))
+		_arm_end_day()
+		if how == "Android Back":
+			adv.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		else:
+			var key := InputEventKey.new()
+			key.keycode = KEY_ESCAPE
+			key.physical_keycode = KEY_ESCAPE
+			key.pressed = true
+			tree.root.push_input(key)
+		await _frames(1)
+		check(not adv._end_day_armed, "%s disarms Rest anyway" % how)
+		eq(adv._end_day_btn.text, "End day", "%s: the button reads End day" % how)
+		adv._end_day()
+		eq(int(game.state["day"]), 1, "%s: the next End day tap ends no day" % how)

@@ -16,6 +16,10 @@ extends Control
 ## so the second tap of a double tap on End day cannot skip the report. The
 ## tap goes no further, so it never gives the map an order. The screen under
 ## it takes no input until it ends.
+##
+## While the app is away, as after Home on a phone, the change stands still.
+## When the app comes back, the report shows in full again and holds for
+## HOLD + RETURN_HOLD seconds, so a player who left during it still reads it.
 
 ## Morning starts: the adventure screen fills the Moves bar in `seconds`.
 signal morning(seconds: float)
@@ -44,6 +48,12 @@ const TILE_PX := 84.0
 const BUILDING := Vector2(132, 88)
 ## A press this soon after the change starts does not end it.
 const TAP_DELAY_MS := 400
+## Seconds the report holds after the app comes back, on top of HOLD. A phone
+## can show a black screen for about a second as it comes back.
+const RETURN_HOLD := 1.0
+## The longest step of one frame, in seconds. The first frame after the app
+## comes back can report the whole time away.
+const MAX_STEP := 0.1
 ## The colour of the gold that Hester spent.
 const SPENT := Color(0.94, 0.62, 0.5)
 ## The captions over the troop groups. The week's recruits wait in the town
@@ -64,6 +74,9 @@ var hold := 0.0
 var total := FULL
 var t := 0.0
 var _opened_ms := 0
+## The length multiplier from `setup()`, and true while the app is away.
+var _scale := 1.0
+var _away := false
 var _morning_sent := false
 var _ended := false
 var _veil := 0.0
@@ -83,6 +96,7 @@ func setup(new_day: int, report_items: Array, new_week: bool, is_short: bool, re
 	short = is_short
 	still = reduced
 	var k := maxf(scale, 0.01)
+	_scale = k
 	base = (SHORT if short else FULL) * k
 	hold = HOLD * k if has_news(entries) else 0.0
 	total = base + hold
@@ -184,6 +198,45 @@ static func add_spending(report: Array, before: int, after: int) -> void:
 	var spent := before + came - after
 	if spent > 0:
 		report.insert(at, {"kind": "spent", "amount": spent})
+
+## The report of the morning of `state["day"]` again, as `items()` and
+## `add_spending()` made it, from what the save keeps: the town's news lines
+## from that day's gold line on, and the salt mine's gold. The gold that
+## Hester spent is the price of what she built and hired. Returns [] when the
+## save no longer holds that day's news.
+static func last_morning(state: Dictionary) -> Array:
+	var town: Dictionary = state["town"]
+	var lines: Array = town["news"]
+	var head := "Day %d:" % int(state["day"])
+	var from := -1
+	for i in range(lines.size() - 1, -1, -1):
+		if String(lines[i]).begins_with(head):
+			from = i
+			break
+	if from < 0:
+		return []
+	var news: Array = lines.slice(from)
+	if int(state["mines"]) > 0:
+		news.push_front("The salt mine sent %d gold." % (int(state["mines"]) * 200))
+	# The week's growth comes before the night's building, so it is the
+	# growth of the town without what Hester built that night.
+	var before: Dictionary = town.duplicate(true)
+	var spent := 0
+	for e in items(news, {}):
+		if e["kind"] == "built":
+			before["built"].erase(e["key"])
+			spent += int(Town.BUILDINGS[e["key"]]["cost"])
+		elif e["kind"] == "hired":
+			for k in e["troops"]:
+				spent += int(Creatures.t(k)["cost"]) * int(e["troops"][k])
+	var report := items(news, Town.weekly_growth(before))
+	var came := 0
+	for e in report:
+		if e["kind"] == "gold":
+			came = int(e["amount"])
+	var after := int(state["gold"])
+	add_spending(report, after - came + spent, after)
+	return report
 
 ## `n` with commas between groups of three digits, as the gold counter shows it.
 static func _grouped(n: int) -> String:
@@ -365,7 +418,29 @@ func coin_point() -> Vector2:
 	return _coin.get_global_rect().get_center()
 
 func _process(delta: float) -> void:
-	advance(delta)
+	if not _away:
+		advance(minf(delta, MAX_STEP))
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_away = true
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			if _away:
+				_away = false
+				come_back()
+
+## Shows the report in full again and holds it for HOLD + RETURN_HOLD
+## seconds, as when the app comes back. A tap ends it only TAP_DELAY_MS
+## later, as at the start.
+func come_back() -> void:
+	if _ended:
+		return
+	_opened_ms = Time.get_ticks_msec()
+	hold = (HOLD + RETURN_HOLD) * _scale
+	total = base + hold
+	t = 0.0 if still else HOLD_AT * base
+	_apply()
 
 ## Moves the change on by `delta` seconds. It ends by itself at `total`.
 func advance(delta: float) -> void:

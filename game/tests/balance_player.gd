@@ -234,6 +234,8 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			var r: String = game.step_to(step, cost)
 			if r == "tired":
 				game.end_day()
+				# The map sends the troops at a station beside the camp at dawn.
+				_collect_in_passing()
 				break
 			if r == "blocked":
 				stuck_reason = "blocked at %s" % step

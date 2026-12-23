@@ -194,6 +194,66 @@ func test_a_hero_inside_a_zone_walks_inside_it_without_a_fight() -> void:
 		prev = p
 	eq(game.hero_pos(), Vector2i(10, 3), "the hero arrives")
 
+## The green steps of a route are the steps the hero walks today. For every
+## explored open tile in several states, the hero walks the route that a tap
+## previews, step by step with `Game.step_to()`, as far as the green steps go.
+## A route that enters no seen guard's zone never stops on a green step. Only
+## a guard under the fog can stop it, because the preview cannot show it.
+func test_green_steps_of_a_route_walk_today() -> void:
+	var states := {
+		"day one, full moves": ["guardian", World.START, func(g): pass],
+		"day one, 9 moves": ["spellcaster", World.START, func(g): g.state["hero"]["mp"] = 9],
+		"beside the glade wisps": ["guardian", Vector2i(7, 5), func(g): g._reveal_around(Vector2i(9, 2))],
+		"inside the glade wisps' zone": ["guardian", Vector2i(8, 3), func(g): g.state["hero"]["mp"] = 20],
+		"Bram at the mended bridge, sentries in view": ["guardian", Vector2i(13, 10), func(g):
+			g.set_flag("moth")
+			g.state["lanterns"] = 1
+			g.state["companion"] = "bram"
+			g.set_flag("bridge_mended")
+			g._reveal_around(Vector2i(16, 10))],
+	}
+	var walks := 0
+	var short := 0
+	for name in states:
+		var s: Array = states[name]
+		_story(game, s[0], s[1], s[2])
+		var hero: Vector2i = game.hero_pos()
+		var mp := int(game.state["hero"]["mp"])
+		var seen: Array = game.visible_objects().filter(func(o): return game.guard_seen(o)).map(func(o): return o["id"])
+		var saved: Dictionary = game.state.duplicate(true)
+		var stops: Array = []
+		for y in range(World.HEIGHT):
+			for x in range(World.WIDTH):
+				var t := Vector2i(x, y)
+				if t == hero or not game.is_explored(t) or not game.passable(t):
+					continue
+				var found: Dictionary = game.find_path(hero, t, true)
+				var path: Array = found["path"]
+				var green: Array = []
+				for i in range(path.size()):
+					if int(found["costs"][i]) <= mp:
+						green.append(path[i])
+				if green.is_empty() or not game.guards_on_path(hero, green, true).is_empty():
+					continue
+				walks += 1
+				if green.size() < path.size():
+					short += 1
+				var prev := hero
+				for p in green:
+					var r: String = game.step_to(p, game.step_cost(prev, p))
+					if r == "guard" and not game.guard_near(p).get("id", "") in seen:
+						break
+					if r != "moved" and stops.size() < 6:
+						stops.append("%s: %s at %s" % [t, r, p])
+					if r != "moved":
+						break
+					prev = p
+				game.state = saved.duplicate(true)
+				game._state_replaced()
+		eq(stops, [], "%s: green steps where the walk stops" % name)
+	check(walks > 100, "many routes are walked (%d)" % walks)
+	check(short > 0, "some routes need another day, so red steps are left out (%d)" % short)
+
 ## A tap during the short pause after the change of day gives no order.
 func test_taps_wait_for_the_pause_to_end() -> void:
 	var mv := _view()

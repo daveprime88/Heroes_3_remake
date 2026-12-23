@@ -221,6 +221,39 @@ static func first_pick_card(_state: Dictionary, w: float) -> PanelContainer:
 	card.name = "FirstPick"
 	return card
 
+## A level-up that the hero has earned and not chosen: how many wait, the
+## two choices of the first as pictures with their names, and Choose. A gold
+## edge marks it, as it marks a free swap.
+static func waiting_card(state: Dictionary, count: int, w: float, on_choose: Callable) -> PanelContainer:
+	var lvl: int = state["hero"]["picks"].size() + 2
+	var offers := Progression.offers(state, lvl)
+	var col := UI.vbox(6)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(words("A level-up waits" if count == 1 else "%d level-ups wait" % count, 20, UI.GOLD, 120))
+	var pics := UI.hbox(10)
+	for i in range(offers.size()):
+		var pic := UpgradeCard.picture(offers[i], 44)
+		if pic != null:
+			pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			pics.add_child(pic)
+		if i == 0:
+			var o := UI.label("or", 17, UI.DIM)
+			o.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			pics.add_child(o)
+	col.add_child(pics)
+	var names := []
+	for k in offers:
+		names.append(Progression.UPGRADES[k]["name"])
+	col.add_child(words("Level %d: %s." % [lvl, " or ".join(names)], 16, UI.INK, 120))
+	var row := UI.hbox(12)
+	row.add_child(col)
+	var b := UI.button("Choose", on_choose, 130)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(b)
+	var card := card_panel(row, w, true)
+	card.name = "WaitingPick"
+	return card
+
 ## What a choice gives, as on the level-up card: the number in large type
 ## and what it counts below it.
 static func figure_box(f: Dictionary) -> Control:

@@ -2165,7 +2165,10 @@ func _fill_hero(v: VBoxContainer) -> void:
 	v.add_child(_spell_row())
 	v.add_child(_caption("Level-up choices · swaps are free"))
 	var picks: Array = h["picks"]
-	if picks.is_empty():
+	var waiting := Progression.pending_levels(st)
+	if waiting > 0:
+		v.add_child(HeroCards.waiting_card(st, waiting, full, open_waiting))
+	elif picks.is_empty():
 		v.add_child(HeroCards.first_pick_card(st, full))
 	var pairs := picks.size() - picks.size() % 2
 	if pairs > 0:
@@ -2456,6 +2459,52 @@ func open_pick(index: int) -> void:
 	_dialog.name = "PickLook"
 	_dialog.set_meta("look", "PickLook")
 	add_child(_dialog)
+
+## The level-up that waits, as the level-up on the map shows it: both
+## choices as cards with Choose. The look opens under the finger that tapped
+## Choose, so its buttons take a tap only after BUILD_REPEAT_MS.
+func open_waiting() -> void:
+	_close_dialog()
+	var st: Dictionary = Game.state
+	if Progression.pending_levels(st) <= 0:
+		return
+	var lvl: int = st["hero"]["picks"].size() + 2
+	var opened := Time.get_ticks_msec()
+	var col := UI.vbox(12)
+	col.add_child(UI.heading("Level %d choice" % lvl, 28))
+	col.add_child(_text("Choose one. You can swap it later, for free.", 18, UI.DIM, 400))
+	var row := UI.hbox(16)
+	for k in Progression.offers(st, lvl):
+		var key: String = k
+		row.add_child(HeroLevelCard.build(st, key, func():
+			if Time.get_ticks_msec() - opened < BUILD_REPEAT_MS:
+				return
+			_close_dialog()
+			choose_waiting(key)))
+	col.add_child(row)
+	var later := UI.button("Later", _dismiss, 140)
+	later.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(later)
+	for b in col.find_children("*", "Button", true, false):
+		b.disabled = true
+		# The connection ends by itself if the look closes first.
+		get_tree().create_timer(BUILD_REPEAT_MS / 1000.0).timeout.connect(b.set.bind("disabled", false))
+	_dialog = UI.overlay(UI.panel(col), 0.55)
+	_dialog.name = "WaitLook"
+	_dialog.set_meta("look", "WaitLook")
+	add_child(_dialog)
+
+## Takes `key` for the level-up that waits, saves, and shows its new card.
+func choose_waiting(key: String) -> void:
+	var index: int = Game.state["hero"]["picks"].size()
+	if Progression.choose(Game.state, key):
+		Game.save()
+		Game.changed.emit()
+	_refresh()
+	if page == "hero" and _scroll != null:
+		var card := _scroll.find_child("Pick_%d" % index, true, false) as Control
+		if card != null:
+			_reveal(card)
 
 ## A choice card under a small caption that says whose it is.
 func _pick_side(caption: String, card: Control, color: Color, node_name: String) -> Control:

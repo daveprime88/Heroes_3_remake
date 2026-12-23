@@ -897,6 +897,49 @@ func test_hero_card_shows_who_travels_with_her() -> void:
 	check(_all_text(ts._dialog).contains(load("res://ui/hero_sheet.gd").COMPANIONS["bram"]), "the look says what Bram does")
 	_close()
 
+## A level-up that she earned and did not choose waits on the page as a gold
+## card with both choices, in place of the quiet card. Choose opens both as
+## level-up cards. Their buttons wait before they take a tap, and a choice
+## shows as a choice card.
+func test_a_level_up_that_waits_can_be_chosen_in_town() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 300
+	eq(Progression.pending_levels(game.state), 3, "three level-ups wait")
+	var ts := _screen()
+	ts.show_page("hero")
+	check(ts._scroll.find_child("FirstPick", true, false) == null, "no quiet card")
+	var card: Control = ts._scroll.find_child("WaitingPick", true, false)
+	check(card != null, "the waiting card")
+	var offers := Progression.offers(game.state, 2)
+	var text := _all_text(card)
+	check(text.contains("Level 2: "), "the level: " + text)
+	for k in offers:
+		check(text.contains(Progression.UPGRADES[k]["name"]), "names %s: %s" % [k, text])
+	check(text.contains("3 level-ups wait"), "how many wait: " + text)
+	check(not _all_text(ts._scroll).contains("First choice"), "nothing says the first choice is still to come")
+	var choose := _exact(card, "Choose")
+	check(choose.size.y >= 56.0 or choose.custom_minimum_size.y >= 56.0, "Choose is a full touch target")
+	choose.pressed.emit()
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "WaitLook", "Choose opens the look")
+	var buttons := []
+	for b in ts._dialog.find_children("*", "Button", true, false):
+		if (b as Button).text == "Choose":
+			buttons.append(b)
+	eq(buttons.size(), 2, "both choices as cards")
+	check(buttons.all(func(b): return b.disabled), "the buttons wait at first")
+	buttons[1].pressed.emit()
+	eq(game.state["hero"]["picks"].size(), 0, "a tap that comes too soon chooses nothing")
+	await _wait_ms(700)
+	check(not buttons[1].disabled, "then they take a tap")
+	buttons[1].pressed.emit()
+	eq(game.state["hero"]["picks"].size(), 1, "chosen")
+	eq(game.state["hero"]["picks"][0]["pick"], offers[1], "the second choice")
+	check(ts._dialog == null, "the look closes")
+	check(ts._scroll.find_child("Pick_0", true, false) != null, "the choice shows as a card")
+	var next := _all_text(ts._scroll.find_child("WaitingPick", true, false))
+	check(next.contains("Level 3: ") and next.contains("2 level-ups wait"), "the next level waits: " + next)
+	_close()
+
 ## Each level-up choice is a card with its picture, its level, its name and
 ## what it gives as on the level-up card: the number before and after. Two
 ## cards share a row. An odd last card is as wide as the list.

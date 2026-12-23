@@ -416,6 +416,7 @@ func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_c
 	check(hint.ends_with(".") and hint.count(".") == 1 and not hint.contains(":"), "the hint is one plain sentence: " + hint)
 	check(hint.split(" ").size() <= 11, "the hint is short: " + hint)
 	check(hint.contains("the Free gain card"), "the hint names the card by its tag: " + hint)
+	eq(hint, "Swap the Free gain card to get more and lose nothing.", "the hint does not say gain twice")
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
 	var card: Control = ts._scroll.find_child("Pick_0", true, false)
 	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")

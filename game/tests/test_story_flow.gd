@@ -818,6 +818,35 @@ func test_a_long_panel_shows_its_scroll_bar() -> void:
 	check(bar.visible and bar.size.x >= 8, "the scroll bar is %.1f wide" % bar.size.x)
 	_kill()
 
+## How to play matches what the map and the town show. A picture of the route
+## arrows stands for the words about colours. It names the Auto-send switch
+## and the town, not a tab, says that moving away in battle is safe, and stays
+## within the 10 lines and 232 words that it had before.
+func test_how_to_play_matches_the_map_and_the_town() -> void:
+	var lines: Array = Main.HELP
+	var words := 0
+	for line in lines:
+		words += String(line).split(" ", false).size()
+	check(lines.size() <= 10 and words <= 232, "How to play has %d lines and %d words" % [lines.size(), words])
+	var all := "\n".join(lines)
+	for gone in ["dots", "outline", "under Troops", "open Troops", "open Steward"]:
+		check(not all.contains(gone), "How to play leaves out '%s'" % gone)
+	for kept in ["Auto-send", "in town", "Moving past or away from an enemy is safe", "Glimmer"]:
+		check(all.contains(kept), "How to play says '%s'" % kept)
+	_new_save("guardian", 5)
+	game.save()
+	await _continue_game()
+	main.show_help()
+	await _frames()
+	var pic: Node = main.get_child(-1).find_child("RoutePicture", true, false)
+	check(pic != null, "the route arrows are drawn")
+	if pic != null:
+		var words_in_pic := []
+		for l in pic.find_children("*", "Label", true, false):
+			words_in_pic.append(l.text)
+		eq(words_in_pic, ["Today", "Another day"], "the arrows carry one word each")
+	_kill()
+
 ## Two taps on Continue after a win arrive in one frame, as after a stalled
 ## frame on the phone. The map, the lantern moment and the lantern's victory
 ## scene open once, and the first tap at once shows that the map is on its way.

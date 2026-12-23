@@ -718,22 +718,32 @@ func show_menu() -> void:
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
 
+## How to play. The first row shows the route arrows as the map draws them,
+## so the line beside them needs no words about colours.
+const HELP := [
+	"Map: tap a place to see the way and when you arrive. Tap it again to walk. Drag to look around. End day to rest and collect income.",
+	"Guards attack when you step next to them. Before a fight you can still back away.",
+	"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
+	"Moving past or away from an enemy is safe. Only a melee attack draws a strike back, once per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
+	"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
+	"In town, spend gold on buildings and troops. At Saltmere or a signal post, send recruits to your hero.",
+	"Hester can do this for you: in town, turn on Auto-build, Auto-hire or Auto-send, and choose how much gold to keep.",
+	"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
+	"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",
+]
+
 func show_help() -> void:
 	var col := UI.vbox(10)
 	col.custom_minimum_size = Vector2(760, 0)
 	col.add_child(UI.heading("How to play", 30))
-	for line in [
-		"Map: tap a place to see the path and when you arrive. Tap the same place again to walk. Drag to look around.",
-		"Green dots are reachable today. Red dots need another day. End day to rest and collect income.",
-		"Guards attack when you step next to them. Before a fight you can still back away.",
-		"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
-		"Each melee attack draws one strike back per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
-		"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
-		"In Town, choose Buildings or Troops to spend gold. At Saltmere or a signal post, open Troops to send recruits to your hero.",
-		"To delegate, open Steward. Turn on building, hiring or both and choose how much gold to keep. Hester follows those orders each morning. Troop transfers have a separate switch under Troops.",
-		"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
-		"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",
-	]:
+	var first := UI.hbox(16)
+	first.add_child(_route_picture())
+	var map_line := UI.label(HELP[0], 18, UI.INK, true)
+	map_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_line.custom_minimum_size.x = 0
+	first.add_child(map_line)
+	col.add_child(first)
+	for line in HELP.slice(1):
 		col.add_child(UI.label("· " + line, 18, UI.INK, true))
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(780, 470)
@@ -746,6 +756,38 @@ func show_help() -> void:
 	h["ov"] = UI.overlay(UI.panel(outer))
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## A route as the map draws it: green arrows that the hero reaches today,
+## then red arrows and the goal for another day, each with one word.
+func _route_picture() -> Control:
+	var pic := UI.hbox(6)
+	pic.name = "RoutePicture"
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for part in [[3, UI.GREEN, "Today", false], [2, UI.RED, "Another day", true]]:
+		var n: int = part[0]
+		var col: Color = part[1]
+		var goal: bool = part[3]
+		var box := UI.vbox(2)
+		var strip := Control.new()
+		strip.custom_minimum_size = Vector2(34 * (n + (1 if goal else 0)), 36)
+		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strip.draw.connect(func():
+			for i in n + (1 if goal else 0):
+				var c := Vector2(17 + 34 * i, 18)
+				if goal and i == n:
+					strip.draw_arc(c, 12, 0, TAU, 24, col, 4.0, true)
+					strip.draw_line(c + Vector2(-6, -6), c + Vector2(6, 6), col, 3.0, true)
+					strip.draw_line(c + Vector2(6, -6), c + Vector2(-6, 6), col, 3.0, true)
+					continue
+				var arrow := PackedVector2Array([c + Vector2(14, 0), c + Vector2(-9, 12), c + Vector2(-3, 0), c + Vector2(-9, -12)])
+				strip.draw_colored_polygon(arrow, col)
+				strip.draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(0.05, 0.05, 0.03, 0.8), 2.0, true))
+		box.add_child(strip)
+		var word := UI.label(part[2], 15, col)
+		word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(word)
+		pic.add_child(box)
+	return pic
 
 func show_settings() -> void:
 	add_child(Settings.new())

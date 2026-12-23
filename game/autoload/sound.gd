@@ -3,9 +3,9 @@ extends Node
 ##
 ## Music loops in res://assets/audio/. Each ending plays its opening once
 ## before repeating the reprise at the offset stored in the Ogg import. The
-## map, the town and the battle ask music_for() for one of their three tracks.
-## A map or town track that comes back plays on from where it stopped, until
-## the title music plays again.
+## map, the town and the battle ask music_for() for one of their three tracks,
+## which it picks at random. A map or town track that comes back plays on from
+## where it stopped, until the title music plays again.
 ## Effects: step, pickup, turn, build, lantern, melee, arrow, spell, defend,
 ## victory, defeat, level, tap (.wav).
 ##
@@ -38,14 +38,12 @@ const TRACKS := {
 	"town": ["town", "town_2", "town_3"],
 	"battle": ["battle", "battle_2", "battle_3"],
 }
-# Battle music follows the battlefield. The meadow uses the glade's field.
-const BATTLE_TRACKS := {"shore": "battle", "glade": "battle_2", "meadow": "battle_2", "market": "battle_3"}
-# Map music follows the hero's area. Area 0 is Saltmere, the glade and the
-# market road. Area 1 is the mill country and the marsh. Area 2 is the tide
-# road and the harbour. The borders are map columns: the river (14), crossed
-# by the bridge and the marsh, and the cliffs (24), crossed by the tide road.
-# The hero leaves an area only on a tile AREA_MARGIN or more columns past a
-# border, so a step back and forth at a crossing keeps the track.
+# The map track changes when the hero enters a new area. Area 0 is Saltmere,
+# the glade and the market road. Area 1 is the mill country and the marsh.
+# Area 2 is the tide road and the harbour. The borders are map columns: the
+# river (14), crossed by the bridge and the marsh, and the cliffs (24), crossed
+# by the tide road. The hero leaves an area only on a tile AREA_MARGIN or more
+# columns past a border, so a step back and forth at a crossing keeps the track.
 const AREA_BORDERS := [14, 24]
 const AREA_MARGIN := 1
 # Effects and stings play at 0.8 times their amplitude (-1.94 dB), so they
@@ -134,6 +132,14 @@ var _cache := {}
 var _current := ""
 # The map area whose track played last, or -1 before the first map visit.
 var _map_area := -1
+# The track that music_for() picked last for each mode, by mode. The map entry
+# goes when the title music plays.
+var _picked := {}
+# A track that the next pick of a mode must return, by mode. Tests set it.
+var _next_pick := {}
+# The shuffle's own random source. The game rules and the battles never draw
+# from it, so a battle replays the same whatever music played.
+var _shuffle := RandomNumberGenerator.new()
 # Where each map and town track stopped, in seconds, by track name.
 var _resume_at := {}
 # Whether the file of each optional track exists, by track name.
@@ -144,6 +150,7 @@ var _released := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_shuffle.randomize()
 	_setup_buses()
 	# Three music players, so a third quick scene change still crossfades.
 	for i in range(3):
@@ -194,21 +201,34 @@ func _stream(name: String, ext: String) -> AudioStream:
 	_cache[path] = s
 	return s
 
-## Crossfades to the track of `mode` ("map", "town" or "battle") that fits the
-## game `state`. A battle passes its battlefield `terrain`. The track keeps
-## playing if it stays the same. A change of map area while a map track plays
-## takes AREA_FADE seconds.
-func music_for(mode: String, state: Dictionary, terrain := "") -> void:
+## Crossfades to a track of `mode` ("map", "town" or "battle") for the game
+## `state`. The town screen calls it once for each visit and the battle screen
+## once for each battle. Each call picks one of the mode's tracks at random,
+## never the one of the visit or the battle before. On the map, a new area
+## crossfades to one of the other two map tracks over AREA_FADE seconds. A
+## return to the map in the same area plays the same track on. The first map
+## visit of a game picks any of the three.
+func music_for(mode: String, state: Dictionary) -> void:
 	if _released or not is_node_ready():
 		return
-	var track := track_for(mode, state, terrain, _map_area)
-	if mode == "map":
-		var on_map := _first_of_mode(_current) == "map"
-		_map_area = TRACKS["map"].find(track)
-		if on_map:
-			_crossfade(track, AREA_FADE, AREA_FADE, true)
-			return
-	music(track)
+	if not TRACKS.has(mode):
+		music(mode)
+		return
+	if mode != "map":
+		_picked[mode] = _pick(mode, _picked.get(mode, ""))
+		music(_picked[mode])
+		return
+	var pos = state.get("hero", {}).get("pos", [World.START.x, World.START.y])
+	var area := map_area(int(pos[0]), _map_area)
+	var new_area := area != _map_area or not _picked.has("map")
+	_map_area = area
+	if new_area:
+		_picked["map"] = _pick("map", _picked.get("map", ""))
+	if _first_of_mode(_current) == "map":
+		if new_area:
+			_crossfade(_picked["map"], AREA_FADE, AREA_FADE, true)
+		return
+	music(_picked["map"])
 
 ## The map track for the hero's area after one step of a walk. It does nothing
 ## unless a map track plays, so a town screen that opens during a walk keeps
@@ -217,21 +237,30 @@ func map_step(state: Dictionary) -> void:
 	if _first_of_mode(_current) == "map":
 		music_for("map", state)
 
-## The track of `mode` for the game `state`. For the map, `last_area` is the
-## area whose track played last, or -1. For a battle, `terrain` names the field.
-static func track_for(mode: String, state: Dictionary, terrain := "", last_area := -1) -> String:
-	match mode:
-		"map":
-			var pos = state.get("hero", {}).get("pos", [World.START.x, World.START.y])
-			return TRACKS["map"][map_area(int(pos[0]), last_area)]
-		"town":
-			# Town music changes each day: town on day 1, town_2 on day 2,
-			# town_3 on day 3, then town again. A game lasts about seven days,
-			# so each track gets two or three of them.
-			return TRACKS["town"][posmod(int(state.get("day", 1)) - 1, TRACKS["town"].size())]
-		"battle":
-			return BATTLE_TRACKS.get(terrain, TRACKS["battle"][0])
-	return mode
+## Seeds the shuffle, so that a test gets the same picks on every run.
+func seed_shuffle(value: int) -> void:
+	_shuffle.seed = value
+
+## Makes the next pick of `mode` return `track`. Tests use it.
+func set_next_pick(mode: String, track: String) -> void:
+	_next_pick[mode] = track
+
+## A track of `mode` at random that sounds different from `last`. A track whose
+## file is missing counts as the first track of its mode, which plays instead.
+func _pick(mode: String, last: String) -> String:
+	if _next_pick.has(mode):
+		var track: String = _next_pick[mode]
+		_next_pick.erase(mode)
+		return track
+	var heard := _playable(last)
+	var options: Array[String] = []
+	for t in TRACKS[mode]:
+		var p := _playable(t)
+		if p != heard and not p in options:
+			options.append(p)
+	if options.is_empty():
+		return heard
+	return options[_shuffle.randi_range(0, options.size() - 1)]
 
 ## The map area of column `x`. A hero in `last` stays there until the tile is
 ## AREA_MARGIN columns past a border. With `last` at -1, a border column
@@ -271,8 +300,8 @@ func _playable(name: String) -> String:
 
 ## Crossfades to a music track. Calling it with the track already playing does
 ## nothing. A mode track whose file is missing plays the mode's first track.
-## A track outside the modes, such as the title, makes the next game start its
-## map and town tracks from their beginnings.
+## A track outside the modes, such as the title, makes the next game pick its
+## first map track afresh and start its map and town tracks from their beginnings.
 func music(name: String) -> void:
 	_crossfade(name, FADE_IN, FADE_OUT, false)
 
@@ -288,6 +317,7 @@ func _crossfade(name: String, fade_in: float, fade_out: float, equal_power: bool
 	_current = name
 	if _first_of_mode(name) == "":
 		_map_area = -1
+		_picked.erase("map")
 		_resume_at.clear()
 	# A new scene: stings that still ring bow out quickly. A walk into the
 	# next map area is no new scene.

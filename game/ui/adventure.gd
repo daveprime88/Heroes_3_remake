@@ -891,12 +891,18 @@ func _day_changed() -> void:
 
 # --- Journeys ----------------------------------------------------------------
 
-## The name of what stands at `cell`, as the map would describe it.
+## Names for the crossings that the map shows as their own ground.
+const CROSSINGS := {"m": "the marsh path", "b": "the river bridge", "w": "the tide road", "f": "the old market road"}
+
+## The name of what stands at `cell`, as the map would describe it. A
+## crossing is named by its ground.
 func _what_at(cell: Vector2i) -> String:
 	var o: Dictionary = Game.object_at(cell) if Game.is_explored(cell) else {}
 	if not o.is_empty():
 		return _lower(map.describe(o))
-	return "the place you chose" if Game.is_explored(cell) else "the fog"
+	if not Game.is_explored(cell):
+		return "the fog"
+	return CROSSINGS.get(World.tile(cell), "the place you chose")
 
 ## A journey into the fog takes the place's name once the place is in view.
 func _relabel() -> void:
@@ -940,7 +946,10 @@ func _update_action() -> void:
 			_action_text.text = "To %s. Arrival %s." % [journey["label"], when]
 			_action_btn.text = "Walk on"
 		else:
-			_action_text.text = "Out of moves. To %s: arrival %s." % [journey["label"], when]
+			# A step elsewhere may still fit, so "Out of moves" is only for a
+			# hero who cannot step anywhere. The hint line then counts the moves.
+			var head := "Out of moves. " if Game.out_of_moves() else ""
+			_action_text.text = "%sTo %s: arrival %s." % [head, journey["label"], when]
 			_action_btn.text = "Camp and walk on"
 		_action_btn.set_meta("kind", "journey")
 	else:
@@ -1057,8 +1066,8 @@ func walk_on() -> void:
 				_detour = true
 				journey["route"] = r["found"]
 				_show_route(r["found"])
-				var sched := Journey.schedule(r["found"]["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
-				_say(summary, "The way to %s changed. New arrival: %s. Tap Take the new way, or ✕ to stop." % [label, Journey.arrival_text(sched["days"], int(Game.state["day"]))])
+				# The journey box names the new arrival day.
+				_say(summary, "The way changed. Tap Take the new way, or ✕ to stop.")
 			else:
 				_busy = false
 				_detour = false
@@ -1119,6 +1128,10 @@ func _walk(path: Array, costs: Array, target: Dictionary) -> void:
 	await _start_walk(path, target, "")
 
 func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
+	# Yesterday's advice and arrival day go. The journey box shows the
+	# destination and the arrival day once.
+	_say(summary, "On the way.")
+	_update_action()
 	_end_day_armed = false
 	_joined = {}
 	_passing_text = ""
@@ -1249,17 +1262,22 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 	journey["expected"] = Journey.total(found)
 	_show_route(found)
 	var sched := Journey.schedule(found["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
-	var when := Journey.arrival_text(sched["days"], int(Game.state["day"]))
 	var seen := ""
 	if not spotted.is_empty():
 		seen = "You spot %s ahead. " % _lower(map.describe(World.object_by_id(spotted[0])))
+	# The journey box beside the map names the destination and the arrival
+	# day, so the hint line gives only what happened and what to tap.
 	if why == "tired":
-		_say(summary, "%sOut of moves for today. Arrival at %s %s. Tap Camp and walk on to rest here and go on." % [seen, journey["label"], when])
+		if Game.out_of_moves():
+			_say(summary, "%sOut of moves for today. Tap Camp and walk on to rest here and go on." % seen)
+		else:
+			var mp := int(Game.state["hero"]["mp"])
+			_say(summary, "%sThe next step costs %d moves, and you have %d. Tap Camp and walk on to continue." % [seen, int(found["costs"][0]), mp])
 	elif why == "detour":
 		var take := "Walk on to take it" if sched["today"] > 0 else "Camp and walk on to rest here and take it"
-		_say(summary, "%sThe way round is longer. Arrival at %s %s. Tap %s, or ✕ to stop." % [seen, journey["label"], when, take])
+		_say(summary, "%sThe way round is longer. Tap %s, or ✕ to stop." % [seen, take])
 	else:
-		_say(summary, "Something stands in the way. On a new way, arrival at %s %s." % [journey["label"], when])
+		_say(summary, "Something stands in the way. The map shows a new way.")
 	_refresh()
 
 ## Uses `obj` and returns what `Game.interact()` returned. An empty result

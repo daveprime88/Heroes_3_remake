@@ -1045,6 +1045,75 @@ func test_journey_names_the_place_after_the_fog_lifts() -> void:
 	check(not adv._info.text.contains("the fog") and not adv._action_text.text.contains("the fog"),
 		"the goal is in view, but the journey still says 'the fog': %s / %s" % [adv._info.text, adv._action_text.text])
 
+## A journey to a crossing names the crossing, not "the place you chose".
+func test_a_journey_to_a_crossing_names_it() -> void:
+	await _make("guardian", Vector2i(11, 4), func():
+		game.state["companion"] = "odile"
+		game.set_flag("moth")
+		game.state["hero"]["mp"] = 3)
+	var goal := Vector2i(15, 3)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(adv.journey.get("label", ""), "the marsh path", "the journey's name")
+	check(adv._action_text.text.contains("To the marsh path"), "the journey box names the marsh: " + adv._action_text.text)
+	game.set_flag("bridge_mended")
+	game.state["lanterns"] = 2
+	for cell in [Vector2i(14, 10), Vector2i(24, 10), Vector2i(6, 9)]:
+		game._reveal_around(cell)
+	eq(adv._what_at(Vector2i(14, 10)), "the river bridge", "the mended bridge")
+	eq(adv._what_at(Vector2i(24, 10)), "the tide road", "the tide road")
+	eq(adv._what_at(Vector2i(6, 9)), "the place you chose", "plain grass")
+
+## With 2 moves left, the next grass step costs 3 but a road step next to the
+## hero costs 2. The hint line counts the moves and asks the player to camp,
+## and nothing says "Out of moves". The hint line names neither the place nor
+## the day, because the journey box shows them. With no step left anywhere,
+## both say "Out of moves".
+func test_camp_to_continue_when_another_step_still_fits() -> void:
+	await _make("guardian", Vector2i(6, 9), func(): game.state["hero"]["mp"] = 2)
+	var goal := Vector2i(8, 6)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(game.hero_pos(), Vector2i(6, 9), "no grass step fits in 2 moves")
+	check(not game.out_of_moves(), "a road step still fits")
+	eq(adv._action_text.text, "To the place you chose: arrival tomorrow, day 2.", "the journey box")
+	eq(adv._action_btn.text, "Camp and walk on", "the journey button")
+	check(adv._info.text.begins_with("The next step costs 3 moves, and you have 2. Tap Camp and walk on to continue."), "the hint counts the moves: " + adv._info.text)
+	check(not adv._info.text.contains("Out of moves") and not adv._action_text.text.contains("Out of moves"), "no 'Out of moves' with a step left")
+	check(not adv._info.text.contains("tomorrow") and not adv._info.text.contains("place you chose"), "the hint does not repeat the journey box: " + adv._info.text)
+	game.state["hero"]["mp"] = 0
+	game.changed.emit()
+	check(adv._action_text.text.begins_with("Out of moves. To the place you chose"), "with no moves at all: " + adv._action_text.text)
+	# A walk that uses up every move says so.
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 10)
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(13, 10), true)
+	await adv._walk(found["path"], found["costs"], {})
+	check(game.out_of_moves(), "no step fits")
+	check(adv._info.text.begins_with("Out of moves for today. Tap Camp and walk on"), "the hint: " + adv._info.text)
+
+## When the walk starts, yesterday's advice and arrival day leave the hint
+## line, and the day's news stays. The journey box shows the destination and
+## the arrival day for the walk under way.
+func test_walking_clears_yesterdays_travel_hint() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 10)
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(13, 10), true)
+	await adv._walk(found["path"], found["costs"], {})
+	check(adv._info.text.contains("Tap Camp and walk on"), "yesterday's advice: " + adv._info.text)
+	adv.walk_step_time = 0.03
+	adv.walk_on()
+	await _frames(1)
+	check(adv.map.walking, "the walk is under way")
+	check(adv._info.text.begins_with("On the way.\nDay 2"), "the hint while walking: " + adv._info.text)
+	check(adv._action.visible, "the journey box shows")
+	eq(adv._action_text.text, "To the place you chose. Arrival today.", "the journey box while walking")
+	var guard := 0
+	while adv.map.walking and guard < 300:
+		await _frames(1)
+		guard += 1
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk arrived")
+
 ## While a journey is kept, the journey button shows only while the map shows
 ## the journey's way. Goal draws the way to another place and hides it. A tap
 ## on the journey's place shows its way and the button again.

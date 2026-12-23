@@ -2271,28 +2271,73 @@ func _companion_row(comps: Array) -> Control:
 		flow.add_child(row)
 	return flow
 
-## The hero's spells as pictures with their names and mana costs. A tap on
-## one opens the spellbook at that spell. The Spellbook button above the row
-## opens it as it is, with the spells she can still learn.
+## The hero's spells as cards, laid out as the built buildings are: three to
+## a row, a single one left over as a low card as wide as the list, and two
+## left over sharing a row. Each card has the spell's painting, its name, and
+## its mana cost under the painting. A tap on one opens the spellbook at that
+## spell. The Spellbook button above the cards opens it as it is, with the
+## spells she can still learn.
 func _spell_row() -> Control:
-	var flow := HFlowContainer.new()
-	flow.name = "Spells"
-	flow.add_theme_constant_override("h_separation", 10)
-	flow.add_theme_constant_override("v_separation", 8)
-	for sp in Game.stats()["spells"]:
-		var key: String = sp
-		var cell := UI.vbox(2)
-		cell.name = "Spell_" + key
-		var pic := HeroPicture.new("spell:" + key, 118, 70)
-		pic.corner = "%d mana" % int(Creatures.SPELLS[key]["cost"])
-		pic.tapped.connect(func(_k): _open_spellbook(key))
-		cell.add_child(pic)
-		var n := UI.label(Creatures.SPELLS[key]["name"], 16, UI.BLUE)
-		n.autowrap_mode = TextServer.AUTOWRAP_OFF
-		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cell.add_child(n)
-		flow.add_child(cell)
-	return flow
+	var box := UI.vbox(10)
+	box.name = "Spells"
+	var keys: Array = Game.stats()["spells"]
+	var full := 2.0 * _card_width() + 10.0
+	var threes := keys.size() - keys.size() % 3
+	if threes > 0:
+		var grid := _grid(3)
+		for k in keys.slice(0, threes):
+			grid.add_child(_spell_card(k, floorf((full - 20.0) / 3.0)))
+		box.add_child(grid)
+	var rest := keys.slice(threes)
+	if rest.size() == 2:
+		var grid := _grid(2)
+		for k in rest:
+			grid.add_child(_spell_card(k, floorf((full - 10.0) / 2.0)))
+		box.add_child(grid)
+	elif rest.size() == 1:
+		box.add_child(_spell_card(rest[0], full, true))
+	return box
+
+## One spell as a card. `wide` puts the painting on the left, a third of the
+## card, with the name, the mana cost and one short line beside it.
+func _spell_card(key: String, w: float, wide := false) -> PanelContainer:
+	var open := func(): _open_spellbook(key)
+	var pw := floorf((w - 20.0) / 3.0) if wide else w - 20.0
+	# Every painting has at least the height of one in a row of three. A wider
+	# one grows taller, so that the box is never wider than the painting's own
+	# shape and the painting is trimmed, never stretched.
+	var third := floorf((2.0 * _card_width() + 10.0 - 20.0) / 3.0) - 20.0
+	var pic := HeroPicture.new("spell:" + key, pw, maxf(roundf(third / 1.9), ceilf(pw / 2.2)))
+	pic.name = "SpellPicture"
+	pic.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
+	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	pic.tapped.connect(func(_k): open.call())
+	var words := UI.vbox(2)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var n := UI.label(Creatures.SPELLS[key]["name"], 18, UI.GOLD)
+	UI.make_wrapping(n, 60)
+	n.name = "Name"
+	words.add_child(n)
+	var mana := UI.hbox(5)
+	mana.name = "Mana"
+	mana.add_child(HeroCards.icon("mana", 22))
+	var cost := UI.label("%d mana" % int(Creatures.SPELLS[key]["cost"]), 17, UI.BLUE)
+	cost.autowrap_mode = TextServer.AUTOWRAP_OFF
+	mana.add_child(cost)
+	words.add_child(mana)
+	var body: BoxContainer
+	if wide:
+		var line: String = HeroCards.PICK_LINES.get("spell:" + key, String(Creatures.SPELLS[key]["text"]).get_slice(". ", 0).trim_suffix(".") + ".")
+		words.add_child(_text(line, 16, UI.DIM, 100))
+		body = UI.hbox(12)
+	else:
+		body = UI.vbox(6)
+	body.add_child(pic)
+	body.add_child(words)
+	var card := HeroCards.card_panel(body, w)
+	card.name = "Spell_" + key
+	_tappable(card, open)
+	return card
 
 ## A level-up choice: its picture with the level, its name, what it gives as
 ## a large figure, one short line, and Swap. A tap on the card opens both

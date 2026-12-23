@@ -1024,17 +1024,15 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	ts.show_page("hero")
 	var row: Control = ts._scroll.find_child("Spells", true, false)
 	var shown := []
-	for c in row.get_children():
-		if c.name.begins_with("Spell_"):
-			shown.append(String(c.name).substr(6))
-	eq(shown, game.stats()["spells"], "one tile for each known spell")
+	for c in row.find_children("Spell_*", "PanelContainer", true, false):
+		shown.append(String(c.name).substr(6))
+	eq(shown, game.stats()["spells"], "one card for each known spell")
 	var saved: String = game.snapshot()
 	var sound := game.get_node("/root/Sound")
 	var reduced: bool = sound.reduced_motion
 	for still in [false, true]:
 		sound.reduced_motion = still
-		var pic: Control = row.find_child("Spell_starfall", true, false).get_child(0)
-		eq(pic.corner, "%d mana" % int(Creatures.SPELLS["starfall"]["cost"]), "the mana cost on the picture")
+		var pic: Control = row.find_child("Spell_starfall", true, false).find_child("SpellPicture", true, false)
 		pic.tapped.emit(pic.key)
 		var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
 		check(book != null, "a tap opens the spellbook")
@@ -1049,6 +1047,43 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	sound.reduced_motion = reduced
 	eq(game.snapshot(), saved, "browsing changes nothing")
 	_close()
+
+## The spell cards are as wide as the building cards, three to a row and the
+## rest sharing a row, with no gap in any row at every size. The mana cost
+## sits under the painting with a drop, never on it.
+func test_spell_cards_are_large_and_keep_the_painting_clear() -> void:
+	for w in [1280, 1560, 1600]:
+		for setup in ["wren_high", "thea_high", "wren_1"]:
+			match setup:
+				"wren_1": _fresh()
+				"wren_high": _wren_high()
+				"thea_high": _thea_high()
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("hero")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var at := "%d %s" % [w, setup]
+			var row: Control = ts._scroll.find_child("Spells", true, false)
+			var list: Rect2 = row.get_global_rect()
+			var cards := row.find_children("Spell_*", "PanelContainer", true, false)
+			eq(cards.size(), game.stats()["spells"].size(), "%s: a card for each spell" % at)
+			var lines := {}
+			for c in cards:
+				var r: Rect2 = c.get_global_rect()
+				lines[int(r.position.y)] = lines.get(int(r.position.y), 0.0) + r.size.x
+				var pic: Control = c.find_child("SpellPicture", true, false)
+				# The tiles they replace were 118 by 70.
+				check(pic.size.x >= 140.0 and pic.size.y >= 74.0, "%s: %s's painting is %s" % [at, c.name, str(pic.size)])
+				eq(pic.corner, "", "%s: %s: nothing on the painting" % [at, c.name])
+				# The painting is 764 by 336. A box any wider would stretch its edges.
+				check(pic.size.x / pic.size.y <= 764.0 / 336.0, "%s: %s's box keeps the painting's shape: %s" % [at, c.name, str(pic.size)])
+				var mana: Control = c.find_child("Mana", true, false)
+				var key := String(c.name).substr(6)
+				check(_all_text(mana).contains("%d mana" % int(Creatures.SPELLS[key]["cost"])), "%s: %s's mana cost" % [at, key])
+				check(not mana.get_global_rect().intersects(pic.get_global_rect()), "%s: %s's cost is off the painting" % [at, key])
+			for y in lines:
+				check(lines[y] >= list.size.x - 30.0, "%s: the row at %d is full: %d of %d" % [at, y, int(lines[y]), int(list.size.x)])
+			_close()
 
 ## Equipment shows what it adds as icons with numbers from the rules.
 func test_equipment_shows_what_it_adds() -> void:

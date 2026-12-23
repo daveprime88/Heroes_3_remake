@@ -243,6 +243,29 @@ func test_the_troops_tab_counts_troops_to_send() -> void:
 	eq(tab.call(_screen()), "Troops", "away from the town")
 	_close()
 
+## With Keep in town at a quarter or a half, each picture in Saltmere marks
+## with a house how many of its troops would stay, and the army marks how
+## many would join, so the player never subtracts. The numbers come from the
+## rules, and with Keep in town at None no picture has a house.
+func test_the_send_card_shows_who_stays() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 3}
+	game.state["town"]["keep"] = "half"
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var marks := func() -> Dictionary:
+		var out := {}
+		for tile in _tiles(ts._scroll.find_child("Garrison", true, false)):
+			out[tile.type_key] = [tile.count, tile.keep]
+		return out
+	var sim: Dictionary = game.state.duplicate(true)
+	var moved := Town.call_reinforcements(sim)
+	eq(marks.call(), {"quay_guard": [8, 8 - int(moved["quay_guard"])], "briar_scout": [3, 3 - int(moved["briar_scout"])]}, "half: the houses")
+	eq(marks.call(), {"quay_guard": [8, 4], "briar_scout": [3, 2]}, "half: four guards and two scouts stay")
+	_exact(ts, "None").pressed.emit()
+	eq(marks.call(), {"quay_guard": [8, 0], "briar_scout": [3, 0]}, "none: nobody stays")
+	_close()
+
 ## The hero page says what a swap would change before the player commits:
 ## Swap on a choice card opens both choices of that level, and the look says
 ## what the swap changes. The swap is free and immediate.

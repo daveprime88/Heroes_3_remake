@@ -1651,9 +1651,10 @@ func _troops_reserve_badge() -> Control:
 	return chip
 
 ## Troops as pictures with counts. `badges` puts a green note such as "+3" on
-## a kind. A kind in `badges` but not in `counts` shows as a new picture. A tap
-## on a picture opens its strengths.
-func _troops_tiles(counts: Dictionary, px: float, badges := {}) -> HFlowContainer:
+## a kind. A kind in `badges` but not in `counts` shows as a new picture.
+## `keeps` puts a house with the number that stays in the town on a kind. A
+## tap on a picture opens its strengths.
+func _troops_tiles(counts: Dictionary, px: float, badges := {}, keeps := {}) -> HFlowContainer:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
@@ -1669,20 +1670,22 @@ func _troops_tiles(counts: Dictionary, px: float, badges := {}) -> HFlowContaine
 			tile.band_text = "new"
 		if badges.has(t):
 			tile.badge = "+%d" % int(badges[t])
+		tile.keep = int(keeps.get(t, 0))
 		var look_closer := _troops_tap(func(): open_unit(t, n if n > 0 else -1))
 		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	return flow
 
 ## The wide card that sends troops to the hero: the troops in Saltmere on
-## the left and the hero's army on the right, where a green "+6" marks the
-## troops that would join. Under them sit the Keep in town share, the Send
+## the left, where a house and a number mark the troops that would stay, and
+## the hero's army on the right, where a green "+6" marks the troops that
+## would join. Under them sit the Keep in town share, the Send
 ## button with Auto-send, and one short line that says why nobody can leave,
 ## who was just hired, or what Auto-send does.
 func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow: bool) -> PanelContainer:
 	var col := UI.vbox(10)
 	var rows := UI.hbox(8)
-	var here := _troops_row(_caption("In Saltmere"), _troops_present(town["garrison"]), "Garrison", _last_hire)
+	var here := _troops_row(_caption("In Saltmere"), _troops_present(town["garrison"]), "Garrison", _last_hire, _send_preview()["stays"])
 	here.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(here)
 	var arrow := TownIcon.new("send", 30)
@@ -1709,7 +1712,7 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	return card
 
 ## A caption over troops as pictures with counts, or "Nobody".
-func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges := {}) -> Control:
+func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges := {}, keeps := {}) -> Control:
 	var box := UI.vbox(4)
 	box.add_child(caption)
 	if counts.is_empty():
@@ -1719,7 +1722,7 @@ func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges
 		for t in badges:
 			if counts.has(t):
 				given[t] = badges[t]
-		var row := _troops_tiles(counts, 64, given)
+		var row := _troops_tiles(counts, 64, given, keeps)
 		row.name = node_name
 		box.add_child(row)
 	return box

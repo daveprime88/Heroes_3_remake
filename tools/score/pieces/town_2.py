@@ -145,8 +145,9 @@ def build() -> Piece:
     vln.add(at(MARKET_1, 37, B)).add(at(MARKET_2, 45, B))
     vln.add(at("D5:1 F5:1 D5:1 | E5:1 C5:1 Bb4:1", 55, B)).add(at(CODA_TUNE, 57, B))
 
-    vln2 = violins2(lp=6000, dyn=[(0, .34), (beat(5), .2), (beat(13), .34), (beat(21), .26), (beat(29), .36),
-                         (beat(37), .44), (beat(45), .46), (beat(52), .4), (beat(57), .36), (beat(60), .28)])
+    vln2 = violins2(lp=6000, dyn=[(0, .36), (beat(4), .3), (beat(5), .2), (beat(13), .34),
+                                 (beat(21), .26), (beat(29), .36), (beat(37), .44), (beat(45), .46),
+                                 (beat(52), .4), (beat(57), .36), (beat(60), .28), (beat(61), .36)])
     # Bars 1-4: a slow shadow of the flutter, A B A G, over the waltz. Its A
     # starts on the last beat of bar 60 and is held across the loop point.
     vln2.add(at("r:3 | B4:3 | A4:3 | G4:2 r:1", 1, B, vel=78))
@@ -195,7 +196,7 @@ def build() -> Piece:
     pz.add(market_waltz(c1 + c2 + coda, 37, 60, pitch("A3"), pitch("F4"), bass=(pitch("C2"), pitch("B2"))))
 
     wz = Part("waltz", 48, pan=0.2, gain_db=16, reverb=0.32, vel=(35, 80), hp=150,
-              dyn=[(0, .36), (beat(5), .4), (beat(21), .36), (beat(29), .4), (beat(37), .46),
+              dyn=[(0, .47), (beat(4) + 2, .51), (beat(5), .4), (beat(21), .36), (beat(29), .4), (beat(37), .46),
                    (beat(53), .4), (beat(60), .36)])
     wz.add(market_waltz(intro + a1 + a2, 1, 20, pitch("A3"), pitch("F4")))
     wz.add(market_waltz(b1 + b2, 21, 36, pitch("Bb4"), pitch("F5")))

@@ -2423,3 +2423,118 @@ func test_a_long_troop_call_counts_what_does_not_fit() -> void:
 	check(named == 4 or text.contains("%d more kind" % (4 - named)), "every kind is named or counted: " + text)
 	check(named < 4, "at 1280 wide, four large groups do not all fit, so the test checks the count: " + text)
 	eq(adv.call_text("Saltmere", {"quay_guard": 8}), "New troops at Saltmere: 8 Quay Guards.", "a short call is whole")
+
+# --- The morning report after the app was away (playtest F08) ----------------
+
+## Sets up a night that brings a new week, a building, hires and the salt
+## mine, so the morning report has every kind of entry.
+func _busy_night() -> void:
+	game.state["hero"]["mp"] = 0
+	game.state["day"] = 7
+	game.state["town"]["last_day"] = 7
+	game.state["mines"] = 1
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["auto_recruit"] = true
+
+## Home during the morning report: the change of day stands still while the
+## app is away, even when the first frame back reports the whole time away.
+## Back in the app, the report shows in full and holds for HOLD and
+## RETURN_HOLD seconds, and a tap at once does not end it.
+func test_the_morning_report_waits_while_the_app_is_away() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _make("guardian", World.START, _busy_night)
+		adv.day_change_scale = 1.0
+		adv._end_day()
+		var dc: Control = adv._day_change
+		if dc == null:
+			check(false, "the change of day shows")
+			continue
+		dc.set_process(false)
+		# Leave late, when the report has begun to fade.
+		while not dc.is_over() and dc.progress() < 0.85:
+			dc.advance(0.02)
+		check(not dc.is_over(), "reduced=%s: the change still shows when the app leaves" % reduced)
+		dc.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		dc._process(30.0)
+		check(not dc.is_over(), "reduced=%s: the change stands still while the app is away" % reduced)
+		dc.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		dc._process(30.0)
+		check(not dc.is_over(), "reduced=%s: the first frame back does not end the change" % reduced)
+		check(dc.report_alpha() >= 0.99, "reduced=%s: the report shows in full again: %.2f" % [reduced, dc.report_alpha()])
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = true
+		dc._gui_input(press)
+		check(not dc.is_over(), "reduced=%s: a tap at once does not end the report" % reduced)
+		var readable := 0.0
+		while not dc.is_over():
+			dc.advance(0.02)
+			if not dc.is_over() and dc.report_alpha() >= 0.9:
+				readable += 0.02
+		check(readable >= DayChange.HOLD + DayChange.RETURN_HOLD - 0.1,
+			"reduced=%s: the report holds for %.2f s after the return" % [reduced, readable])
+	Sound.reduced_motion = was
+
+## A stop of the app during the morning report: the save holds the day of
+## the report, and the next adventure screen shows the same report again from
+## the town's news. Once it ends, the save forgets it, and the screen after
+## that shows no report.
+func test_continue_shows_the_morning_report_again_after_a_stop() -> void:
+	await _make("guardian", World.START, _busy_night)
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var dc: Control = adv._day_change
+	if dc == null:
+		check(false, "the change of day shows")
+		return
+	dc.set_process(false)
+	eq(game.state.get(adv.REPORT_KEY, 0), 8, "the save holds the day of the report")
+	var shown: Array = dc.entries.duplicate(true)
+	check(shown.any(func(e): return e["kind"] == "built") and shown.any(func(e): return e["kind"] == "hired")
+		and shown.any(func(e): return e["kind"] == "spent"), "the night built, hired and spent: %s" % [shown])
+	# The app stops: the screen goes, and the saved game comes back.
+	var saved: String = game.snapshot()
+	for c in holder.get_children():
+		c.free()
+	game.restore_snapshot(saved)
+	adv = Adventure.new()
+	adv.walk_step_time = 0.0
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(adv.day_changing(), "the report shows again")
+	if adv.day_changing():
+		eq(adv._day_change.day, 8, "the report of day 8")
+		eq(adv._day_change.entries, shown, "the same report")
+		check(adv._day_change.week_begins, "the new week is named again")
+		adv._day_change.finish()
+	await _frames(1)
+	check(not game.state.has(adv.REPORT_KEY), "the save forgets the report once it ends")
+	for c in holder.get_children():
+		c.free()
+	adv = Adventure.new()
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(not adv.day_changing(), "the next screen shows no report")
+
+## A save without the report key, as from an older version, shows no report.
+## Neither does a save whose story or level-up comes first after Continue.
+func test_no_old_morning_report_without_the_key_or_under_a_story() -> void:
+	for c in [["no key", func(): pass], ["a story", func():
+			game.state[Adventure.REPORT_KEY] = int(game.state["day"])
+			game.state["pending_story"] = "bram"]]:
+		await _make("guardian", World.START, func():
+			game.state["day"] = 8
+			game.state["town"]["news"] = ["Day 8: +500 gold.", "Hester hired 4 Quay Guards for the garrison."]
+			c[1].call())
+		for ch in holder.get_children():
+			ch.free()
+		adv = Adventure.new()
+		adv.day_change_scale = 1.0
+		holder.add_child(adv)
+		await _frames(3)
+		check(not adv.day_changing(), "%s: no report" % c[0])
+		check(not game.state.has(Adventure.REPORT_KEY), "%s: the save holds no report day" % c[0])

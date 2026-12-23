@@ -46,6 +46,10 @@ const CANDLE_NOTICE := 2
 ## ends, in milliseconds. `_tap_shield` takes them meanwhile.
 const TAP_GRACE_MS := 350
 var _tap_shield: Control
+## The save key for the day whose morning report shows now. The change of
+## day sets it, and its end removes it. A save without it, as from an older
+## version, has no report waiting.
+const REPORT_KEY := "report_day"
 ## The lanterns that the map showed lit when the sidebar last refreshed.
 var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
@@ -231,6 +235,7 @@ func _ready() -> void:
 	Game.changed.connect(_refresh)
 	_refresh()
 	Sound.music_for("map", Game.state)
+	_replay_morning.call_deferred()
 
 ## Smaller margins than the shared panel, so the sidebar keeps its room for
 ## the minimap and the army.
@@ -994,6 +999,9 @@ func _rest(short: bool = false) -> String:
 	if day_change_scale > 0.0:
 		_moves_shown = mp_before
 		_night = true
+		# The save that ends the day records that its report waits to be seen,
+		# so Continue after a stop during the report shows it again.
+		Game.state[REPORT_KEY] = int(Game.state["day"]) + 1
 	else:
 		# Without the change of day, the day's gold comes from Saltmere.
 		_gold_from = _screen_at(World.TOWN)
@@ -1066,6 +1074,9 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
+	if Game.state.has(REPORT_KEY):
+		Game.state.erase(REPORT_KEY)
+		Game.save()
 	# A double tap that skips the night must not walk with its second tap, or
 	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
@@ -1088,6 +1099,31 @@ func _shield_taps() -> void:
 	timer.timeout.connect(_tap_shield.queue_free)
 	_tap_shield.add_child(timer)
 	add_child(_tap_shield)
+
+## After a stop of the app during a morning report, Continue shows that
+## report again. It waits a frame, so that a story, a level-up or a notice
+## that Continue opens over the map comes first, and then it shows nothing.
+func _replay_morning() -> void:
+	if Game.state.is_empty() or not is_inside_tree():
+		return
+	var day = Game.state.get(REPORT_KEY, 0)
+	if not (day is int or day is float) or int(day) != int(Game.state["day"]):
+		return
+	await get_tree().process_frame
+	if not is_inside_tree() or Game.state.get(REPORT_KEY, 0) != day:
+		return
+	var calm: bool = String(Game.state.get("pending_story", "")) == "" and Game.state["ending"] == "" \
+		and Game.state.get("battle", {}).is_empty() and not _overlay_open()
+	var report := DayChange.last_morning(Game.state)
+	if not calm or report.is_empty() or day_changing() or day_change_scale <= 0.0:
+		Game.state.erase(REPORT_KEY)
+		Game.save()
+		return
+	var dc: Control = DayChange.new()
+	dc.setup(int(Game.state["day"]), report, (int(Game.state["day"]) - 1) % 7 == 0, false, Sound.reduced_motion, day_change_scale)
+	dc.finished.connect(_on_day_changed)
+	_day_change = dc
+	add_child(dc)
 
 ## Returns once the change of day has ended, or at once when none shows.
 func _day_changed() -> void:

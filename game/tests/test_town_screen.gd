@@ -413,8 +413,8 @@ func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_c
 	check(text.contains(HeroCards.FREE_HINT), "the page points out the upgrade")
 	var hint: String = HeroCards.FREE_HINT
 	check(hint.ends_with(".") and hint.count(".") == 1 and not hint.contains(":"), "the hint is one plain sentence: " + hint)
-	check(hint.split(" ").size() <= 10, "the hint is short: " + hint)
-	check(hint.contains("gold"), "the hint names the gold edge the card has")
+	check(hint.split(" ").size() <= 11, "the hint is short: " + hint)
+	check(hint.contains("the Free gain card"), "the hint names the card by its tag: " + hint)
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
 	var card: Control = ts._scroll.find_child("Pick_0", true, false)
 	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")

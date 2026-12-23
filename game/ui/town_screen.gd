@@ -2364,7 +2364,7 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	pic.name = "PickPicture"
 	pic.ribbon = "Level %d" % int(p["level"])
 	if free:
-		pic.tag = "Free gain"
+		pic.tag = HeroCards.FREE_TAG
 	pic.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	pic.tapped.connect(func(_k): open_pick(index))

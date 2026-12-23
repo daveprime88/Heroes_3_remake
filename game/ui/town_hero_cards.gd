@@ -11,8 +11,10 @@ const MapArt := preload("res://ui/map/sprites.gd")
 
 ## The one hint line of the page.
 const HINT := "Tap a picture to look closer."
-## The hint line when a swap gains something and loses nothing.
-const FREE_HINT := "Swap a gold card to gain more and lose nothing."
+## The hint line when a swap gains something and loses nothing. It names the
+## card by the tag that its picture carries.
+const FREE_TAG := "Free gain"
+const FREE_HINT := "Swap the %s card to gain more and lose nothing." % FREE_TAG
 
 ## Each hero strength: the stat in `Progression.stats()`, the icon, the word
 ## under the number and what one point does, for the closer look.

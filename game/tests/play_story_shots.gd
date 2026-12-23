@@ -166,6 +166,9 @@ func _run() -> void:
 			if b.text.begins_with("Begin as Wren"):
 				b.pressed.emit()
 				break
+		# The map builds two frames after the press, so the frame drawn
+		# between shows Setting out.
+		await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		width = int(get_viewport().get_visible_rect().size.x)
 		get_viewport().get_texture().get_image().save_png("%s/%d_51_hero_setting_out.png" % [out, width])

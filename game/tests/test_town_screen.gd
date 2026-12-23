@@ -2214,6 +2214,34 @@ func test_a_needs_picture_rings_the_needed_building() -> void:
 	eq(ts.vista.focus_key, "briar", "the Briar Range is ringed in Saltmere")
 	_close()
 
+## On a locked troop card, "Needs the" and the dwelling's name stay on one
+## line at each landscape size, in the words of the Buildings tab. The row
+## stays inside its card and keeps a picture of the dwelling.
+func test_each_needs_line_fits_one_line_at_every_width() -> void:
+	var want := {"briar_scout": "Needs the Briar Range", "hillrunner": "Needs the Hill Stables", "bell_warden": "Needs the Bell Tower"}
+	for w in [1600, 1560, 1280]:
+		_fresh(1500)
+		for b in ["briar", "stables", "belltower"]:
+			game.state["town"]["built"].erase(b)
+		var ts := _screen(true, false, w)
+		ts.show_page("troops")
+		for i in range(3):
+			await game.get_tree().process_frame
+		for t in want:
+			var card: Control = _troop_card_of(ts, t)
+			var row: Control = card.find_child("Needs", true, false) if card != null else null
+			check(row != null, "%d: %s has a Needs row" % [w, t])
+			if row == null:
+				continue
+			var words: Array = row.find_children("*", "Label", true, false).filter(func(l): return l.text == want[t])
+			check(words.size() == 1, "%d: %s says '%s'" % [w, t, want[t]])
+			if words.size() == 1:
+				eq(words[0].get_line_count(), 1, "%d: '%s' takes one line" % [w, want[t]])
+			check(card.get_global_rect().encloses(row.get_global_rect()), "%d: the %s row stays in its card" % [w, t])
+			var pic: Control = row.get_child(0)
+			check(pic.size.x >= TownScreen.get_script_constant_map()["NEEDS_PICTURE_MIN"] - 0.5, "%d: %s keeps its dwelling picture" % [w, t])
+		_close()
+
 ## In a closer look, a tap on the words of a "Needs the" row opens the needed
 ## building's look, as a tap on its picture does. Each tap opens one look.
 func test_a_tap_on_the_needs_words_in_a_closer_look_opens_the_needed_building() -> void:

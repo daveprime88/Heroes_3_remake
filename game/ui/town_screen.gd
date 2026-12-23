@@ -1390,6 +1390,8 @@ var _troops_at := -BUILD_REPEAT_MS
 var _troops_width := 0.0
 ## The size of a troop picture on the send card: a touch target.
 const SEND_TILE := 56.0
+## The narrowest picture of a dwelling on a locked troop card.
+const NEEDS_PICTURE_MIN := 42.0
 
 ## The Troops tab, laid out like the Buildings tab. The action the player most
 ## likely wants comes first, as a wide card that glows: sending the troops
@@ -1499,7 +1501,7 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	col.add_child(_text(TroopsInfo.line(t), 16, UI.DIM, 100))
 	match look:
 		"locked":
-			col.add_child(_troops_needs_chip(dw))
+			col.add_child(_troops_needs_chip(dw, w - 20.0))
 		"none":
 			var day := _troops_week_day()
 			var fact := _icon_fact("growth", "Next on day %d" % day if day > 0 else "Next week", UI.DIM)
@@ -1524,17 +1526,29 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 
 ## "Needs the" with the dwelling's small picture and name, as tall as a
 ## button and in the words of the Buildings tab. A tap anywhere on it opens
-## the dwelling's closer look, where it can be built.
-func _troops_needs_chip(dw: String) -> Control:
+## the dwelling's closer look, where it can be built. The words stay on one
+## line in `room`, the card's inner width: on a narrow card the picture gives
+## up width first, and then the type gets smaller.
+func _troops_needs_chip(dw: String, room: float) -> Control:
 	var row := UI.hbox(8)
 	row.name = "Needs"
 	row.custom_minimum_size.y = UI.TOUCH
-	var pic := Info.picture(dw, "plain", 54, 36)
+	var words := "Needs the %s" % Town.BUILDINGS[dw]["name"]
+	var l := _text(words, 16, UI.INK, 90)
+	var font := l.get_theme_font("font")
+	var px := 16
+	# Two pixels spare, so rounding never wraps the last word.
+	var text_w := font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 2.0
+	var pic_w := clampf(room - 8.0 - text_w, NEEDS_PICTURE_MIN, 54.0)
+	while px > 14 and pic_w + 8.0 + text_w > room:
+		px -= 1
+		text_w = font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 2.0
+	l.add_theme_font_size_override("font_size", px)
+	var pic := Info.picture(dw, "plain", roundf(pic_w), roundf(pic_w * 2.0 / 3.0))
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var open := _troops_tap(func(): open_building(dw))
 	pic.tapped.connect(func(_k): open.call())
 	row.add_child(pic)
-	var l := _text("Needs the %s" % Town.BUILDINGS[dw]["name"], 16, UI.INK, 90)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)

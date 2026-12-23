@@ -361,66 +361,436 @@ func _job_switch(key: String, title: String) -> Button:
 	_select(b, on)
 	return b
 
+const Steward := preload("res://ui/town_steward.gd")
+## The most characters that one label on the steward page shows. Every label
+## there is one line. The longer words live in the help panel behind "?".
+const STEWARD_TEXT_MAX := 28
+# The width of the steward page's left column when the page was built.
+var _steward_width := 0.0
+
+## The steward page reads like the Buildings page. On the left: Hester, the
+## gold in town tomorrow and what she buys next, as picture cards. On the
+## right: the plan, her three jobs and the reserve, as cards and switches.
+## The "?" opens the help panel with the longer words.
 func _fill_steward(v: Control, town: Dictionary) -> void:
 	var out := Forecast.outlook(Game.state)
-	var cols := UI.hbox(18)
+	_steward_width = _steward_left_width()
+	if not resized.is_connected(_steward_resized):
+		resized.connect(_steward_resized)
+	var cols := UI.hbox(int(Steward.GAP))
 	v.add_child(cols)
 	var left := UI.vbox(6)
+	left.name = "StewardNext"
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
 	# The settings keep a steady width. The forecast takes the rest. The
 	# panel grows up from the screen's bottom edge, and the settings sit at
 	# its bottom, so a longer forecast never moves a switch.
 	var right := UI.vbox(6)
-	right.custom_minimum_size.x = 300
+	right.name = "StewardSettings"
+	right.custom_minimum_size.x = Steward.SETTINGS_WIDTH
 	right.size_flags_vertical = Control.SIZE_SHRINK_END
 	cols.add_child(right)
 
-	var head := UI.hbox(12)
-	head.add_child(UI.portrait("hester", 64))
-	var who := UI.vbox(2)
-	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var head_text := steward_head(out)
-	who.add_child(_text(head_text[0], 19, UI.GOLD))
-	who.add_child(_text(head_text[1], 16, UI.DIM))
-	head.add_child(who)
-	left.add_child(head)
-	left.add_child(_text(steward_line(out), 18))
-	left.add_child(_upcoming(out))
-	var transfers := _job_switch("auto_send", "Auto-send")
-	transfers.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	transfers.custom_minimum_size.x = 174
-	left.add_child(transfers)
-	var delivery := "Hester sends spare troops at town, at a signal post or after defeat." if town.get("auto_send", false) else "Troops stay in town until you send them."
-	left.add_child(_text(delivery, 16, UI.DIM))
+	left.add_child(_steward_top(out))
+	_steward_next(left, out)
 	var homes = Game.state.get("homes", null)
 	if Game.flag("ferryman") and typeof(homes) == TYPE_DICTIONARY:
 		var done := 0
 		for k in Vista.HOMES:
 			if Forecast.home_ready(Game.state, k):
 				done += 1
-		left.add_child(_text("Family homes ready: %d of %d" % [done, Vista.HOMES.size()], 16, UI.DIM))
+		var row := _steward_fact("house", "%d of %d homes ready" % [done, Vista.HOMES.size()], UI.INK)
+		row.name = "Homes"
+		left.add_child(row)
 
 	right.add_child(_caption("Plan"))
-	var plans := []
+	var plans := UI.hbox(8)
 	for k in Town.PLANS:
-		plans.append([k, Town.PLANS[k]["name"]])
-	right.add_child(_choices(plans, town["plan"], func(val): town["plan"] = val))
-	right.add_child(_text(Town.PLANS[town["plan"]]["why"], 16, UI.DIM))
-	right.add_child(_caption("Each morning"))
-	var daily := UI.hbox(6)
-	daily.add_child(_job_switch("auto_build", "Auto-build"))
-	daily.add_child(_job_switch("auto_recruit", "Auto-hire"))
-	right.add_child(daily)
-	right.add_child(_caption("Gold reserve · Hester never spends it"))
-	var res := []
-	for r in Town.RESERVES:
-		res.append([r, str(r)])
-	right.add_child(_choices(res, int(town["reserve"]), func(val): town["reserve"] = val))
+		plans.add_child(_plan_card(k, town))
+	right.add_child(plans)
+	# Each job card says what it does, so the jobs need no caption, and the
+	# panel stays as low as before over the painting.
+	var jobs := UI.hbox(8)
+	for job in Steward.JOBS:
+		jobs.add_child(_job_card(job, town))
+	right.add_child(jobs)
+	right.add_child(_caption("Reserve · Hester keeps it"))
+	right.add_child(_reserve_row(town))
+	_steward_fit(left, right)
 
-## The two lines beside Hester's portrait. In manual mode they say that
-## nothing is bought for the player. Otherwise they name the next purchase
-## in the forecast and when it happens.
+## Gives the next building's picture the height that the rest of the left
+## column leaves beside the settings, so both columns end level and the
+## panel keeps one height when a job turns on.
+func _steward_fit(left: Control, right: Control) -> void:
+	var pics := left.find_children("Picture_*", "Control", true, false)
+	if pics.is_empty():
+		return
+	var pic: Control = pics[0]
+	var gap := right.get_combined_minimum_size().y - left.get_combined_minimum_size().y
+	var h := pic.custom_minimum_size.y + gap
+	pic.custom_minimum_size.y = roundf(clampf(h, Steward.PICTURE_MIN, pic.custom_minimum_size.x / Steward.PICTURE_SHAPE))
+
+## Hester's portrait and name and the "?" that opens the help panel, then the
+## gold in town tomorrow. A tap on the portrait opens the help panel too.
+func _steward_top(out: Dictionary) -> VBoxContainer:
+	var top := UI.vbox(2)
+	var head := UI.hbox(10)
+	var face := UI.portrait("hester", UI.TOUCH)
+	face.name = "Hester"
+	for c in face.get_children():
+		Steward.ignore_mouse(c)
+	_tappable(face, open_steward_help)
+	head.add_child(face)
+	var n := UI.label("Hester · steward", 19, UI.GOLD)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(n)
+	var help := UI.button("?", open_steward_help, UI.TOUCH)
+	help.name = "HelpButton"
+	help.accessibility_name = "Steward help"
+	help.add_theme_font_size_override("font_size", 26)
+	help.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(help)
+	top.add_child(head)
+	var gold := _steward_fact("coin", "%d gold tomorrow" % int(out["tomorrow"]["gold"]), UI.INK)
+	gold.name = "Tomorrow"
+	top.add_child(gold)
+	return top
+
+## What Hester buys next. With Auto-build off, the plan's next building,
+## which waits for the player. With Auto-build on, the next building she
+## buys, tagged with its day. With Auto-hire on, the next recruits she hires,
+## as pictures with counts.
+func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
+	var town: Dictionary = Game.state["town"]
+	var nb: Dictionary = out["next"]
+	var build := {}
+	var hire := {}
+	for e in out["forecast"]:
+		if build.is_empty() and not e["built"].is_empty():
+			build = {"key": e["built"][0], "day": int(e["day"])}
+		if hire.is_empty() and not e["hired"].is_empty():
+			hire = {"counts": e["hired"], "cost": int(e["hire_cost"]), "day": int(e["day"])}
+	if nb.is_empty():
+		col.add_child(_plan_done_card(town))
+	elif not town["auto_build"]:
+		col.add_child(_next_building_card(nb["key"], _next_tag(town), true))
+	elif not build.is_empty():
+		col.add_child(_next_building_card(build["key"], _steward_when(build["day"])))
+	else:
+		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size()))
+	if town["auto_recruit"]:
+		if hire.is_empty():
+			var none := _steward_fact("", "Nothing to hire yet", UI.DIM)
+			none.name = "NothingToHire"
+			col.add_child(none)
+		else:
+			col.add_child(_next_hire_card(hire["counts"], hire["cost"], _steward_when(hire["day"])))
+
+## "Tomorrow" or "Day 11".
+func _steward_when(day: int) -> String:
+	return "Tomorrow" if day == int(Game.state["day"]) + 1 else "Day %d" % day
+
+## The size of the next building's picture before `_steward_fit` sets its
+## height: as wide as the left column, at the smallest height.
+func _steward_picture_size() -> Vector2:
+	return Vector2(maxf(_steward_width - 20.0, 160.0), Steward.PICTURE_MIN)
+
+## The next building as a card: its picture with the badges of the Buildings
+## page and a tag that says when, then its name and its cost. When the player
+## builds it by hand (`manual`), a second line says how much gold is missing
+## or that it uses the reserve, as on the Buildings page. A tap anywhere on
+## the card opens the building's closer look.
+func _next_building_card(key: String, tag: String, manual := false) -> PanelContainer:
+	var gold := int(Game.state["gold"])
+	var cost := int(Town.BUILDINGS[key]["cost"])
+	var look := Info.state(Game.state["town"], key, gold)
+	var note: Control = null
+	if manual and look == "short":
+		note = _steward_fact("coin", "%d more gold needed" % (cost - gold), UI.DIM)
+	elif manual and Forecast.reserve_used(Game.state, cost) > 0:
+		note = _steward_fact("", "Uses reserve", UI.GOLD)
+	var col := UI.vbox(6)
+	var ps := _steward_picture_size()
+	var pic := Info.picture(key, look, ps.x, ps.y)
+	pic.tag = tag
+	pic.tapped.connect(func(_k): open_building(key))
+	col.add_child(pic)
+	var row := UI.hbox(8)
+	var n := UI.label(Town.BUILDINGS[key]["name"], 19, UI.GOLD)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(n)
+	row.add_child(_steward_fact("coin", str(cost), UI.GOLD))
+	col.add_child(row)
+	if note != null:
+		note.name = "Note"
+		col.add_child(note)
+	var card := PanelContainer.new()
+	card.name = "NextBuilding"
+	card.set_meta("building", key)
+	card.add_theme_stylebox_override("panel", _card_box(key, false, true))
+	card.add_child(col)
+	_tappable(card, func(): open_building(key))
+	return card
+
+## Every building in the plan stands: the plan's last building with the Built
+## ribbon, and how many of the plan's buildings stand. A tap opens its look.
+func _plan_done_card(town: Dictionary) -> PanelContainer:
+	var order: Array = Town.PLANS[town["plan"]]["order"]
+	var key: String = order[-1]
+	var col := UI.vbox(6)
+	var ps := _steward_picture_size()
+	var pic := Info.picture(key, "built", ps.x, ps.y)
+	pic.tag = "Plan complete"
+	pic.tapped.connect(func(_k): open_building(key))
+	col.add_child(pic)
+	var row := UI.hbox(8)
+	var n := UI.label("All built", 19, UI.GREEN)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(n)
+	row.add_child(_steward_fact("hammer", "%d of %d" % [order.size(), order.size()], UI.INK))
+	col.add_child(row)
+	var card := PanelContainer.new()
+	card.name = "PlanComplete"
+	card.add_theme_stylebox_override("panel", _card_box(key, false, false))
+	card.add_child(col)
+	_tappable(card, func(): open_building(key))
+	return card
+
+## The next recruits Hester hires: each kind as a picture with its count, at
+## most three, then when and the gold. A tap on a picture shows that kind's
+## strengths. A tap elsewhere on the card shows the first kind's.
+func _next_hire_card(counts: Dictionary, cost: int, when: String) -> PanelContainer:
+	var row := UI.hbox(8)
+	var kinds: Array = counts.keys()
+	for t in kinds.slice(0, 3):
+		var tile := UnitTile.new(t, int(counts[t]), UI.TOUCH)
+		tile.tapped.connect(func(k): open_unit(k))
+		row.add_child(tile)
+	if kinds.size() > 3:
+		var more := UI.label("+%d" % (kinds.size() - 3), 17, UI.DIM)
+		more.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(more)
+	var col := UI.vbox(2)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var w := UI.label(when, 18, UI.GOLD)
+	w.autowrap_mode = TextServer.AUTOWRAP_OFF
+	col.add_child(w)
+	col.add_child(_steward_fact("coin", str(cost), UI.GOLD))
+	row.add_child(col)
+	var card := PanelContainer.new()
+	card.name = "NextHire"
+	# The tiles are touch targets already, so the frame stays thin above and
+	# below them and leaves the height to the building's picture.
+	var box := Steward.card_box(false)
+	box.content_margin_top = 4
+	box.content_margin_bottom = 4
+	card.add_theme_stylebox_override("panel", box)
+	card.add_child(row)
+	var first: String = kinds[0]
+	_tappable(card, func(): open_unit(first))
+	return card
+
+## A small icon and a short fact on one line. No icon when `kind` is empty.
+func _steward_fact(kind: String, text: String, color: Color) -> HBoxContainer:
+	var row := UI.hbox(6)
+	if kind != "":
+		row.add_child(TownIcon.new(kind, 22))
+	var l := UI.label(text, 17, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return row
+
+## A plan as a card: a picture of what it puts first, its name and two words.
+## The chosen plan has the gold frame. A tap chooses it and saves at once.
+## Choosing a plan never turns on a job.
+func _plan_card(key: String, town: Dictionary) -> Button:
+	var chosen: bool = town["plan"] == key
+	var col := UI.vbox(2)
+	col.add_child(Steward.PlanPicture.new(key, 96.0, 44.0))
+	var n := UI.label(Town.PLANS[key]["name"], 18, UI.GOLD if chosen else UI.INK)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(n)
+	var words := UI.label(Steward.PLAN_WORDS[key], 16, UI.INK if chosen else UI.DIM)
+	words.autowrap_mode = TextServer.AUTOWRAP_OFF
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(words)
+	var b := Steward.card_button(col, chosen, Vector2(0, 112))
+	b.name = "Plan_" + key
+	b.accessibility_name = Town.PLANS[key]["name"]
+	b.pressed.connect(func():
+		Sound.sfx("tap")
+		town["plan"] = key
+		Game.save()
+		Game.changed.emit()
+		_refresh())
+	return b
+
+## A job as a switch card: its picture, a switch that reads On or Off, its
+## name and what it does in two words. A job that is on has the gold frame.
+## A tap turns it on or off and saves at once.
+func _job_card(job: Dictionary, town: Dictionary) -> Button:
+	var key: String = job["key"]
+	var on: bool = town.get(key, false)
+	var col := UI.vbox(4)
+	var top := UI.hbox(6)
+	top.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(Steward.job_icon(job["icon"], 30))
+	top.add_child(Steward.Pill.new(on))
+	col.add_child(top)
+	var n := UI.label(job["name"], 17, UI.GOLD if on else UI.INK)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(n)
+	var words := UI.label(job["words"], 16, UI.INK if on else UI.DIM)
+	words.autowrap_mode = TextServer.AUTOWRAP_OFF
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(words)
+	var b := Steward.card_button(col, on, Vector2(0, 100))
+	b.name = "Job_" + key
+	b.accessibility_name = "%s: %s" % [job["name"], "On" if on else "Off"]
+	b.pressed.connect(func():
+		Sound.sfx("tap")
+		town[key] = not on
+		Game.save()
+		Game.changed.emit()
+		_refresh())
+	return b
+
+## The reserve: a coin and the amount between a minus and a plus, which step
+## through Town.RESERVES. A reserve between two steps moves to the nearer
+## step in the direction tapped.
+func _reserve_row(town: Dictionary) -> HBoxContainer:
+	var row := UI.hbox(8)
+	var now := int(town["reserve"])
+	var lower := -1
+	var higher := -1
+	for r in Town.RESERVES:
+		if r < now:
+			lower = r
+		elif r > now and higher < 0:
+			higher = r
+	row.add_child(_reserve_step("−", "Less reserve", lower, town))
+	var amount := UI.hbox(8)
+	amount.alignment = BoxContainer.ALIGNMENT_CENTER
+	amount.add_child(TownIcon.new("coin", 28))
+	var n := UI.label(str(now), 24, UI.GOLD)
+	n.name = "ReserveAmount"
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	amount.add_child(n)
+	var chip := PanelContainer.new()
+	chip.name = "Reserve"
+	chip.custom_minimum_size.y = UI.TOUCH
+	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var box := Steward.card_box(false)
+	box.content_margin_top = 4
+	box.content_margin_bottom = 4
+	chip.add_theme_stylebox_override("panel", box)
+	chip.add_child(amount)
+	row.add_child(chip)
+	row.add_child(_reserve_step("+", "More reserve", higher, town))
+	return row
+
+## A minus or plus button for the reserve. Greyed when there is no step
+## that way.
+func _reserve_step(text: String, spoken: String, to: int, town: Dictionary) -> Button:
+	var b := UI.button(text, func():
+		town["reserve"] = to
+		Game.save()
+		Game.changed.emit()
+		_refresh(), 72)
+	b.name = "ReserveMore" if text == "+" else "ReserveLess"
+	b.accessibility_name = spoken
+	b.add_theme_font_size_override("font_size", 28)
+	b.disabled = to < 0
+	return b
+
+## The steward page's left column takes its width from the screen, so a new
+## screen width builds the page again.
+func _steward_resized() -> void:
+	if page == "steward" and absf(_steward_left_width() - _steward_width) > 0.5:
+		_refresh.call_deferred()
+
+## The width of the steward page's left column, from the panel width that
+## `_layout` gives the steward page and the panel's side margins.
+func _steward_left_width() -> float:
+	var w := size.x if size.x > 0.0 else 1600.0
+	var pw := minf(clampf(w * 0.5, 720.0, 780.0), w - 2 * MARGIN)
+	return pw - 36.0 - Steward.GAP - Steward.SETTINGS_WIDTH
+
+## The help panel behind "?": what Hester does next and why, the planned
+## purchases with their days, and what the plan, each job and the reserve
+## mean. A picture in it opens its closer look, and Back returns here.
+func open_steward_help() -> void:
+	_close_dialog()
+	var out := Forecast.outlook(Game.state)
+	var town: Dictionary = Game.state["town"]
+	var again := func(): open_steward_help()
+	var wide := minf(1040.0, size.x - 64.0)
+	var row := UI.hbox(24)
+	row.custom_minimum_size.x = wide - 36.0
+	var left := UI.vbox(10)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var head := UI.hbox(14)
+	head.add_child(UI.portrait("hester", 80))
+	var who := UI.vbox(4)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var head_text := steward_head(out)
+	who.add_child(_text(head_text[0], 22, UI.GOLD, 200))
+	who.add_child(_text(head_text[1], 17, UI.DIM, 200))
+	head.add_child(who)
+	left.add_child(head)
+	left.add_child(_text(steward_line(out), 18, UI.INK, 260))
+	left.add_child(_upcoming(out, again))
+	row.add_child(left)
+	var right := UI.vbox(12)
+	right.custom_minimum_size.x = clampf(wide * 0.44, 300.0, 440.0)
+	var plan: Dictionary = Town.PLANS[town["plan"]]
+	right.add_child(_help_fact(Steward.PlanPicture.new(town["plan"], 72.0, 36.0), plan["why"]))
+	for job in Steward.JOBS:
+		var on: bool = town.get(job["key"], false)
+		right.add_child(_help_fact(Steward.job_icon(job["icon"], 36),
+			"%s is %s. %s" % [job["name"], "on" if on else "off", Steward.job_text(job["key"], on)]))
+	right.add_child(_help_fact(TownIcon.new("coin", 36),
+		"Hester never spends the %d gold reserve. You can, after a question." % int(town["reserve"])))
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(gap)
+	var buttons := UI.hbox(12)
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_child(UI.button("Close", _dismiss, 160))
+	right.add_child(buttons)
+	row.add_child(right)
+	_dialog = UI.overlay(UI.panel(row), 0.55)
+	_dialog.name = "StewardHelp"
+	_dialog.set_meta("look", "StewardHelp")
+	add_child(_dialog)
+
+## A row of the help panel: a picture in a fixed column, then a sentence.
+func _help_fact(pic: Control, text: String) -> HBoxContainer:
+	var row := UI.hbox(12)
+	var cell := CenterContainer.new()
+	cell.custom_minimum_size = Vector2(72, 40)
+	cell.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cell.add_child(pic)
+	row.add_child(cell)
+	var l := _text(text, 17, UI.INK, 200)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	return row
+
+## The two lines beside Hester's portrait in the help panel. In manual mode
+## they say that nothing is bought for the player. Otherwise they name the
+## next purchase in the forecast and when it happens.
 func steward_head(out: Dictionary) -> Array:
 	var town: Dictionary = Game.state["town"]
 	if out["paused"]:
@@ -471,8 +841,9 @@ func steward_line(out: Dictionary) -> String:
 				say += " The %s needs %d more gold above the reserve." % [name, maxi(need, 0)]
 	return "Hester: \"%s\"" % say
 
-## Up to three planned purchases from the forecast, with day and gold.
-func _upcoming(out: Dictionary) -> Control:
+## Up to three planned purchases from the forecast, with day and gold, for
+## the help panel. A look opened from a row runs `back` when it closes.
+func _upcoming(out: Dictionary, back := Callable()) -> Control:
 	var box := UI.vbox(2)
 	if out["paused"]:
 		var tomorrow: Dictionary = out["tomorrow"]
@@ -481,7 +852,7 @@ func _upcoming(out: Dictionary) -> Control:
 		var nb := Town.next_building(Game.state["town"])
 		if not nb.is_empty():
 			var k: String = nb["key"]
-			box.add_child(_spend_row("Plan", Town.BUILDINGS[k]["name"], int(nb["cost"]), _building_thumb(k), func(): open_building(k)))
+			box.add_child(_spend_row("Plan", Town.BUILDINGS[k]["name"], int(nb["cost"]), _building_thumb(k, back), func(): open_building(k, back)))
 		return box
 	box.add_child(_caption("Upcoming spending"))
 	var today := int(Game.state["day"])
@@ -491,13 +862,13 @@ func _upcoming(out: Dictionary) -> Control:
 		for k in e["built"]:
 			var key: String = k
 			if rows < 3:
-				box.add_child(_spend_row(when, Town.BUILDINGS[key]["name"], int(Town.BUILDINGS[key]["cost"]), _building_thumb(key), func(): open_building(key)))
+				box.add_child(_spend_row(when, Town.BUILDINGS[key]["name"], int(Town.BUILDINGS[key]["cost"]), _building_thumb(key, back), func(): open_building(key, back)))
 			rows += 1
 			when = ""
 		if not e["hired"].is_empty():
 			var first: String = e["hired"].keys()[0]
 			if rows < 3:
-				box.add_child(_spend_row(when, _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"]), func(): open_unit(first)))
+				box.add_child(_spend_row(when, _hire_summary(e["hired"]), int(e["hire_cost"]), _hire_thumbs(e["hired"], back), func(): open_unit(first, -1, back)))
 			rows += 1
 	if rows == 0:
 		var last: Dictionary = out["forecast"][-1]
@@ -509,7 +880,7 @@ func _upcoming(out: Dictionary) -> Control:
 ## The whole row is one tap target for `on_tap`.
 func _spend_row(when: String, what: String, gold: int, pic: Control = null, on_tap := Callable()) -> HBoxContainer:
 	var row := UI.hbox(6)
-	row.custom_minimum_size.y = 36
+	row.custom_minimum_size.y = UI.TOUCH
 	if on_tap.is_valid():
 		_tappable(row, on_tap)
 	var d := UI.label(when, 17, UI.DIM)
@@ -531,17 +902,17 @@ func _spend_row(when: String, what: String, gold: int, pic: Control = null, on_t
 	return row
 
 ## A small picture of a building in a steward row. A tap opens its closer look.
-func _building_thumb(key: String) -> Control:
-	var pic := Info.picture(key, "plain", 54, 36)
-	pic.tapped.connect(func(_k): open_building(key))
+func _building_thumb(key: String, back := Callable()) -> Control:
+	var pic := Info.picture(key, "plain", 66, 44)
+	pic.tapped.connect(func(_k): open_building(key, back))
 	return pic
 
 ## Small pictures of the kinds of troops in a planned hire, at most three.
-func _hire_thumbs(counts: Dictionary) -> Control:
+func _hire_thumbs(counts: Dictionary, back := Callable()) -> Control:
 	var row := UI.hbox(2)
 	for t in counts.keys().slice(0, 3):
-		var tile := UnitTile.new(t, 0, 36)
-		tile.tapped.connect(func(k): open_unit(k))
+		var tile := UnitTile.new(t, 0, 44)
+		tile.tapped.connect(func(k): open_unit(k, -1, back))
 		row.add_child(tile)
 	return row
 

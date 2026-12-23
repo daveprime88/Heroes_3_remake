@@ -137,23 +137,24 @@ func test_build_above_the_reserve_needs_no_question() -> void:
 ## Every steward setting stays one tap away on the first panel: the plan,
 ## Auto-build, Auto-hire and the reserve. Each tap saves and redraws the
 ## panel. The plan and the reserve never turn on Auto-build or Auto-hire.
+## The cards and switches carry their names for a screen reader.
 func test_steward_settings_change_with_one_tap() -> void:
 	_fresh()
 	var ts := _screen()
 	var town: Dictionary = game.state["town"]
 	var changes := [0]
 	game.changed.connect(func(): changes[0] += 1)
-	_button(ts, "Defence").pressed.emit()
+	_named(ts, "Defence").pressed.emit()
 	eq(town["plan"], "defence", "plan")
-	_exact(ts, "1000").pressed.emit()
+	_named(ts, "More reserve").pressed.emit()
 	eq(int(town["reserve"]), 1000, "reserve")
 	eq([town["auto_build"], town["auto_recruit"]], [false, false], "plan and reserve leave automation off")
-	_exact(ts, "Auto-build: Off").pressed.emit()
+	_named(ts, "Auto-build: Off").pressed.emit()
 	eq(town["auto_build"], true, "Auto-build on")
-	check(_exact(ts, "Auto-build: On") != null, "the panel shows Auto-build: On")
-	_exact(ts, "Auto-hire: Off").pressed.emit()
+	check(_named(ts, "Auto-build: On") != null, "the panel shows Auto-build: On")
+	_named(ts, "Auto-hire: Off").pressed.emit()
 	eq(town["auto_recruit"], true, "Auto-hire on")
-	_exact(ts, "Auto-build: On").pressed.emit()
+	_named(ts, "Auto-build: On").pressed.emit()
 	eq(town["auto_build"], false, "Auto-build off again")
 	eq(changes[0], 5, "every tap announces a change")
 	_close()
@@ -315,7 +316,7 @@ func test_restored_places_light_up() -> void:
 	ts._refresh()
 	eq(ts.vista.homes.size(), 2, "two homes ready")
 	check(ts.vista.light_count() > start + 30, "a restored town glows: %d lights" % ts.vista.light_count())
-	check(_all_text(ts).contains("Family homes ready: 2 of 4"), "the steward counts the homes")
+	check(_all_text(ts).contains("2 of 4 homes ready"), "the steward counts the homes")
 	_close()
 
 ## With reduced motion on, the painting stops animating, which also saves battery.
@@ -379,18 +380,25 @@ func test_buttons_are_touch_sized_and_text_is_readable() -> void:
 				check(l.get_theme_font_size("font_size") >= 16, "%s: label '%s' size %d" % [pg, l.text, l.get_theme_font_size("font_size")])
 	_close()
 
-## A new town spends nothing overnight. All three switches start off and
-## the preview shows the next morning's income without a purchase.
+## A new town spends nothing overnight. All three switches start off. The
+## page shows the gold in town tomorrow, and the help panel says that the
+## player buys everything and gives the next morning's income.
 func test_a_new_town_is_manual_and_says_so() -> void:
 	_fresh()
 	var ts := _screen()
-	check(_exact(ts, "Auto-build: Off") != null, "Auto-build: Off is shown")
-	check(_exact(ts, "Auto-hire: Off") != null, "Auto-hire: Off is shown")
+	check(_named(ts, "Auto-build: Off") != null, "Auto-build: Off is shown")
+	check(_named(ts, "Auto-hire: Off") != null, "Auto-hire: Off is shown")
 	var text := _all_text(ts)
-	check(_exact(ts, "Auto-send: Off") != null, "Auto-send is visible without scrolling")
-	check(text.contains("Manual spending"), text)
-	check(text.contains("+500 income · 2000 gold in town"), text)
-	check(ts.steward_line(Forecast.outlook(game.state)).contains("Turn on Auto-build or Auto-hire"), "Hester explains how to opt in")
+	check(_named(ts, "Auto-send: Off") != null, "Auto-send is visible without scrolling")
+	for b in ts._panel.find_children("Job_*", "Button", true, false):
+		check(not b.find_child("Pill", true, false).on, "%s starts off" % b.name)
+	check(text.contains("2000 gold tomorrow"), text)
+	ts.open_steward_help()
+	var help := _all_text(ts._dialog)
+	check(help.contains("Manual spending"), help)
+	check(help.contains("+500 income · 2000 gold in town"), help)
+	check(help.contains("Turn on Auto-build or Auto-hire"), "Hester explains how to opt in")
+	ts.handle_back()
 	check(ts._pin.text.begins_with("Plan suggests: "), "pin: " + ts._pin.text)
 	_close()
 	var garrison: Dictionary = game.state["town"]["garrison"].duplicate()
@@ -398,18 +406,26 @@ func test_a_new_town_is_manual_and_says_so() -> void:
 	eq(game.state["town"]["garrison"], garrison, "nobody hired overnight")
 	eq(game.state["town"]["built"].keys(), ["barracks"], "nothing built overnight")
 
-## With Auto-hire on, the steward panel names the next purchase and its day,
-## so the player sees what Hester spends before it happens.
+## With Auto-hire on, the steward panel shows the next purchase and its day,
+## so the player sees what Hester spends before it happens: the recruits as
+## pictures with counts, and the next building as a card tagged with its day.
 func test_auto_hire_shows_the_next_expected_purchase() -> void:
 	_fresh()
 	var ts := _screen()
-	_exact(ts, "Auto-hire: Off").pressed.emit()
-	var text := _all_text(ts)
-	check(text.contains("Next: hire 8 Quay Guards · 480 gold"), text)
-	check(text.contains("Tomorrow, into the garrison."), text)
-	_exact(ts, "Auto-build: Off").pressed.emit()
-	text = _all_text(ts)
-	check(text.contains("Next: Town Hall · 1500 gold"), text)
+	_named(ts, "Auto-hire: Off").pressed.emit()
+	var hire: Control = ts._panel.find_child("NextHire", true, false)
+	check(hire != null, "a card for the next hire")
+	var tiles := _tiles(hire)
+	check(tiles.size() == 1 and tiles[0].type_key == "quay_guard" and tiles[0].count == 8, "8 Quay Guards as a picture")
+	var text := _all_text(hire)
+	check(text.contains("Tomorrow") and text.contains("480"), text)
+	check(ts.steward_head(Forecast.outlook(game.state))[0] == "Next: hire 8 Quay Guards · 480 gold", "the help panel names the hire")
+	_named(ts, "Auto-build: Off").pressed.emit()
+	var card: Control = ts._panel.find_child("NextBuilding", true, false)
+	eq(card.get_meta("building"), "hall", "the next building")
+	eq(card.find_child("Picture_hall", true, false).tag, "Tomorrow", "its day")
+	check(_all_text(card).contains("1500"), "its cost")
+	check(ts.steward_head(Forecast.outlook(game.state))[0] == "Next: Town Hall · 1500 gold", "the help panel names the building")
 	# The tag over the painting moves with the deferred layout.
 	await game.get_tree().process_frame
 	check(ts._pin.text == "Next: Town Hall", "pin: " + ts._pin.text)
@@ -574,13 +590,13 @@ func test_new_controls_fit_at_phone_sizes() -> void:
 func test_auto_send_agrees_on_both_town_pages() -> void:
 	_fresh()
 	var ts := _screen(true, false, 1280)
-	_exact(ts, "Auto-send: Off").pressed.emit()
+	_named(ts, "Auto-send: Off").pressed.emit()
 	var town: Dictionary = game.state["town"]
 	check(town["auto_send"] and not town["auto_build"] and not town["auto_recruit"], "only Auto-send enabled")
 	ts.show_page("troops")
 	_exact(ts, "Auto-send: On").pressed.emit()
 	ts.show_page("steward")
-	check(_exact(ts, "Auto-send: Off") != null, "steward reflects the change")
+	check(_named(ts, "Auto-send: Off") != null, "steward reflects the change")
 	_close()
 
 ## The town guide lets the player preview unlearned spells. Closing it
@@ -687,15 +703,15 @@ func test_steward_switches_stay_in_place() -> void:
 		for title in ["Auto-hire", "Auto-build"]:
 			for i in range(4):
 				await game.get_tree().process_frame
-			var before := _exact(ts, title + ": Off").get_global_rect()
-			var reserve := _exact(ts, "1000").get_global_rect()
-			_exact(ts, title + ": Off").pressed.emit()
+			var before := _named(ts, title + ": Off").get_global_rect()
+			var reserve := _named(ts, "More reserve").get_global_rect()
+			_named(ts, title + ": Off").pressed.emit()
 			for i in range(4):
 				await game.get_tree().process_frame
-			var after := _exact(ts, title + ": On").get_global_rect()
+			var after := _named(ts, title + ": On").get_global_rect()
 			check(after.position.distance_to(before.position) < 1.0, "%d: %s moved from %s to %s" % [w, title, before.position, after.position])
-			check(_exact(ts, "1000").get_global_rect().position.distance_to(reserve.position) < 1.0, "%d: the reserve moved after %s" % [w, title])
-			_exact(ts, title + ": On").pressed.emit()
+			check(_named(ts, "More reserve").get_global_rect().position.distance_to(reserve.position) < 1.0, "%d: the reserve moved after %s" % [w, title])
+			_named(ts, title + ": On").pressed.emit()
 		_close()
 
 ## A swipe that starts on a troop card or a building card scrolls the page:
@@ -1304,8 +1320,8 @@ func test_the_unit_look_returns_to_the_building_look() -> void:
 		eq(_look(ts), "none", "%s: Back on the look closes it" % way)
 		_close()
 
-## A planned purchase on the steward page is a tap target the size of its
-## whole row, so a finger that hits the words opens the look too.
+## The next building on the steward page is one card and one tap target, so
+## a finger that hits its name opens the look too. Its picture is large.
 func test_steward_rows_are_whole_tap_targets() -> void:
 	for w in [1280, 1600]:
 		_fresh(1500)
@@ -1313,14 +1329,331 @@ func test_steward_rows_are_whole_tap_targets() -> void:
 		for i in range(4):
 			await game.get_tree().process_frame
 		var thumb: Control = ts._panel.find_child("Picture_hall", true, false)
-		var row: Control = thumb.get_parent()
-		check(row.size.y >= 36 and row.size.x >= 200, "%d: the row is %s" % [w, str(row.size)])
-		check(thumb.size.y >= 36, "%d: the picture is %s" % [w, str(thumb.size)])
-		var words: Control = row.get_child(row.get_child_count() - 2)
+		var card: Control = ts._panel.find_child("NextBuilding", true, false)
+		check(card.is_ancestor_of(thumb), "%d: the picture is on the card" % w)
+		check(card.size.y >= 56 and card.size.x >= 200, "%d: the card is %s" % [w, str(card.size)])
+		check(thumb.size.x >= 240 and thumb.size.y >= 120, "%d: the picture is %s" % [w, str(thumb.size)])
+		var words: Control = null
+		for n in card.find_children("*", "Label", true, false):
+			if n.text == "Town Hall":
+				words = n
 		await _tap_on(words)
-		eq(_look(ts), "CloserLook", "%d: a tap on the words opens the look" % w)
+		eq(_look(ts), "CloserLook", "%d: a tap on the name opens the look" % w)
 		ts.handle_back()
 		_close()
+
+## The visible button under `root` that a screen reader names `spoken`. The
+## steward's cards are buttons without text, so tests find them by this name.
+func _named(root: Node, spoken: String) -> Button:
+	for n in root.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.is_visible_in_tree() and b.accessibility_name == spoken:
+			return b
+	return null
+
+## The steward states a player meets, for the checks that run in each.
+const STEWARD_STATES := ["day one", "little gold", "all jobs", "all built", "hire and homes"]
+
+## Sets up the save for one of STEWARD_STATES.
+func _steward_state(s: String) -> void:
+	match s:
+		"day one":
+			_fresh(1500)
+		"little gold":
+			_fresh(300)
+		"all jobs":
+			_fresh(1200)
+			game.state["day"] = 9
+			game.state["town"]["last_day"] = 9
+			for k in ["hall", "market", "inn"]:
+				Town.restore(game.state["town"], k)
+			game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4, "bell_warden": 2}
+			for job in ["auto_build", "auto_recruit", "auto_send"]:
+				game.state["town"][job] = true
+		"all built":
+			_fresh(4200)
+			for k in Town.BUILDINGS:
+				Town.restore(game.state["town"], k)
+			game.set_flag("ferryman")
+			game.state["homes"] = {"candle_steps": true}
+			_opt_in()
+		"hire and homes":
+			# Building by hand with too little gold, Auto-hire on and the
+			# homes counted: the fullest left column a player meets.
+			_fresh(1200)
+			game.state["day"] = 9
+			game.state["town"]["last_day"] = 9
+			for k in ["hall", "market", "inn"]:
+				Town.restore(game.state["town"], k)
+			game.set_flag("ferryman")
+			game.state["homes"] = {"candle_steps": true}
+			game.state["town"]["auto_recruit"] = true
+
+## The steward page shows no paragraph: every label is one line of at most
+## STEWARD_TEXT_MAX characters, and so is every tag on a picture. The longer
+## words are one tap away in the help panel. This holds in every state at
+## both phones and the desktop.
+func test_steward_text_is_short_and_one_line() -> void:
+	var cap: int = TownScreen.get_script_constant_map()["STEWARD_TEXT_MAX"]
+	for w in [1280, 1560, 1600]:
+		for s in STEWARD_STATES:
+			_steward_state(s)
+			var ts := _screen(true, false, w, 720)
+			for i in range(3):
+				await game.get_tree().process_frame
+			check(ts._panel.find_children("*", "RichTextLabel", true, false).is_empty(), "%d %s: no rich text" % [w, s])
+			var labels := 0
+			for n in ts._panel.find_children("*", "Label", true, false):
+				var l := n as Label
+				if not l.is_visible_in_tree() or ts._nav.is_ancestor_of(l):
+					continue
+				labels += 1
+				check(l.text.length() <= cap, "%d %s: '%s' is longer than %d" % [w, s, l.text, cap])
+				check(l.autowrap_mode == TextServer.AUTOWRAP_OFF and l.get_line_count() == 1, "%d %s: '%s' is one line" % [w, s, l.text])
+				check(l.get_minimum_size().x <= l.size.x + 1, "%d %s: '%s' is clipped" % [w, s, l.text])
+			check(labels <= 24, "%d %s: %d labels" % [w, s, labels])
+			for p in ts._panel.find_children("Picture_*", "Control", true, false):
+				check(p.tag.length() <= cap, "%d %s: tag '%s'" % [w, s, p.tag])
+			_close()
+
+## Each plan is a card with a picture and two words. A tap chooses it, saves,
+## and moves the gold frame to it. A plan never turns on a job.
+func test_steward_plan_cards_choose_the_plan() -> void:
+	_fresh()
+	var ts := _screen()
+	var town: Dictionary = game.state["town"]
+	for key in ["magic", "defence", "growth"]:
+		var name: String = Town.PLANS[key]["name"]
+		_named(ts, name).pressed.emit()
+		eq(town["plan"], key, "the plan after a tap on " + name)
+		for k in Town.PLANS:
+			var card := _named(ts, Town.PLANS[k]["name"])
+			check(card.find_child("PlanPicture_" + k, true, false) != null, k + " has its picture")
+			check(_all_text(card).contains(Town.PLANS[k]["name"]), k + " has its name")
+			var frame: StyleBoxFlat = card.get_theme_stylebox("normal")
+			eq(frame.border_color == UI.GOLD, k == key, "%s: gold frame on %s" % [name, k])
+	eq([town["auto_build"], town["auto_recruit"], town["auto_send"]], [false, false, false], "no job turned on")
+	_close()
+
+## Each job is a switch card. A tap turns its own job on and no other, and a
+## second tap turns it off. The switch reads On or Off, and an adventure
+## starts with all three off.
+func test_steward_job_cards_switch_one_job_each() -> void:
+	_fresh()
+	var ts := _screen()
+	var town: Dictionary = game.state["town"]
+	var names := {"auto_build": "Auto-build", "auto_recruit": "Auto-hire", "auto_send": "Auto-send"}
+	for key in names:
+		eq(town.get(key, false), false, key + " starts off")
+		_named(ts, names[key] + ": Off").pressed.emit()
+		for other in names:
+			eq(town.get(other, false), other == key, "%s on: %s" % [key, other])
+		var card := _named(ts, names[key] + ": On")
+		check(card != null and card.find_child("Pill", true, false).on, key + ": the switch reads On")
+		check(card.get_combined_minimum_size().y >= UI.TOUCH, key + ": the card is a touch target")
+		card.pressed.emit()
+		eq(town[key], false, key + " off again")
+		check(_named(ts, names[key] + ": Off") != null, key + ": the switch reads Off")
+	_close()
+
+## The reserve is a coin and a number between minus and plus. They step
+## through the reserves the rules allow and stop at each end. A reserve
+## between two steps, from an older save, steps to its neighbours.
+func test_steward_reserve_steps_up_and_down() -> void:
+	_fresh()
+	var ts := _screen()
+	var town: Dictionary = game.state["town"]
+	eq(_all_text(ts._panel.find_child("Reserve", true, false)), "500", "the reserve shows 500")
+	_named(ts, "Less reserve").pressed.emit()
+	eq(int(town["reserve"]), 0, "down to 0")
+	check(_named(ts, "Less reserve").disabled, "no step below 0")
+	for want in [500, 1000, 2000]:
+		_named(ts, "More reserve").pressed.emit()
+		eq(int(town["reserve"]), want, "up to %d" % want)
+	check(_named(ts, "More reserve").disabled, "no step above 2000")
+	eq(_all_text(ts._panel.find_child("Reserve", true, false)), "2000", "the reserve shows 2000")
+	town["reserve"] = 750
+	ts._refresh()
+	_named(ts, "More reserve").pressed.emit()
+	eq(int(town["reserve"]), 1000, "750 steps up to 1000")
+	town["reserve"] = 750
+	ts._refresh()
+	_named(ts, "Less reserve").pressed.emit()
+	eq(int(town["reserve"]), 500, "750 steps down to 500")
+	_close()
+
+## The "?" and Hester's portrait open the help panel. It holds the longer
+## words the page left out: Hester's forecast, the plan's reason, what each
+## job does and the reserve. A picture in it opens its closer look, and Back
+## there returns to the help. Back on the help closes it and keeps the page.
+func test_steward_help_holds_the_long_words() -> void:
+	_fresh(2600)
+	_opt_in()
+	var ts := _screen(true)
+	var out: Dictionary = Forecast.outlook(game.state)
+	_named(ts, "Steward help").pressed.emit()
+	eq(_look(ts), "StewardHelp", "the help panel opens")
+	var text := _all_text(ts._dialog)
+	for want in [ts.steward_head(out)[0], ts.steward_line(out), Town.PLANS["growth"]["why"],
+			"Auto-build is on.", "Auto-hire is on.", "Auto-send is off. Troops stay in town until you send them.",
+			"Hester never spends the 500 gold reserve.", "Upcoming spending"]:
+		check(text.contains(want), "the help says: " + want)
+	var area := _holder.get_global_rect()
+	check(area.encloses(ts._dialog.get_child(1).get_child(0).get_global_rect()), "the help fits the screen")
+	ts._dialog.find_child("Picture_hall", true, false).tapped.emit("hall")
+	eq(_look(ts), "CloserLook", "a picture in the help opens its look")
+	check(ts.handle_back(), "Back stays in the town")
+	eq(_look(ts), "StewardHelp", "Back returns to the help")
+	check(ts.handle_back(), "Back closes the help")
+	eq(_look(ts), "none", "the help is closed")
+	eq(ts.page, "steward", "the page stays")
+	# The closed panel leaves the screen at the end of the frame.
+	await game.get_tree().process_frame
+	await _tap_on(ts._panel.find_child("Hester", true, false))
+	eq(_look(ts), "StewardHelp", "a tap on Hester opens the help")
+	_exact(ts._dialog, "Close").pressed.emit()
+	eq(_look(ts), "none", "Close closes the help")
+	_close()
+
+## The next purchase follows the jobs. By hand: the plan's next building with
+## the words of the pin, and the gold it still needs or that it uses the
+## reserve. With Auto-build: the building Hester buys, tagged with its day,
+## or "Not in 14 days" when the forecast never affords it. With Auto-hire:
+## the recruits as pictures with counts, or "Nothing to hire yet". A finished
+## plan shows the Built ribbon.
+func test_steward_next_purchase_follows_the_jobs() -> void:
+	# The case, the gold, Auto-build, the reserve, the tag and the note.
+	var cases := [
+		["little gold", 300, false, 500, "Plan suggests", "1200 more gold needed"],
+		["uses reserve", 1500, false, 500, "Plan suggests", "Uses reserve"],
+		["auto-build", 2600, true, 500, "Tomorrow", ""],
+		["auto-build later", 2600, true, 100000, "Not in 14 days", ""],
+	]
+	for c in cases:
+		_fresh(c[1])
+		game.state["town"]["auto_build"] = c[2]
+		game.state["town"]["reserve"] = c[3]
+		var ts := _screen()
+		var card: Control = ts._panel.find_child("NextBuilding", true, false)
+		eq(card.get_meta("building"), "hall", c[0] + ": the next building")
+		eq(card.find_child("Picture_hall", true, false).tag, c[4], c[0] + ": the tag")
+		var note: Node = card.find_child("Note", true, false)
+		eq(_all_text(note) if note != null else "", c[5], c[0] + ": the note")
+		check(ts._panel.find_child("NextHire", true, false) == null, c[0] + ": no hire card without Auto-hire")
+		_close()
+	_fresh(0)
+	game.state["town"]["auto_recruit"] = true
+	game.state["town"]["pool"] = {}
+	game.state["town"]["reserve"] = 100000
+	var ts := _screen()
+	check(ts._panel.find_child("NothingToHire", true, false) != null, "nothing to hire")
+	_close()
+	_fresh(5000)
+	game.state["town"]["auto_recruit"] = true
+	game.state["town"]["pool"] = {"quay_guard": 2, "briar_scout": 2, "hillrunner": 2, "bell_warden": 2}
+	ts = _screen()
+	var hire: Control = ts._panel.find_child("NextHire", true, false)
+	eq(_tiles(hire).size(), 3, "at most three kinds as pictures")
+	check(_all_text(hire).contains("+1"), "the fourth kind is counted")
+	_tiles(hire)[0].tapped.emit(_tiles(hire)[0].type_key)
+	eq(_look(ts), "UnitLook", "a recruit's picture shows its strengths")
+	ts.handle_back()
+	_close()
+	_fresh(5000)
+	for k in Town.BUILDINGS:
+		Town.restore(game.state["town"], k)
+	ts = _screen()
+	var done: Control = ts._panel.find_child("PlanComplete", true, false)
+	check(done != null and ts._panel.find_child("NextBuilding", true, false) == null, "the finished plan")
+	var pic: Control = done.find_children("Picture_*", "Control", true, false)[0]
+	eq(pic.state, "built", "the Built ribbon")
+	_close()
+
+## At both phones and the desktop, in every state, the steward page stays in
+## the screen, every control is a touch target, and no two controls or cards
+## overlap.
+func test_steward_controls_fit_and_never_overlap() -> void:
+	for w in [1280, 1560, 1600]:
+		for s in STEWARD_STATES:
+			_steward_state(s)
+			var ts := _screen(true, false, w, 720)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var screen := Rect2(0, 0, w, 720)
+			check(screen.encloses(ts._panel.get_global_rect()), "%d %s: the panel is in the screen" % [w, s])
+			check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%d %s: the page fits its panel" % [w, s])
+			check(ts._panel.size.x <= clampf(w * 0.5, 720.0, 780.0) + 1, "%d %s: the page does not widen its panel: %d" % [w, s, int(ts._panel.size.x)])
+			var rects := []
+			for n in ts._panel.find_children("*", "Button", true, false):
+				var b := n as Button
+				if not b.is_visible_in_tree() or ts._nav.is_ancestor_of(b):
+					continue
+				check(b.size.y >= UI.TOUCH, "%d %s: '%s' is %d tall" % [w, s, b.accessibility_name, int(b.size.y)])
+				rects.append(b.get_global_rect())
+			for name in ["NextBuilding", "NextHire", "PlanComplete", "Reserve", "Homes"]:
+				var c: Control = ts._panel.find_child(name, true, false)
+				if c != null:
+					check(ts._panel.get_global_rect().encloses(c.get_global_rect()), "%d %s: %s inside the panel" % [w, s, name])
+					rects.append(c.get_global_rect())
+			for i in range(rects.size()):
+				for j in range(i + 1, rects.size()):
+					check(not rects[i].grow(-1).intersects(rects[j].grow(-1)), "%d %s: controls %d and %d overlap" % [w, s, i, j])
+			_close()
+
+## The next building's picture takes its width from the screen. When the
+## screen narrows, the page is built again and still fits its panel.
+func test_steward_page_follows_a_new_screen_width() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1600, 720)
+	var wide: float = ts._panel.find_child("Picture_hall", true, false).custom_minimum_size.x
+	_holder.size = Vector2(1280, 720)
+	for i in range(4):
+		await game.get_tree().process_frame
+	var narrow: float = ts._panel.find_child("Picture_hall", true, false).custom_minimum_size.x
+	check(narrow < wide, "the picture narrowed from %d to %d" % [int(wide), int(narrow)])
+	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the page fits its panel")
+	_close()
+
+## The two columns of the steward page end level in every state: the next
+## building's picture takes the height that the cards under it leave, so
+## Hester's row lines up with the plan, and the panel keeps one height when a
+## job turns on. The picture stays large enough to show its building.
+func test_steward_columns_end_level() -> void:
+	for w in [1280, 1560, 1600]:
+		for s in STEWARD_STATES:
+			_steward_state(s)
+			var ts := _screen(true, false, w, 720)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var left: Control = ts._panel.find_child("StewardNext", true, false)
+			var right: Control = ts._panel.find_child("StewardSettings", true, false)
+			var lh := left.get_combined_minimum_size().y
+			var rh := right.get_combined_minimum_size().y
+			check(absf(lh - rh) <= 2.0, "%d %s: the left column is %d tall, the settings %d" % [w, s, int(lh), int(rh)])
+			check(absf(left.global_position.y - right.global_position.y) <= 2.0, "%d %s: the columns start level" % [w, s])
+			var pic: Control = ts._panel.find_children("Picture_*", "Control", true, false)[0]
+			check(pic.size.y >= 60.0, "%d %s: the picture is %d tall" % [w, s, int(pic.size.y)])
+			_close()
+
+## Each job card says in two words what the job does, as each plan card
+## does, so a beginner reads it without the help panel. The words and
+## pictures of every plan card and job card fit inside the card.
+func test_steward_job_cards_say_what_they_do() -> void:
+	_fresh()
+	var ts := _screen()
+	var want := {"Auto-build": "Builds daily", "Auto-hire": "Hires daily", "Auto-send": "To the hero"}
+	for name in want:
+		var card := _named(ts, name + ": Off")
+		check(card != null and _all_text(card).contains(want[name]), "%s says '%s'" % [name, want[name]])
+	for n in ts._panel.find_children("*", "Button", true, false):
+		var b := n as Button
+		if not (b.name.begins_with("Plan_") or b.name.begins_with("Job_")):
+			continue
+		var content: Control = b.get_child(0).get_child(0)
+		var need := content.get_combined_minimum_size() + Vector2(16, 16)
+		check(need.y <= b.size.y + 1.0, "%s: the content needs %d of %d high" % [b.name, int(need.y), int(b.size.y)])
+		check(need.x <= b.size.x + 1.0, "%s: the content needs %d of %d wide" % [b.name, int(need.x), int(b.size.x)])
+	_close()
 
 ## The building list has no half-empty rows and stays about as short as the
 ## list in version 0.3.1. The building that the plan suggests is the first

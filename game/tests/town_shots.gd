@@ -8,7 +8,8 @@ extends Node
 ##     --rendering-method gl_compatibility --script res://tests/town_shots_main.gd \
 ##     -- --out=/tmp/town_shots
 ## Add --still to render with reduced motion. Add --inset=left,top,right,bottom
-## to shrink the screen the way Android safe margins do. It never writes a save.
+## to shrink the screen the way Android safe margins do. Add --only=steward to
+## take only the steward pictures. It never writes a save.
 ##
 ## A run that waits more than WATCHDOG seconds for one picture asks the
 ## renderer to draw once more. If that frame does not come within WATCHDOG
@@ -24,11 +25,14 @@ var holder: Control
 var ts: Control
 var tag := ""
 var inset := Vector4.ZERO
+var only := ""
 
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			out = arg.substr(6)
+		if arg.begins_with("--only="):
+			only = arg.substr(7)
 		if arg.begins_with("--inset="):
 			var p := arg.substr(8).split(",")
 			inset = Vector4(float(p[0]), float(p[1]), float(p[2]), float(p[3]))
@@ -141,6 +145,12 @@ func _run() -> void:
 	add_child(bg)
 	add_child(holder)
 
+	if only == "steward":
+		await _steward_shots()
+		print("town shots done")
+		Sound.release_and_quit()
+		return
+
 	await _open(false, false, _start)
 	await shot("01_start_steward", 2.0)
 	ts.show_page("buildings")
@@ -224,5 +234,47 @@ func _run() -> void:
 	ts.handle_back()
 	ts._scroll.scroll_vertical = 100000
 	await shot("09b_big_counts_army", 0.5)
+	await _steward_shots()
 	print("town shots done")
 	Sound.release_and_quit()
+
+## The steward page in the states a player meets: day one with enough gold
+## and with little, each job on, a busy town and a finished one. The help
+## panel behind "?" follows the day-one and busy states.
+func _steward_shots() -> void:
+	await _open(false, false, _start)
+	await shot("s01_day1", 2.0)
+	if ts.has_method("open_steward_help"):
+		ts.open_steward_help()
+		await shot("s01a_day1_help", 0.6)
+		ts.handle_back()
+	await _open(false, false, func(): game.state["gold"] = 300)
+	await shot("s02_day1_little_gold", 1.5)
+	await _open(false, false, func():
+		game.state["gold"] = 1500
+		game.state["town"]["auto_recruit"] = true)
+	await shot("s03_auto_hire", 1.5)
+	await _open(true, false, func():
+		_midway()
+		game.state["town"]["pool"] = {"quay_guard": 8}
+		game.state["town"]["auto_build"] = true
+		game.state["town"]["auto_recruit"] = true
+		game.state["town"]["auto_send"] = true)
+	await shot("s04_midway_all_jobs", 1.5)
+	if ts.has_method("open_steward_help"):
+		ts.open_steward_help()
+		await shot("s04a_midway_help", 0.6)
+		ts.handle_back()
+	await _open(true, false, func():
+		_midway()
+		game.state["gold"] = 0
+		game.state["town"]["reserve"] = 2000
+		game.state["town"]["plan"] = "defence"
+		game.state["town"]["auto_build"] = true)
+	await shot("s05_build_waits_for_gold", 1.5)
+	await _open(true, false, func():
+		_restored()
+		game.set_flag("ferryman")
+		game.state["town"]["auto_build"] = true
+		game.state["town"]["auto_recruit"] = true)
+	await shot("s06_restored_all_built", 1.5)

@@ -1597,6 +1597,39 @@ func test_morning_report_shows_a_new_dwelling_and_its_recruits() -> void:
 	check(spent != null and spent.text == "−800", "the spent gold shows as −800")
 	dc.free()
 
+## The report says where the troops are: the week's recruits are ready to
+## hire, and Hester's hires wait in town. Under each new building is what it
+## gives, with the same icon and number as its card in the town.
+func test_morning_report_says_where_troops_wait_and_what_a_building_gives() -> void:
+	var report := [
+		{"kind": "gold", "amount": 750},
+		{"kind": "recruits", "troops": {"quay_guard": 12, "briar_scout": 9}},
+		{"kind": "built", "key": "hall", "name": Town.BUILDINGS["hall"]["name"]},
+		{"kind": "built", "key": "briar", "name": Town.BUILDINGS["briar"]["name"], "troops": {"briar_scout": 6}},
+		{"kind": "hired", "troops": {"briar_scout": 7, "quay_guard": 1}}]
+	for width in [1600, 1560, 1280]:
+		holder.size = Vector2(width, 720)
+		var dc: Control = DayChange.new()
+		dc.setup(8, report, true, false, true)
+		holder.add_child(dc)
+		dc.set_process(false)
+		await _frames(2)
+		var labels: Array = dc._report.find_children("*", "Label", true, false).map(func(l): return l.text)
+		check(labels.has("Ready to hire"), "width=%d: the recruits are ready to hire: %s" % [width, labels])
+		check(labels.has("Hired in town"), "width=%d: the hires wait in town: %s" % [width, labels])
+		check(not labels.has("New recruits") and not labels.has("Hester hired"), "width=%d: the old captions are gone" % width)
+		var rows: Array = dc._report.find_children("Benefit", "HBoxContainer", true, false)
+		eq(rows.size(), 2, "width=%d: a benefit row under each new building" % width)
+		var values: Array = dc._report.find_children("Value", "Label", true, false).map(func(l): return l.text)
+		check(values.has("+%d a day" % int(Town.BUILDINGS["hall"]["income"])), "width=%d: the Town Hall gives its gold: %s" % [width, values])
+		check(values.has("+%d a week" % int(Town.BUILDINGS["briar"]["growth"])), "width=%d: the Briar Range gives its archers: %s" % [width, values])
+		check(dc._report.find_children("Coins", "TextureRect", true, false).size() == 1, "width=%d: the Town Hall shows its coins" % width)
+		var screen: Rect2 = holder.get_global_rect()
+		for c in dc._report.find_children("*", "Control", true, false):
+			if (c as Control).is_visible_in_tree():
+				check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s fits the screen" % [width, c])
+		dc.free()
+
 
 ## Presses and releases at a point on the canvas, through the window's own
 ## transform, as a finger on the screen would.

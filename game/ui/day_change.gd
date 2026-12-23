@@ -3,9 +3,10 @@ extends Control
 ## appears with a short morning report, and then morning lifts the dark.
 ##
 ## The report is pictures with numbers: a coin with the gold that came in,
-## the new recruits as troop tiles with their counts, a building that Hester
-## built as its picture with its name, and the troops she hired. Only news
-## with no picture stays a short line of text.
+## the week's recruits that are ready to hire, as troop tiles with their
+## counts, a building that Hester built as its picture with its name and what
+## it gives, and the troops she hired, which wait in town. Only news with no
+## picture stays a short line of text.
 ##
 ## It lasts about 1.5 seconds, or 0.9 seconds for a night on a journey, so a
 ## walk of several days stays quick. A night that brings more than gold holds
@@ -23,6 +24,7 @@ signal finished
 const UnitTile := preload("res://ui/unit_tile.gd")
 const Icon := preload("res://ui/town_icon.gd")
 const BuildingPicture := preload("res://ui/building_picture.gd")
+const TownBuildings := preload("res://ui/town_buildings.gd")
 
 const NIGHT := Color(0.025, 0.035, 0.11)
 const DAWN := Color(1.0, 0.8, 0.5)
@@ -44,6 +46,11 @@ const BUILDING := Vector2(132, 88)
 const TAP_DELAY_MS := 400
 ## The colour of the gold that Hester spent.
 const SPENT := Color(0.94, 0.62, 0.5)
+## The captions over the troop groups. The week's recruits wait in the town
+## until someone hires them. Hired troops stay in the town until they are
+## sent to the army. Neither group is in the army yet.
+const READY_CAPTION := "Ready to hire"
+const HIRED_CAPTION := "Hired in town"
 
 var day := 0
 ## The report: one dictionary for each entry, from `items()`.
@@ -270,9 +277,9 @@ func _build_report() -> VBoxContainer:
 				minus.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				gold_row.add_child(minus)
 			"recruits":
-				groups.add_child(_group("New recruits", _tiles(e["troops"])))
+				groups.add_child(_group(READY_CAPTION, _tiles(e["troops"])))
 			"hired":
-				groups.add_child(_group("Hester hired", _tiles(e["troops"])))
+				groups.add_child(_group(HIRED_CAPTION, _tiles(e["troops"])))
 			"built":
 				var pic := BuildingPicture.new(String(e["key"]), "plain", BUILDING.x, BUILDING.y)
 				var col := UI.vbox(4)
@@ -280,6 +287,10 @@ func _build_report() -> VBoxContainer:
 				var name := UI.label(String(e["name"]), 18, UI.INK)
 				name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				col.add_child(name)
+				# What the building gives, as its card in the town shows it.
+				var gives := TownBuildings.benefit_row(String(e["key"]))
+				gives.alignment = BoxContainer.ALIGNMENT_CENTER
+				col.add_child(gives)
 				var content: Control = col
 				# A new dwelling's first recruits stand beside it.
 				if not e.get("troops", {}).is_empty():

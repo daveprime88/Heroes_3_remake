@@ -78,6 +78,8 @@ func _run() -> void:
 		await _hearths()
 	if only in ["", "ending"]:
 		await _ending()
+	if only in ["", "morning"]:
+		await _morning()
 	print("map look shots done")
 	Sound.release_and_quit()
 
@@ -127,3 +129,25 @@ func _ending() -> void:
 			var d := _dialogue()
 			if d:
 				d.queue_free()
+
+## The night before a new week, with the steward building and hiring: the
+## morning report shows the recruits ready to hire, the troops hired in town
+## and the new building with what it gives.
+func _morning() -> void:
+	await _scene("guardian", World.START, Vector2(World.START) + Vector2(0.5, 0.5), func():
+		game.state["day"] = 7
+		game.state["town"]["last_day"] = 7
+		game.state["mines"] = 1
+		game.state["gold"] = 2600
+		game.state["town"]["auto_build"] = true
+		game.state["town"]["auto_recruit"] = true
+		game.state["town"]["built"]["briar"] = true
+		game.state["hero"]["mp"] = 0)
+	var adv: Control = main.adventure
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var dc: Control = adv._day_change
+	dc.set_process(false)
+	dc.advance(0.75 - dc.t)
+	await shot("morning_report", 0.2)
+	dc.finish()

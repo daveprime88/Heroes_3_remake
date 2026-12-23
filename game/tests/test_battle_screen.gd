@@ -1035,6 +1035,23 @@ func test_preview_gives_damage_when_nothing_falls() -> void:
 	check(bs._info.text.begins_with("Attack 30 Fog Wisps: kills "), "a blow that kills keeps the kill count: " + bs._info.text)
 	_close(bs)
 
+## An Ember Bolt that can kill nobody gives its damage and that none fall, in
+## the words of an attack, and the label on the field agrees with the hint.
+func test_ember_preview_gives_damage_when_nothing_falls() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "storm_spirit", "count": 3}, {"type": "storm_spirit", "count": 1}]))
+	for id in [1, 2]:
+		var st: Dictionary = bs.battle.stack_by_id(id)
+		var h: Dictionary = bs.battle.spell_forecast("ember", id)[0]
+		eq(h["kills"], 0, "Ember Bolt cannot kill a Storm Spirit")
+		bs._pick_spell("ember")
+		_tap(bs, bs._px(st["pos"]))
+		var effect := "it survives" if st["count"] == 1 else "none fall"
+		eq(bs._info.text, "Cast Ember Bolt on %s: %d damage, %s. Tap again to cast." % [bs._name(st), h["dmg"], effect], "Ember hint")
+		eq(bs._pv["text"], "%d dmg" % h["dmg"], "Ember label on the field")
+		bs.handle_back()
+	eq(bs.battle.commands.size(), 0, "no order")
+	_close(bs)
+
 ## How much of the other figures the pills in `place` hide.
 func _cover(bs: Control, place: Array, target: int) -> float:
 	var area := 0.0

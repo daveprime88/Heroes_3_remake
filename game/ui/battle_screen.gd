@@ -1313,7 +1313,10 @@ func _tap_spell(st: Dictionary) -> void:
 	var color := UI.BLUE
 	if spell_mode == "ember":
 		var h: Dictionary = battle.spell_forecast("ember", st["id"])[0]
-		txt += ": %d damage, %s" % [h["dmg"], "all fall" if h["count"] == 0 else "kills %d" % h["kills"]]
+		var fall := "all fall" if h["count"] == 0 else "kills %d" % h["kills"]
+		if h["kills"] == 0:
+			fall = "it survives" if st["count"] == 1 else "none fall"
+		txt += ": %d damage, %s" % [h["dmg"], fall]
 		label = _spell_hit_label(h)
 		color = UI.RED
 	elif spell_mode == "mend":

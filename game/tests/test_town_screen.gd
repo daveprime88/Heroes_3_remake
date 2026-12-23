@@ -1577,12 +1577,14 @@ func test_the_first_card_is_the_likely_action() -> void:
 	check(not send.disabled, "the Send button is ready after the wait")
 	send.pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army + 8, "eight join the hero")
-	check(_first_in_list(ts) is Label, "nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	eq(_first_in_list(ts).name, "SendCard", "just after the send, the send card stays first and says who joined")
 	var after: Control = ts._scroll.find_child("SendCard", true, false)
 	check(after != null, "the send card stays on the page")
 	if after != null:
 		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
 	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
+	ts.show_page("troops")
+	check(_first_in_list(ts) is Label, "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
 	_close()
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
@@ -3154,3 +3156,60 @@ func test_a_hire_keeps_the_card_and_says_how_many() -> void:
 			check(card.get_global_rect().encloses(hired.get_global_rect()), "%d: the line fits the card" % w)
 		check(_troop_card_of(ts, "quay_guard").find_child("Hired", true, false) == null, "%d: the other card says nothing" % w)
 		_close()
+
+# --- A send says who joined (playtest F12) ---------------------------------
+
+## After Send troops to the hero, the send card stays where it was. The
+## hero's army shows its new counts, each group that gained carries a green
+## "+N", and one green line names who joined. A new page or a change to Keep
+## in town ends the message.
+func test_a_send_says_who_joined_and_keeps_the_card() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(1500)
+		game.state["town"]["pool"] = {}
+		game.state["town"]["garrison"] = {"quay_guard": 6, "bell_warden": 2}
+		var ts := _screen(false, true, w, 720)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var card: Control = ts._scroll.find_child("SendCard", true, false)
+		var at: float = card.global_position.y
+		var guards := int(game.state["army"][0]["count"])
+		var groups: int = game.state["army"].size()
+		_exact(card, "Send troops to the hero").pressed.emit()
+		for i in range(4):
+			await game.get_tree().process_frame
+		card = ts._scroll.find_child("SendCard", true, false)
+		check(card != null, "%d: the send card stays" % w)
+		if card == null:
+			_close()
+			continue
+		check(absf(card.global_position.y - at) <= 2.0, "%d: the card kept its place" % w)
+		var note: Label = card.find_child("Note", true, false)
+		eq(note.text, "Joined the army: 6 Quay Guards, 2 Bell Wardens.", "%d: the line names who joined" % w)
+		eq(note.get_theme_color("font_color"), UI.GREEN, "%d: the line is green" % w)
+		eq(note.get_line_count(), 1, "%d: the line fits one line" % w)
+		var marks := []
+		for tile in _tiles(card.find_child("Army", true, false)):
+			if tile.badge != "":
+				marks.append([tile.type_key, tile.count, tile.badge])
+		eq(marks, [["quay_guard", guards + 6, "+6"], ["bell_warden", 2, "+2"]], "%d: the army's new counts with what joined" % w)
+		eq(game.state["army"].size(), groups + 1, "%d: the wardens are a new group" % w)
+		check(_exact(card, "Send troops to the hero").disabled, "%d: nobody is left to send" % w)
+		ts.show_page("steward")
+		ts.show_page("troops")
+		card = ts._scroll.find_child("SendCard", true, false)
+		check(card == null or not _all_text(card).contains("Joined the army"), "%d: a new visit drops the message" % w)
+		_close()
+	_fresh(1500)
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	game.state["town"]["keep"] = "quarter"
+	var ts := _screen(true)
+	ts.show_page("troops")
+	ts.call_troops()
+	var card: Control = ts._scroll.find_child("SendCard", true, false)
+	check(_all_text(card).contains("Joined the army: 6 Quay Guards."), "Keep in town: the line names who left: " + _all_text(card))
+	ts._troops_at = -100000
+	_exact(ts, "Half").pressed.emit()
+	card = ts._scroll.find_child("SendCard", true, false)
+	check(not _all_text(card).contains("Joined the army"), "a change to Keep in town ends the message")
+	_close()

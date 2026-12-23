@@ -64,6 +64,9 @@ var _cards_width := 0.0
 ## Troops from the last manual hire, shown on the troops page until they
 ## are sent or the page changes.
 var _last_hire := {}
+## The last send to the hero, until the page changes or the troops change:
+## {moved: {type: count}, before: the army before the send}.
+var _last_sent := {}
 # What Android Back does on the open question, besides closing it.
 var _dialog_back := Callable()
 var _built_at := -BUILD_REPEAT_MS
@@ -252,6 +255,7 @@ func _place_pin() -> void:
 func show_page(key: String) -> void:
 	page = key
 	_last_hire = {}
+	_last_sent = {}
 	_building_rows = []
 	_refresh()
 	if key != "buildings":
@@ -1579,7 +1583,8 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	# troops wait but there is nothing to hire. With nothing to do on either
 	# card, the recruits lead.
 	var lead := "hire" if can_hire else ""
-	if send_ready or not _last_hire.is_empty() or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
+	if send_ready or not _last_hire.is_empty() or not _last_sent.is_empty() \
+			or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
 		lead = "send"
 	var send := _troops_send_card(town, moved, can_send, lead == "send" and send_ready)
 	var hire: PanelContainer = _troops_hire_card(safe, all, lead == "hire") if can_hire else null
@@ -1897,13 +1902,18 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var preview := _send_preview()
 	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, preview["stays"])
 	var army: Array = preview["army"]
+	var before: Array = Game.state["army"]
+	if not _last_sent.is_empty():
+		# Just sent: the army as it is now, with the troops that joined.
+		army = Game.state["army"]
+		before = _last_sent["before"]
 	here.custom_minimum_size.x = _troops_split(waiting.size(), army.size(), here.get_combined_minimum_size().x)
 	rows.add_child(here)
 	var arrow := TownIcon.new("send", 30)
 	arrow.name = "Arrow"
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rows.add_child(arrow)
-	var there := _troops_army_row(army)
+	var there := _troops_army_row(before, army)
 	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(there)
 	col.add_child(rows)
@@ -1915,7 +1925,10 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	act.add_child(_troops_auto_switch())
 	col.add_child(act)
 	var note := troops_note(town, moved, can_send)
-	var line := _text(note, 16, UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK, 100)
+	var tone := UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK
+	if not _last_sent.is_empty():
+		tone = UI.GREEN
+	var line := _text(note, 16, tone, 100)
 	line.name = "Note"
 	col.add_child(line)
 	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
@@ -1961,11 +1974,12 @@ func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges
 	return box
 
 ## The hero's army as pictures with counts, in the order of its groups. Each
-## group that the troops would join carries a green note with the number it
-## gains, and a group that the troops would start is a new picture at the
-## end. `after` is the army after a send, from the rules, so the notes mark
-## the groups that really gain troops.
-func _troops_army_row(after: Array) -> Control:
+## group that gains troops from `before` to `after` carries a green note with
+## the number. Before a send, `before` is the army now and `after` comes from
+## the rules, so a group that the troops would start is a new picture at the
+## end. Just after a send, `before` is the army before it and `after` the
+## army now, as the map's "Joined the army" card shows it.
+func _troops_army_row(before: Array, after: Array) -> Control:
 	var box := UI.vbox(4)
 	box.add_child(_caption("With %s" % Game.state["hero"]["name"]))
 	var flow := HFlowContainer.new()
@@ -1976,7 +1990,8 @@ func _troops_army_row(after: Array) -> Control:
 	for i in range(maxi(now.size(), after.size())):
 		var t: String = (now[i] if i < now.size() else after[i])["type"]
 		var n := int(now[i]["count"]) if i < now.size() else 0
-		var gain := (int(after[i]["count"]) if i < after.size() else n) - n
+		var was := int(before[i]["count"]) if i < before.size() else 0
+		var gain := (int(after[i]["count"]) if i < after.size() else was) - was
 		var tile := UnitTile.new(t, n, SEND_TILE)
 		if n == 0:
 			tile.band_text = "new"
@@ -2024,6 +2039,7 @@ func _troops_auto_switch() -> Button:
 ## next tap on the same spot lands on the same switch.
 func _troops_change(key: String, value) -> void:
 	var at := _scroll.scroll_vertical if _scroll != null else 0
+	_last_sent = {}
 	Game.state["town"][key] = value
 	Game.save()
 	Game.changed.emit()
@@ -2038,6 +2054,8 @@ func _troops_change(key: String, value) -> void:
 ## The one line under the send card. It names why troops cannot leave, or who
 ## was just hired, or else what Auto-send does.
 func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
+	if not _last_sent.is_empty():
+		return "Joined the army: %s." % _troop_list(_last_sent["moved"])
 	var waiting := _troops_present(town["garrison"])
 	var spare := Town.reinforcements(town)
 	if not waiting.is_empty() and not can_send:
@@ -2192,6 +2210,7 @@ func _after_hire(got: Dictionary, kind := "") -> void:
 	if not got.is_empty():
 		Sound.sfx("build")
 		_last_hire = got
+		_last_sent = {}
 		_troops_at = Time.get_ticks_msec()
 	Game.save()
 	Game.changed.emit()
@@ -2209,17 +2228,21 @@ func _troop_card_node(t: String) -> Control:
 			return c
 	return null
 
+## Sends the troops to the hero. The send card stays where it was and shows
+## the army with the troops that joined, and one green line names them.
 func call_troops() -> void:
 	if not (at_town or at_post):
 		return
+	var before: Array = Game.state["army"].duplicate(true)
 	var moved := Town.call_reinforcements(Game.state)
 	if not moved.is_empty():
 		Sound.sfx("pickup")
 		_troops_at = Time.get_ticks_msec()
+		_last_sent = {"moved": moved, "before": before}
 	_last_hire = {}
 	Game.save()
 	Game.changed.emit()
-	_refresh()
+	_refresh_in_place(func(): return _scroll.find_child("SendCard", true, false) if _scroll != null else null)
 
 # --- Quantity picker -----------------------------------------------------
 

@@ -449,6 +449,80 @@ func test_sidebar_fits_each_screen_width() -> void:
 			check(not row.intersects((other as Control).get_global_rect()), "%d: the lanterns row is clear of %s" % [width, other])
 		check(adv.minimap.get_global_rect().end.x <= side.end.x, "%d: the minimap stays in the sidebar" % width)
 
+## Presses and releases the mouse at `at` on the screen, through the viewport,
+## so the control that takes the tap is the one a player's finger reaches.
+func _press_screen(at: Vector2) -> void:
+	var pos: Vector2 = tree.root.get_final_transform() * at
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = pos
+		e.global_position = pos
+		tree.root.push_input(e)
+		await _frames(1)
+
+## The Hero and Goal buttons and the lanterns and candles take a tap in an
+## area larger than they look. Each area reaches into the margins and gaps
+## around it and never over the minimap, the hero card, the army cells or
+## another button. Each is at least 56 pixels tall in the fullest sidebar:
+## seven stacks, a companion, a level-up waiting and a journey.
+func test_small_sidebar_targets_take_taps_beyond_their_edges() -> void:
+	for width in [1600, 1560, 1280]:
+		for full in [false, true]:
+			await _make("guardian", World.START, func():
+				game.set_flag("moth")
+				if full:
+					game.state["companion"] = "bram"
+					game.state["hero"]["xp"] = 700
+					game.state["hero"]["mp"] = 12
+					game.state["army"] = []
+					for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "quay_guard", "briar_scout"]:
+						game.state["army"].append({"type": t, "count": 1240}), width)
+			if full:
+				_tap_cell(Vector2i(12, 7))
+				_tap_cell(Vector2i(12, 7))
+				await _frames(3)
+				check(adv._action.visible, "%d: the journey action shows" % width)
+			var name := "%d %s" % [width, "full" if full else "plain"]
+			var side: Rect2 = adv._side.get_global_rect()
+			var hero_b: Control = adv._look_buttons[0]
+			var goal_b: Control = adv._look_buttons[1]
+			var row: Rect2 = adv.hit_rect(adv._tracker)
+			var hero_hit: Rect2 = adv.hit_rect(hero_b)
+			var goal_hit: Rect2 = adv.hit_rect(goal_b)
+			check(row.size.y >= UI.TOUCH - 0.5, "%s: the lanterns row takes taps across %d pixels" % [name, row.size.y])
+			if not full:
+				check(row.size.y >= adv.TOUCH_ROOMY - 0.5, "%s: with room to spare, across %d pixels" % [name, row.size.y])
+			for h in [hero_hit, goal_hit]:
+				check(h.size.y >= UI.TOUCH + 12.0 and h.size.x >= UI.TOUCH + 12.0, "%s: a look button takes taps across %s" % [name, h.size])
+			for h in [row, hero_hit, goal_hit]:
+				check(side.encloses(h), "%s: %s stays in the sidebar" % [name, h])
+			check(not hero_hit.intersects(goal_hit), "%s: Hero and Goal do not share taps" % name)
+			for other in [adv.minimap, adv._hero_card]:
+				var o: Rect2 = (other as Control).get_global_rect()
+				check(not hero_hit.intersects(o) and not goal_hit.intersects(o), "%s: the look buttons stay clear of %s" % [name, other])
+			var strip: Rect2 = adv._army_strip.get_global_rect()
+			var cells := Rect2(strip.position, Vector2(strip.size.x, adv._army_cell_h()))
+			check(not row.intersects(cells), "%s: the lanterns row stays clear of the army cells" % name)
+			for other in [adv._action, adv._town_btn]:
+				if (other as Control).visible:
+					check(not row.intersects((other as Control).get_global_rect()), "%s: the lanterns row stays clear of %s" % [name, other])
+			# A tap in the gap above the candles and in the margin beside Goal.
+			# Each control says it takes the tap. Where the headless window
+			# shows the point, a tap through the viewport also reaches it.
+			var walks := walks_log.size()
+			var above := Vector2(row.end.x - 20, row.position.y + 2)
+			var beside := Vector2(goal_hit.end.x - 3, goal_hit.get_center().y)
+			check(adv._tracker._has_point(above - adv._tracker.global_position), "%s: the candles take a tap just above them" % name)
+			check(goal_b._has_point(beside - goal_b.global_position), "%s: Goal takes a tap in the margin beside it" % name)
+			if tree.root.get_visible_rect().has_point(beside):
+				await _press_screen(above)
+				check(adv._info.text.begins_with("Candle memories"), "%s: a tap above the candles counts them: %s" % [name, adv._info.text])
+				await _press_screen(beside)
+				check(adv._info.text.begins_with("Goal:"), "%s: a tap in the margin beside Goal shows the goal: %s" % [name, adv._info.text])
+			eq(walks_log.size(), walks, "%s: no tap walks" % name)
+
 # --- Cost -----------------------------------------------------------------
 
 ## Walking on along an open route reuses the planned way. A new search costs

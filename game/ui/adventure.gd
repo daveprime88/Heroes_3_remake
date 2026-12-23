@@ -47,8 +47,17 @@ var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
 const COIN_FLIGHT := 0.6
 const COIN_GAP := 0.07
-## The height of the row of lanterns and candles in the sidebar.
+## The height of the lanterns and candles in the sidebar.
 const TRACKER_H := 32.0
+## The height of their row. With the gap above and below it, the row takes a
+## tap across at least UI.TOUCH pixels.
+const TRACKER_ROW_H := 46.0
+## Where the sidebar has room to spare, a touch area grows to this height,
+## about 48 Android dp on a Pixel 6a.
+const TOUCH_ROOMY := 84.0
+## The shortest that the army cells get, when a journey and seven stacks fill
+## the sidebar.
+const ARMY_MIN_H := 58.0
 ## The tallest the minimap grows. On a wide screen the look buttons take the
 ## width it leaves, so the lanterns and candles fit under the army.
 const MINIMAP_MAX_H := 136.0
@@ -134,6 +143,8 @@ var _moves_shown := -1.0
 var _moves_fill: Tween
 ## Three lanterns and four candle memories under the army.
 var _tracker: Control
+## The Hero and Goal buttons beside the minimap.
+var _look_buttons: Array = []
 ## The small gold dot on the Town button: something in town can be bought.
 var _town_dot: Control
 ## The gold the counter last settled on, the place on screen where the next
@@ -260,8 +271,9 @@ func _build_sidebar() -> void:
 	mrow.add_child(minimap)
 	var looks := UI.vbox(6)
 	looks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	looks.add_child(_icon_button("Hero", "hero", func(): look_at_hero()))
-	looks.add_child(_icon_button("Goal", "goal", func(): look_at_goal()))
+	_look_buttons = [_icon_button("Hero", "hero", func(): look_at_hero()), _icon_button("Goal", "goal", func(): look_at_goal())]
+	for b in _look_buttons:
+		looks.add_child(b)
 	mrow.add_child(looks)
 	col.add_child(mrow)
 
@@ -318,7 +330,7 @@ func _build_sidebar() -> void:
 
 	# The army: one cell per stack. A tap opens the sheet on that stack.
 	_army_strip = Control.new()
-	_army_strip.custom_minimum_size = Vector2(0, 70)
+	_army_strip.custom_minimum_size = Vector2(0, ARMY_MIN_H)
 	_army_strip.mouse_filter = Control.MOUSE_FILTER_STOP
 	# The strip takes the sidebar's spare height, so a small screen keeps the
 	# buttons and a tall one shows larger troops.
@@ -327,9 +339,11 @@ func _build_sidebar() -> void:
 	_army_strip.gui_input.connect(_army_input)
 	col.add_child(_army_strip)
 
-	# The lanterns lit so far and the candle memories seen.
-	_tracker = Control.new()
-	_tracker.custom_minimum_size = Vector2(0, TRACKER_H)
+	# The lanterns lit so far and the candle memories seen. The row is taller
+	# than its icons, and its touch area reaches into the gaps around it.
+	_tracker = ReachControl.new()
+	_tracker.hit = _hit_local
+	_tracker.custom_minimum_size = Vector2(0, TRACKER_ROW_H)
 	_tracker.mouse_filter = Control.MOUSE_FILTER_STOP
 	_tracker.tooltip_text = "Lanterns lit and candle memories seen"
 	_tracker.draw.connect(_draw_tracker)
@@ -401,9 +415,15 @@ func _build_sidebar() -> void:
 	col.add_child(buttons)
 	_side.add_child(decor)
 
-## A square button with a drawn glyph and a short word under it.
+## A square button with a drawn glyph and a short word under it. Its touch
+## area reaches into the margins and gaps around it, as `_hit_local` says.
 func _icon_button(word: String, glyph: String, cb: Callable) -> Button:
-	var b := UI.button("", cb)
+	var b := ReachButton.new()
+	b.hit = _hit_local
+	b.focus_mode = Control.FOCUS_ACCESSIBILITY
+	b.pressed.connect(func():
+		Sound.sfx("tap")
+		cb.call())
 	b.custom_minimum_size = Vector2(UI.TOUCH + 6, 0)
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.tooltip_text = "Show the hero" if glyph == "hero" else "Show the goal"
@@ -426,6 +446,71 @@ func _icon_button(word: String, glyph: String, cb: Callable) -> Button:
 	b.add_child(art)
 	b.resized.connect(art.queue_redraw)
 	return b
+
+## A button that takes taps in the rect that `hit` returns for it, in its own
+## coordinates, and not only inside its own edges.
+class ReachButton extends Button:
+	var hit: Callable
+	func _has_point(p: Vector2) -> bool:
+		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
+
+## A control that takes taps in the rect that `hit` returns for it.
+class ReachControl extends Control:
+	var hit: Callable
+	func _has_point(p: Vector2) -> bool:
+		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
+
+## The rect of `c` that takes a tap, in the coordinates of `c`. The Hero and
+## Goal buttons reach to the sidebar's edge and top, and halfway into the gaps
+## beside the minimap and between each other. They stop at the minimap and at
+## the hero card. The lanterns and candles reach into the gaps above and
+## below their row and, where the army cells leave room, up toward the army
+## until the area is TOUCH_ROOMY tall.
+func _hit_local(c: Control) -> Rect2:
+	var own := Rect2(Vector2.ZERO, c.size)
+	if _side == null or _look_buttons.size() < 2:
+		return own
+	var g := c.get_global_rect()
+	var left := 0.0
+	var top := 0.0
+	var right := 0.0
+	var bottom := 0.0
+	if c in _look_buttons:
+		var side := _side.get_global_rect()
+		var hero_b: Rect2 = (_look_buttons[0] as Control).get_global_rect()
+		var goal_b: Rect2 = (_look_buttons[1] as Control).get_global_rect()
+		var between := maxf(0.0, goal_b.position.y - hero_b.end.y) / 2.0
+		left = maxf(0.0, g.position.x - minimap.get_global_rect().end.x) / 2.0
+		right = maxf(0.0, side.end.x - g.end.x)
+		if c == _look_buttons[0]:
+			top = maxf(0.0, g.position.y - side.position.y)
+			bottom = between
+		else:
+			top = between
+			bottom = maxf(0.0, _hero_card.get_global_rect().position.y - g.end.y)
+	elif c == _tracker:
+		var strip := _army_strip.get_global_rect()
+		var gap_above := maxf(0.0, g.position.y - strip.end.y)
+		var below := _next_shown(c)
+		bottom = maxf(0.0, below.get_global_rect().position.y - g.end.y) if below else 0.0
+		# Below the army cells the strip is empty, and a tap there does nothing.
+		var spare := maxf(0.0, _army_strip.size.y - _army_cell_h())
+		top = minf(gap_above + spare, maxf(gap_above, TOUCH_ROOMY - g.size.y - bottom))
+	return Rect2(Vector2(-left, -top), c.size + Vector2(left + right, top + bottom))
+
+## The next visible control after `c` in its container, or null.
+func _next_shown(c: Control) -> Control:
+	var parent := c.get_parent()
+	for i in range(c.get_index() + 1, parent.get_child_count()):
+		var n := parent.get_child(i) as Control
+		if n and n.visible:
+			return n
+	return null
+
+## The rect of `c` that takes a tap, on the screen.
+func hit_rect(c: Control) -> Rect2:
+	var r := _hit_local(c)
+	return Rect2(c.get_global_rect().position + r.position, r.size)
 
 ## A labelled bar: Control with `value`, `max_value` and `text` metadata.
 func _bar(col: Color) -> Control:
@@ -608,7 +693,7 @@ static func _thousands(n: int) -> String:
 
 ## Cells grow with the spare height, up to a size where the troops read well.
 func _army_cell_h() -> float:
-	return clampf(_army_strip.size.y, 70.0, 100.0)
+	return clampf(_army_strip.size.y, ARMY_MIN_H, 100.0)
 
 func _army_cell_w() -> float:
 	var n: int = maxi(Game.state["army"].size(), 4)
@@ -1527,20 +1612,23 @@ func _draw_tracker() -> void:
 	if Game.state.is_empty():
 		return
 	var w := _tracker.size.x
-	var h := _tracker.size.y
+	# The icons sit at the foot of the row, next to the buttons, and the room
+	# above them only takes taps.
+	var h := TRACKER_H
+	var y := _tracker.size.y - h / 2.0
 	var split := w * TRACKER_SPLIT
 	var lit := tracker_lit()
 	var lw := split / 3.0
 	for i in range(3):
-		_draw_lantern_icon(Vector2(lw * (i + 0.5), h / 2.0), h, i < lit)
-	_tracker.draw_line(Vector2(split, 6), Vector2(split, h - 6), Color(FRAME_GOLD, 0.35), 1.0)
+		_draw_lantern_icon(Vector2(lw * (i + 0.5), y), h, i < lit)
+	_tracker.draw_line(Vector2(split, y - h / 2.0 + 6), Vector2(split, y + h / 2.0 - 6), Color(FRAME_GOLD, 0.35), 1.0)
 	var mem := memories_seen()
 	var cw := (w - split) / maxf(1.0, mem.y)
 	var seen := 0
 	for o in World.OBJECTS:
 		if o["type"] != "candle":
 			continue
-		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), h / 2.0), h, Game.flag("memory_" + o["id"]))
+		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, Game.flag("memory_" + o["id"]))
 		seen += 1
 
 ## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows

@@ -431,33 +431,33 @@ func _steward_fit(left: Control, right: Control) -> void:
 	var h := pic.custom_minimum_size.y + gap
 	pic.custom_minimum_size.y = roundf(clampf(h, Steward.PICTURE_MIN, pic.custom_minimum_size.x / Steward.PICTURE_SHAPE))
 
-## Hester's portrait and name and the "?" that opens the help panel, then the
-## gold in town tomorrow. A tap on the portrait opens the help panel too.
-func _steward_top(out: Dictionary) -> VBoxContainer:
-	var top := UI.vbox(2)
+## Hester's portrait, her name, the gold in town tomorrow and a "?" mark, as
+## one row that is one button: a tap anywhere on it opens the help panel.
+func _steward_top(out: Dictionary) -> Button:
 	var head := UI.hbox(10)
 	var face := UI.portrait("hester", UI.TOUCH)
 	face.name = "Hester"
-	for c in face.get_children():
-		Steward.ignore_mouse(c)
-	_tappable(face, open_steward_help)
 	head.add_child(face)
+	var who := UI.vbox(0)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	who.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var n := UI.label("Hester · steward", 19, UI.GOLD)
 	n.autowrap_mode = TextServer.AUTOWRAP_OFF
-	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(n)
-	var help := UI.button("?", open_steward_help, UI.TOUCH)
-	help.name = "HelpButton"
-	help.accessibility_name = "Steward help"
-	help.add_theme_font_size_override("font_size", 26)
-	help.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(help)
-	top.add_child(head)
+	who.add_child(n)
 	var gold := _steward_fact("coin", "%d gold tomorrow" % int(out["tomorrow"]["gold"]), UI.INK)
 	gold.name = "Tomorrow"
-	top.add_child(gold)
-	return top
+	who.add_child(gold)
+	head.add_child(who)
+	var mark := Steward.HelpMark.new()
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(mark)
+	var help := Steward.row_button(head)
+	help.name = "HelpButton"
+	help.accessibility_name = "Steward help"
+	help.pressed.connect(func():
+		Sound.sfx("tap")
+		open_steward_help())
+	return help
 
 ## What Hester buys next. With Auto-build off, the plan's next building,
 ## which waits for the player. With Auto-build on, the next building she
@@ -499,7 +499,8 @@ func _steward_picture_size() -> Vector2:
 	return Vector2(maxf(_steward_width - 20.0, 160.0), Steward.PICTURE_MIN)
 
 ## The next building as a card: its picture with the badges of the Buildings
-## page and a tag that says when, then its name and its cost. When the player
+## page and a tag that says when, then its name and its cost, and what it
+## gives as a picture and a number, as on the Buildings page. When the player
 ## builds it by hand (`manual`), a second line says how much gold is missing
 ## or that it uses the reserve, as on the Buildings page. A tap anywhere on
 ## the card opens the building's closer look.
@@ -525,9 +526,19 @@ func _next_building_card(key: String, tag: String, manual := false) -> PanelCont
 	row.add_child(n)
 	row.add_child(_steward_fact("coin", str(cost), UI.GOLD))
 	col.add_child(row)
+	# What it gives, and the note beside it when both fit on one line.
+	var gives := UI.hbox(14)
+	gives.name = "Gives"
+	gives.add_child(_benefit(key, false, Callable(), Steward.BENEFIT_PX))
+	col.add_child(gives)
 	if note != null:
 		note.name = "Note"
-		col.add_child(note)
+		note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var room := _steward_picture_size().x
+		if gives.get_combined_minimum_size().x + 14.0 + note.get_combined_minimum_size().x <= room:
+			gives.add_child(note)
+		else:
+			col.add_child(note)
 	var card := PanelContainer.new()
 	card.name = "NextBuilding"
 	card.set_meta("building", key)
@@ -1171,8 +1182,8 @@ func _card_box(key: String, focused: bool, is_next := false) -> StyleBoxFlat:
 
 ## The benefit row. A creature in it shows its strengths when tapped. `back`
 ## runs when the player leaves the creature's look.
-func _benefit(key: String, big := false, back := Callable()) -> Control:
-	var row := Info.benefit_row(key, big)
+func _benefit(key: String, big := false, back := Callable(), small := 0.0) -> Control:
+	var row := Info.benefit_row(key, big, small)
 	var unit := row.get_node_or_null("Unit")
 	if unit != null:
 		unit.tapped.connect(func(t): open_unit(t, -1, back))

@@ -136,10 +136,14 @@ static func picture(key: String, look: String, w: float, h: float) -> Control:
 ## The benefit as a row: a picture or icon, then the number. Spell buildings
 ## show each spell's picture with its name. `big` is for the closer look.
 ## A creature picture in the row is a UnitTile, so the caller can connect its
-## `tapped` signal to show the creature's strengths.
-static func benefit_row(key: String, big := false) -> HBoxContainer:
+## `tapped` signal to show the creature's strengths. `small` gives the
+## picture that height instead, for a card with little room. A small row
+## shows spell paintings without their names.
+static func benefit_row(key: String, big := false, small := 0.0) -> HBoxContainer:
 	var info := benefit(key)
 	var px := 64.0 if big else 52.0
+	if small > 0.0:
+		px = small
 	var row := UI.hbox(10)
 	row.name = "Benefit"
 	row.set_meta("kind", info["kind"])
@@ -168,13 +172,17 @@ static func benefit_row(key: String, big := false) -> HBoxContainer:
 				pic.custom_minimum_size = Vector2(px * 1.7, px * 0.9)
 				pic.name = "Spell_" + sp
 				cell.add_child(pic)
+				# A small row shows the paintings alone. The look names them.
+				if small > 0.0:
+					row.add_child(cell)
+					continue
 				var n := UI.label(Creatures.SPELLS[sp]["name"], 17 if big else 16, UI.BLUE)
 				n.autowrap_mode = TextServer.AUTOWRAP_OFF
 				n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				cell.add_child(n)
 				row.add_child(cell)
 			return row
-	var v := UI.label(info["value"], 28 if big else 22, UI.GOLD)
+	var v := UI.label(info["value"], 28 if big else (20 if small > 0.0 else 22), UI.GOLD)
 	v.autowrap_mode = TextServer.AUTOWRAP_OFF
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	v.name = "Value"

@@ -2248,6 +2248,38 @@ func test_steward_next_purchase_follows_the_jobs() -> void:
 	eq(pic.state, "built", "the Built ribbon")
 	_close()
 
+## The next building's card shows what the building gives as a picture and a
+## number, the same row as its card on the Buildings page: coins and the
+## daily gold, a recruit and the weekly growth, or the spells it teaches.
+func test_steward_next_building_shows_its_benefit() -> void:
+	var Info: Script = load("res://ui/town_buildings.gd")
+	# The plan, what stands already, and the building the card shows.
+	for c in [["growth", [], "hall"], ["defence", ["hall"], "briar"], ["magic", ["hall"], "study"]]:
+		_fresh(1500)
+		game.state["town"]["plan"] = c[0]
+		for k in c[1]:
+			Town.restore(game.state["town"], k)
+		var ts := _screen(true, false, 1280, 720)
+		var card: Control = ts._panel.find_child("NextBuilding", true, false)
+		eq(card.get_meta("building"), c[2], "%s: the next building" % c[0])
+		var row: Control = card.find_child("Benefit", true, false)
+		check(row != null, "%s: the card has a benefit row" % c[0])
+		if row == null:
+			_close()
+			continue
+		var info: Dictionary = Info.benefit(c[2])
+		eq(row.get_meta("kind"), info["kind"], "%s: the same kind of picture as the Buildings page" % c[0])
+		match info["kind"]:
+			"spells":
+				for sp in info["spells"]:
+					check(row.find_child("Spell_" + sp, true, false) != null, "%s: the picture of %s" % [c[0], sp])
+			_:
+				eq(row.get_node("Value").text, info["value"], "%s: the number" % c[0])
+		if info["kind"] == "unit":
+			row.get_node("Unit").tapped.emit(info["unit"])
+			eq(_look(ts), "UnitLook", "%s: the recruit shows its strengths" % c[0])
+		_close()
+
 ## At both phones and the desktop, in every state, the steward page stays in
 ## the screen, every control is a touch target, and no two controls or cards
 ## overlap.

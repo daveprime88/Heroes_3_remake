@@ -393,7 +393,8 @@ func test_every_flame_turns_gold_at_the_homecoming() -> void:
 
 ## The first chest, scholar and salt mine that the player has revealed and
 ## not used glint. A find under the fog does not glint. Once the player uses
-## one of a kind, no object of that kind glints.
+## one of a kind, no object of that kind glints. Nothing glints from the third
+## lantern on.
 func test_the_first_unused_finds_glint() -> void:
 	var mv := _view()
 	eq(mv.GLINT_KINDS, ["chest", "scholar", "mine"], "the kinds that glint")
@@ -412,6 +413,12 @@ func test_the_first_unused_finds_glint() -> void:
 	eq(mv.glint_targets(), ["chest_crossroads", "scholar_road", "mine_salt"], "with all revealed, the first of each kind glints")
 	game.state["done"]["scholar_road"] = true
 	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "after one scholar no scholar glints")
+	game.state["lanterns"] = 2
+	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "the finds still glint after the second lantern")
+	# Mote asks the last question with the third lantern lit and no ending.
+	game.state["lanterns"] = 3
+	eq(mv.glint_targets(), [], "nothing glints during the last question")
+	game.state["lanterns"] = 2
 	game.state["ending"] = "beacon"
 	eq(mv.glint_targets(), [], "nothing glints at the homecoming")
 	game.state["ending"] = ""

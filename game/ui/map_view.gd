@@ -959,9 +959,10 @@ const GLINT_KINDS := ["chest", "scholar", "mine"]
 
 ## The ids of the objects that glint: for each kind in GLINT_KINDS, the
 ## first one in World.OBJECTS that the player has revealed and not used, and
-## none once she has used one of that kind. Nothing glints at the homecoming.
+## none once she has used one of that kind. Nothing glints from the third
+## lantern on, while Mote asks the last question and at the homecoming.
 func glint_targets() -> Array:
-	if String(Game.state.get("ending", "")) != "":
+	if int(Game.state.get("lanterns", 0)) >= 3 or String(Game.state.get("ending", "")) != "":
 		return []
 	var used := {}
 	for o in World.OBJECTS:

@@ -29,29 +29,32 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ### Work in progress
 
-Version 0.5.0 is in progress since 23 December. Each branch below lives in its own worktree. `agent/astra-score` and `agent/astra-story-fix` are merged so far. The coordinator merges them into `agent/three-lanterns-build`, runs `game/tests/run.sh`, builds and tests on the emulator.
+Version 0.5.0 is in progress since 23 December. The build branch is at `cd23d38` plus this handoff. `game/tests/run.sh` passed 470 tests there. No 0.5.0 package is built yet, and `game/export_presets.cfg` still says 0.4.0.
 
-| Branch | Owner | Work |
+Merged into the build branch so far, each after a second agent reviewed it and fixed what it confirmed:
+
+| Branch | Work |
+| --- | --- |
+| `agent/astra-score` | Astra 6.3 reworked `map` and `town` so that the strings lead, and raised the quiet openings of `battle_3` and `town_2`. Its assessment of all 12 tracks is `build/review/astra-score/assessment.md`. |
+| `agent/astra-story-fix` | Astra's items 2, 4, 16, 17 and the help text of 18. |
+| `agent/no-reach-fix` | The green reach outline and the red guard-zone patch are gone. `game/ui/reach.gd` is deleted. The route preview stays: green arrows for today, a moon at the camp, red arrows for later days and a "Day 2" label at the goal. |
+| `agent/music-shuffle-fix` | Each town visit and each ordinary battle picks a track other than the one before. A crossing of the river or the cliffs crossfades to one of the other two map tracks. The shuffle has its own random source and no save key. |
+| `agent/tab-steward-fix`, `agent/tab-troops-fix`, `agent/tab-hero-fix` | The Steward, Troops and Hero tabs of the town are picture cards. `town_screen.gd` grew to about 2,500 lines. |
+| `cd23d38`, by the coordinator | Lantern battles keep one track: `battle_3` at the market and the mill, `battle` at the breakwater (`Sound.LANTERN_BATTLE_TRACKS`). |
+
+Still running, each in its own worktree with a reviewer that follows on a `-fix` branch. Merge the `-fix` branch of each pair.
+
+| Branch | Base and workflow | Work |
 | --- | --- | --- |
-| `agent/no-reach`, then `agent/no-reach-fix` | Claude Opus agents | Remove the green dotted reach outline and the red guard-zone patch from the map. The route preview and the Moves bar stay. |
-| `agent/music-shuffle`, then `-fix` | Claude Opus agents | Pick the town, map and battle track at random, never the same track twice in a row. The map track changes when the hero crosses the river or the cliffs. |
-| `agent/tab-steward`, `agent/tab-troops`, `agent/tab-hero`, each then `-fix` | Claude Opus agents | Rebuild the Steward, Troops and Hero tabs of the town as picture cards with short text, on the model of the Buildings tab. The three branches share `game/ui/town_screen.gd`, so expect small merge conflicts. |
-| `agent/astra-score` | Astra 6.3 (`gpt-6.3-astra` on the `codex` provider) | Done and merged as `b85fdba`. Astra reworked `map` and `town` so that the strings lead, and raised the quiet openings of `battle_3` and `town_2`. The assessment of all 12 tracks is `build/review/astra-score/assessment.md`, with before and after audio beside it. |
-| none, read-only | Astra 6.3 | Done. Astra played 0.4.0 on the emulator to the beacon ending and ranked 18 changes in `build/review/astra-assessment/report.md`. The emulator is free again. |
-| `agent/astra-battle`, then `-fix` | Claude Opus agents, from `a07af96`, in the workflow `wf_98a19916-750`. A first run stopped before any edit, because its worktree started at an older commit than its brief named. | Astra's items 3, 6, 10 and 15: a turn prompt that teaches Wait, a clear job and mark for the Lantern Moths with correct defeat advice, the cost of Quick combat, and a damage range when an attack kills nobody. |
-| `agent/astra-story`, then `-fix` | Claude Opus agents | Done and merged as `a07af96`. Astra's items 2, 4, 16, 17 and the help text of 18: both companions side by side before the choice, Fight and Not yet after a restart, fewer repeated story pages, the last level-up inside the hero sheet at the ending, and a correct help text. The reviewer's suite passed 437 tests. |
+| `agent/astra-battle` | `a07af96`, `wf_98a19916-750` | Astra's items 3, 6, 10 and 15 on the battle screen. |
+| `agent/astra-autosend` | `cd23d38`, `wf_574883f3-ac7` | Item 1: with Auto-send on, troops join when the hero passes a signal post. The agent reruns the 1,440 balance runs before and after and writes `build/review/astra-autosend/tables.md`. Item 12: travel messages that do not contradict each other. |
+| `agent/astra-map-guide` | same | Items 7, 8, 13 and the Town dot of 18: the Goal button, the candle row, larger touch areas and a three-state Town dot. |
+| `agent/astra-map-look` | same | Items 5, 9 and 11: warm windows at paid hearths, a visible difference between the two endings, a glint on the first unused chest and scholar, and clearer labels in the morning report. |
+| `agent/town-polish` | same | The 18 weaknesses that the three tab reviewers left open, among them a figure font in which "1" reads as "I" on the level-up cards. |
 
-The first five Opus pairs run in the workflow `wf_1fb04156-3c9` and the two Astra pairs in `wf_6c4624fb-026`. Its script and its results are under `~/.claude/projects/-Users-davidprime-github-Heroes-3-remake/5f7b5227-e94c-4d38-9032-a9cd349bf6b3/`. Each implementer is followed by a reviewer that fixes what it confirms on a `-fix` branch, so merge the `-fix` branch of each pair.
+`agent/astra-autosend` and `agent/astra-map-guide` both edit `game/ui/adventure.gd`, so expect small merge conflicts. The script `scratchpad/take.py` of the coordinator's session resolved earlier conflicts by taking one side or both.
 
-The coordinator accepted all 18 of Astra's gameplay items. Still to start, after `agent/no-reach` merges, because they change `adventure.gd`, `map_view.gd` and `day_change.gd`:
-
-- Item 1, which Astra ranks first: with Auto-send on, troops join the army when the hero passes a signal post, not only when the player taps the post. Compare the balance simulation before and after.
-- Items 7, 8, 12 and 13: a reliable Goal button at the last step, a candle row that points to the nearest unseen candle, travel messages that do not contradict each other, and larger touch areas for the small map symbols.
-- Items 5, 9, 11 and the Town dot of 18: warm windows at paid hearths and a visible difference between the two endings, a glint on the first unused chest and scholar, clearer labels in the morning report, and an outlined Town dot when every purchase would use the reserve.
-
-Astra's music advice, also accepted: the market and mill lantern battles play `battle_3`, and the breakwater keeps `battle`. Other battles shuffle. The coordinator adds this after `agent/music-shuffle` merges. Astra found no town-entry sting in the code, so David's "dun" is still not identified.
-
-After the merges, the coordinator updates `build/feedback/Music-0.4.html` for the shuffle and the reworked tracks, and releases 0.5.0 to `build/release/`.
+After these merge: run `game/tests/run.sh`, set version 0.5.0 (Android version code 6) in `game/export_presets.cfg`, build with `tools/android-build.sh --ref HEAD` and `tools/desktop-build.sh --ref HEAD`, play the APK on the emulator to an ending, and copy the release files to `build/release/`. The music page for David is ready: `build/feedback/Music-0.5.html`. Astra found no town-entry sting in the code, so David's "dun" is still not identified.
 
 Before this round, every `agent/*` branch was merged or cherry-picked onto the build branch.
 
@@ -63,12 +66,9 @@ Open defects and limits:
 - On the emulator, the map appears 4 to 6 seconds after Continue on a battle result. The button reads "Returning to the map…" at once. The emulator renders in software, so time this on a phone before changing code.
 - Tap and footstep now sit about 21 dB under the music in a capture from the emulator. They may be inaudible on a phone speaker while the music is loud. The Effects slider raises them.
 - A battle saved mid-fight by version 0.3.0 replays under the older Glimmer rule in 0.3.1. Version 0.3.0 ran only on the emulator.
-- The reach outline is still in the 0.4.0 build. David asked on 23 December to remove it. `agent/no-reach` does that.
-- The Steward, Troops and Hero tabs of the town are still mostly text in the 0.4.0 build. The three `agent/tab-*` branches rebuild them.
 - Several building pictures are crops that no longer match the place in the town panorama. The forge picture is the shipyard with a glow, because no painting shows an anvil.
 - The goal line names the market while the first lantern moment still plays. Lantern Moths have no ally frame in battle. The third lantern has no lantern sound.
 - The gold dot on the Town button shows when a building is affordable, even when the purchase would go below the gold reserve.
-- `battle_3` and `town_2` start quietly. The mill lantern battle plays the light `battle_2`. The earlier `map` and `town` tracks do not lead with strings as the new tracks do.
 - A player who never visits the town and declines help after each defeat can stall at the mill or the breakwater. Of 96 such simulated runs, 18 gave up. Every simulated style that hires, uses the steward or accepts help reached the ending.
 
 Decisions that David has not seen yet:
@@ -81,7 +81,7 @@ Decisions that David has not seen yet:
 - A workflow worktree can start at the commit of `origin`, not at the local tip. Tell each agent to create its branch at a named commit.
 
 - A new dwelling now gives its first week of recruits at once (`agent/town-rules`). Before, a new dwelling was empty until the next week began. In 1,440 simulated runs before and 1,440 after, no play style reached the ending less often or lost more battles. Styles that use the town bring a larger army to the last battle. Wins of the last battle without a loss fell from 38 to 7 of 672. The beginner styles did not change, because the Growth plan still builds income first. `build/review/town-rules/tables.md` holds the tables. David can reverse this rule.
-- The town music changes each day, in the order `town`, `town_2`, `town_3`. The map music changes by area: `map` west of the river, `map_2` between the river and the cliffs, `map_3` east of the cliffs. The battle music follows the terrain. See `Sound.TRACKS` and `Sound.BATTLE_TRACKS` in `game/autoload/sound.gd`.
+- Battles do not all shuffle. David asked for a shuffle, and Astra advised the heaviest track for the lantern battles, so the three lantern battles keep a fixed track and the others shuffle.
 - The opening is three pages. The removed lines moved into later scenes, and one-time hints on the map replace the rest.
 - After a walk, the map shows a hint that names the nearest unseen candle. The hint is skipped after a walk that used the town or a signal post.
 

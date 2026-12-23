@@ -29,32 +29,30 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ### Work in progress
 
-Version 0.5.0 is in progress since 23 December. The build branch is at `cd23d38` plus this handoff. `game/tests/run.sh` passed 470 tests there. No 0.5.0 package is built yet, and `game/export_presets.cfg` still says 0.4.0.
+Version 0.5.0 (Android version code 6) is on the build branch since 24 December. `game/tests/run.sh` passed 536 tests at `29140eb`. `tools/android-build.sh --ref HEAD` built `build/android/three-lanterns-6.apk` from `29140eb`, and all 14 checks passed. This APK is an interim build: one more polish branch is still to merge, and the release files in `build/release/` are still 0.4.0.
 
-Merged into the build branch so far, each after a second agent reviewed it and fixed what it confirmed:
+Merged into the build branch for 0.5.0, each after a second agent reviewed it and fixed what it confirmed:
 
 | Branch | Work |
 | --- | --- |
 | `agent/astra-score` | Astra 6.3 reworked `map` and `town` so that the strings lead, and raised the quiet openings of `battle_3` and `town_2`. Its assessment of all 12 tracks is `build/review/astra-score/assessment.md`. |
+| `agent/no-reach-fix` | The green reach outline and the red guard-zone patch are gone. `game/ui/reach.gd` is deleted. The route preview stays: green arrows for today, a moon at the camp, red arrows for later days and a day label at the goal. |
+| `agent/music-shuffle-fix`, then `cd23d38` | Each town visit and each ordinary battle picks a track other than the one before. A crossing of the river or the cliffs crossfades to one of the other two map tracks. Lantern battles keep one track: `battle_3` at the market and the mill, `battle` at the breakwater (`Sound.LANTERN_BATTLE_TRACKS`). The shuffle has its own random source and no save key. |
+| `agent/tab-steward-fix`, `agent/tab-troops-fix`, `agent/tab-hero-fix`, `agent/town-polish-fix` | The Steward, Troops and Hero tabs of the town are picture cards, with 18 review points closed. The figures on the level-up cards and the Hero tab use a font in which 1 does not read as a capital I. |
 | `agent/astra-story-fix` | Astra's items 2, 4, 16, 17 and the help text of 18. |
-| `agent/no-reach-fix` | The green reach outline and the red guard-zone patch are gone. `game/ui/reach.gd` is deleted. The route preview stays: green arrows for today, a moon at the camp, red arrows for later days and a "Day 2" label at the goal. |
-| `agent/music-shuffle-fix` | Each town visit and each ordinary battle picks a track other than the one before. A crossing of the river or the cliffs crossfades to one of the other two map tracks. The shuffle has its own random source and no save key. |
-| `agent/tab-steward-fix`, `agent/tab-troops-fix`, `agent/tab-hero-fix` | The Steward, Troops and Hero tabs of the town are picture cards. `town_screen.gd` grew to about 2,500 lines. |
-| `cd23d38`, by the coordinator | Lantern battles keep one track: `battle_3` at the market and the mill, `battle` at the breakwater (`Sound.LANTERN_BATTLE_TRACKS`). |
+| `agent/astra-battle-fix` | Astra's items 3, 6, 10 and 15: a turn prompt that offers Wait, the Lantern Moths marked with a gold shield and advice that fits the hero, the cost of Quick combat, and the damage range when an attack kills nobody. |
+| `agent/astra-autosend-fix` | Astra's item 1: with Auto-send on, troops join when the hero passes a signal post or Saltmere (`Game.send_in_passing`). Item 12: travel messages. The balance tables are `build/review/astra-autosend/tables.md`. |
+| `agent/astra-map-guide-fix` | Astra's items 7, 8, 13 and the Town mark of 18. |
+| `agent/astra-map-look-fix` | Astra's items 5, 9 and 11, and one page for the four families at the ending. |
 
-Still running, each in its own worktree with a reviewer that follows on a `-fix` branch. Merge the `-fix` branch of each pair.
+Still running in the workflow `wf_2c98b3b8-13a`:
 
-| Branch | Base and workflow | Work |
-| --- | --- | --- |
-| `agent/astra-battle` | `a07af96`, `wf_98a19916-750` | Astra's items 3, 6, 10 and 15 on the battle screen. |
-| `agent/astra-autosend` | `cd23d38`, `wf_574883f3-ac7` | Item 1: with Auto-send on, troops join when the hero passes a signal post. The agent reruns the 1,440 balance runs before and after and writes `build/review/astra-autosend/tables.md`. Item 12: travel messages that do not contradict each other. |
-| `agent/astra-map-guide` | same | Items 7, 8, 13 and the Town dot of 18: the Goal button, the candle row, larger touch areas and a three-state Town dot. |
-| `agent/astra-map-look` | same | Items 5, 9 and 11: warm windows at paid hearths, a visible difference between the two endings, a glint on the first unused chest and scholar, and clearer labels in the morning report. |
-| `agent/town-polish` | same | The 18 weaknesses that the three tab reviewers left open, among them a figure font in which "1" reads as "I" on the level-up cards. |
+- `agent/last-polish`, then `agent/last-polish-fix`, from `29140eb`: twelve small points that the reviewers left open, among them the Auto-send wording in the town and a warm window that is too small to see.
+- An Opus agent plays `three-lanterns-6.apk` on the emulator and writes to `build/review/playtest-0.5.0/`. It owns the emulator until it finishes.
 
-`agent/astra-autosend` and `agent/astra-map-guide` both edit `game/ui/adventure.gd`, so expect small merge conflicts. The script `scratchpad/take.py` of the coordinator's session resolved earlier conflicts by taking one side or both.
+To finish 0.5.0: merge `agent/last-polish-fix`, fix what the playtest finds, run `game/tests/run.sh`, rebuild with `tools/android-build.sh --ref HEAD` and `tools/desktop-build.sh --ref HEAD`, check the new APK on the emulator, copy the release files to `build/release/` as for 0.4.0, add a 0.5.0 section to `docs/PLAYTEST.md`, and create `backup/12-version-0.5.0`. The music page for David is `build/feedback/Music-0.5.html`.
 
-After these merge: run `game/tests/run.sh`, set version 0.5.0 (Android version code 6) in `game/export_presets.cfg`, build with `tools/android-build.sh --ref HEAD` and `tools/desktop-build.sh --ref HEAD`, play the APK on the emulator to an ending, and copy the release files to `build/release/`. The music page for David is ready: `build/feedback/Music-0.5.html`. Astra found no town-entry sting in the code, so David's "dun" is still not identified.
+`game/tests/run.sh` gives each suite 15,000 frames. The adventure suite needed more than the earlier 4,500, and the script then reported a failure with no failed test.
 
 Before this round, every `agent/*` branch was merged or cherry-picked onto the build branch.
 
@@ -72,6 +70,13 @@ Open defects and limits:
 - A player who never visits the town and declines help after each defeat can stall at the mill or the breakwater. Of 96 such simulated runs, 18 gave up. Every simulated style that hires, uses the steward or accepts help reached the ending.
 
 Decisions that David has not seen yet:
+
+- Auto-send delivers on the road. In 1,440 simulated runs before and 1,440 after, no play style reached the ending less often or lost more battles. The beginner styles lose far fewer battles: 4 in 48 Guardian runs where they lost 20, and 6 in 48 Spellcaster runs where they lost 16. Styles that walked to a post before each lantern now skip that trip and reach the last battle with a smaller army, with no defeat before or after.
+- A step into a guard's zone beside a signal post delivers no troops before the fight. Astra asked for delivery on a safe step only. The harbour post is the one place where this matters.
+- The Town button shows a full gold dot when something can be bought and the reserve stays whole, and a gold ring when every purchase would use the reserve. One affordable recruit is enough for the full dot.
+- In the fullest sidebar (seven army groups, a level-up waiting and the action panel open) the army pictures are 58 px high where they were 70, so that the lantern and candle row can take taps over 56 px.
+- The ending shows the four families on one page with a candle mark and a hearth mark for each. After the last choice the view glides to the lighthouse, so that the boats are in view.
+- The morning report labels its troop columns "Ready to hire" and "Hired in town".
 
 - Meeting either traveller at the market opens one panel with a picture card for Bram and one for Odile. `pending_story` of `bram` or `odile` with no companion means that this panel is open. No save key was added.
 - Continue during a lantern scene replays the scene and then asks Fight or Not yet. It no longer starts the battle directly. A return to a lantern after Not yet in the same session skips the scene.

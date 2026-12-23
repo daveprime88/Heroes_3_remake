@@ -16,6 +16,7 @@ const LanternMoment := preload("res://ui/lantern_moment.gd")
 const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
 const RewardIcon := preload("res://ui/reward_icon.gd")
+const GoldCandle := preload("res://ui/gold_candle.gd")
 
 var screen: Control
 var adventure: Control
@@ -683,8 +684,9 @@ func _show_find() -> void:
 ## How dark the backdrop of the level-up page is, so that nothing behind it
 ## competes with its text. The screen blends in linear light, so a dim lets
 ## through more than its alpha suggests. On the recap the ending's lines sit
-## right behind the page's own, so there the backdrop is solid.
-const LEVELUP_DIM := 0.9
+## right behind the page's own, so there the backdrop is solid. On the map
+## the lifted heading sits over the goal bar, whose line showed through 0.9.
+const LEVELUP_DIM := 0.96
 const LEVELUP_DIM_RECAP := 1.0
 
 func show_levelup() -> void:
@@ -969,6 +971,9 @@ func _frame_homecoming() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
 		adventure.map.hold_candles_blue()
+	# The gold candle is recoloured pixel by pixel on its first use. Doing it
+	# here keeps that pause out of the page on which the candles turn.
+	GoldCandle.texture()
 
 func show_ending() -> void:
 	var root := Harbour.new()

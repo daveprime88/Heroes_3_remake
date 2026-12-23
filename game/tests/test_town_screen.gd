@@ -1240,6 +1240,33 @@ func test_an_odd_last_equipment_card_is_wide() -> void:
 	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
 	_close()
 
+## The equipment card on the Hero page and the map's hero sheet say the same
+## thing about each piece, from the rules: the Lamplighter's Hook adds 1 Power
+## and its Knowledge adds 10 Mana.
+func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
+	_wren_high()
+	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
+	var ts := _screen()
+	ts.show_page("hero")
+	var sheet: Control = load("res://ui/hero_sheet.gd").build()
+	game.get_tree().root.add_child(sheet)
+	for a in ["compass", "cloak", "lamp"]:
+		var card: Control = ts._scroll.find_child("Equipment_" + a, true, false)
+		var said := []
+		for cell in card.find_children("*", "HBoxContainer", true, false):
+			if cell.has_meta("stat"):
+				said.append(_all_text(cell).replace("\n", " "))
+		var line: Label = sheet.find_child("Equipment_" + a, true, false)
+		eq(line.text, "%s: %s." % [Progression.ARTIFACTS[a]["name"], ", ".join(said)], "%s: the sheet says what the card shows" % a)
+	var max_mana := func(st: Dictionary) -> int: return int(Progression.stats(st)["max_mana"])
+	var sim: Dictionary = game.state.duplicate(true)
+	sim["hero"]["artifacts"].erase("lamp")
+	var mana: int = max_mana.call(game.state) - max_mana.call(sim)
+	check(sheet.find_child("Equipment_lamp", true, false).text.contains("+%d Mana" % mana) and mana == 10, "the hook adds 10 mana")
+	check(sheet.find_child("Equipment_lamp", true, false).text.contains("+1 Power"), "the hook adds 1 power")
+	sheet.free()
+	_close()
+
 ## Back or Keep my reserve on the reserve question returns to the picker with
 ## the chosen count, and spends nothing.
 func test_reserve_question_returns_to_the_picker() -> void:

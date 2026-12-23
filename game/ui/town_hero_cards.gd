@@ -149,6 +149,14 @@ static func equipment_gifts(state: Dictionary, key: String) -> Array:
 	sim["hero"]["artifacts"].erase(key)
 	return _gifts(state, sim)
 
+## What equipment `key` adds, in the words of its card, such as
+## "+1 Power, +10 Mana". The map's hero sheet says the same.
+static func equipment_text(state: Dictionary, key: String) -> String:
+	var parts := []
+	for g in equipment_gifts(state, key):
+		parts.append("%s %s" % [g[1], STATS[g[0]]["word"]])
+	return ", ".join(parts)
+
 ## The strengths that `more` has above `less`, as [stat, "+1"] pairs.
 static func _gifts(more: Dictionary, less: Dictionary) -> Array:
 	var a := Progression.stats(more)

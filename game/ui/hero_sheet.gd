@@ -8,6 +8,7 @@ extends RefCounted
 const Spellbook := preload("res://ui/spellbook.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
 const UnitLook := preload("res://ui/unit_look.gd")
+const HeroCards := preload("res://ui/town_hero_cards.gd")
 
 const TRAITS := {
 	"steadfast": "Strikes back after every melee attack, not only the first.",
@@ -122,9 +123,11 @@ static func _hero_column(h: Dictionary, st: Dictionary) -> VBoxContainer:
 
 	if not h["artifacts"].is_empty():
 		col.add_child(UI.label("Found on the road", 21, UI.GOLD))
+		# The same words as the equipment card on the town's Hero page.
 		for a in h["artifacts"]:
-			var info: Dictionary = Progression.ARTIFACTS[a]
-			col.add_child(UI.label("%s: %s" % [info["name"], info["text"]], 17, UI.INK, true))
+			var line := UI.label("%s: %s." % [Progression.ARTIFACTS[a]["name"], HeroCards.equipment_text(Game.state, a)], 17, UI.INK, true)
+			line.name = "Equipment_" + a
+			col.add_child(line)
 
 	var comps := companions()
 	if not comps.is_empty():

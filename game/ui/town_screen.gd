@@ -2181,7 +2181,10 @@ func open_unit(t: String, count := -1, back := Callable()) -> void:
 	who.add_child(UI.label(Creatures.group_text(t, count) if count > 0 else String(info["name"]), 28, UI.GOLD))
 	if int(info["cost"]) > 0:
 		who.add_child(_icon_fact("coin", "%d gold each" % int(info["cost"]), UI.GOLD))
-	who.add_child(_text(info["blurb"], 18, UI.INK, 200))
+	# A blurb names a creature's traits in short, so it shows only when no
+	# trait line says the same, as on the hero sheet.
+	if info["traits"].is_empty():
+		who.add_child(_text(info["blurb"], 18, UI.INK, 200))
 	for tr in info["traits"]:
 		if HeroSheet.TRAITS.has(tr):
 			who.add_child(_text(HeroSheet.TRAITS[tr], 17, UI.BLUE, 200))

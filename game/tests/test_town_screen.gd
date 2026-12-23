@@ -3298,3 +3298,22 @@ func test_the_book_hint_and_the_first_level_up_line_promise_no_more_than_they_do
 	await _tap_on(first)
 	eq(_look(ts), "none", "a tap on it opens nothing")
 	_close()
+
+# --- The unit look says each ability once (playtest F05) -------------------
+
+## The closer look at a troop says each special ability once, as the hero
+## sheet does. A creature with a trait shows the trait's line and not the
+## blurb that repeats it. A creature with no trait shows its blurb.
+func test_the_unit_look_says_each_ability_once() -> void:
+	for t in Creatures.TYPES:
+		_fresh()
+		var ts := _screen(true)
+		ts.open_unit(t)
+		var all := _all_text(ts._dialog)
+		var info: Dictionary = Creatures.t(t)
+		if info["traits"].is_empty():
+			check(all.contains(info["blurb"]), "%s: the blurb describes it: %s" % [t, all])
+		else:
+			check(not all.contains(info["blurb"]), "%s: the blurb repeats a trait line: %s" % [t, all])
+		eq(all.count("Strikes back after every melee attack"), 1 if Creatures.has_trait(t, "steadfast") else 0, "%s: lines about striking back" % t)
+		_close()

@@ -223,6 +223,157 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
 	_close()
 
+## The Troops tab counts the troops that can leave as "to send". "Ready"
+## means ready to hire, as on the ribbons of the recruit pictures, so the tab
+## never says it. Away from the town and a post, the tab shows no count.
+func test_the_troops_tab_counts_troops_to_send() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	game.state["town"]["keep"] = "quarter"
+	game.state["town"]["pool"] = {"quay_guard": 5}
+	var tab := func(ts: Control) -> String:
+		return String(ts._nav.get_child(2).text)
+	var ts := _screen(true)
+	eq(tab.call(ts), "Troops · 6 to send", "at the town")
+	ts.show_page("troops")
+	eq(_troop_card_of(ts, "quay_guard").find_child("Troop_quay_guard", true, false).ribbon, "5 ready", "the ribbon counts recruits ready to hire")
+	_close()
+	eq(tab.call(_screen(false, true)), "Troops · 6 to send", "at a signal post")
+	_close()
+	eq(tab.call(_screen()), "Troops", "away from the town")
+	_close()
+
+## The tab counts only the troops that a send really moves. With seven groups
+## in the army, a new kind stays in Saltmere, so the tab leaves it out.
+func test_the_troops_tab_leaves_out_a_kind_the_full_army_cannot_take() -> void:
+	_fresh()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "hillrunner", "count": 3}, {"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4},
+		{"type": "briar_scout", "count": 2}, {"type": "hillrunner", "count": 1}]
+	game.state["town"]["garrison"] = {"quay_guard": 6, "bell_warden": 2}
+	var ts := _screen(true)
+	eq(String(ts._nav.get_child(2).text), "Troops · 6 to send", "the two Bell Wardens cannot join")
+	_close()
+	game.state["town"]["garrison"] = {"bell_warden": 2}
+	ts = _screen(true)
+	eq(String(ts._nav.get_child(2).text), "Troops", "nobody can join")
+	_close()
+
+## With Keep in town at a quarter or a half, each picture in Saltmere marks
+## with a house how many of its troops would stay, and the army marks how
+## many would join, so the player never subtracts. The numbers come from the
+## rules, and with Keep in town at None no picture has a house.
+func test_the_send_card_shows_who_stays() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 3}
+	game.state["town"]["keep"] = "half"
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var marks := func() -> Dictionary:
+		var out := {}
+		for tile in _tiles(ts._scroll.find_child("Garrison", true, false)):
+			out[tile.type_key] = [tile.count, tile.keep]
+		return out
+	var sim: Dictionary = game.state.duplicate(true)
+	var moved := Town.call_reinforcements(sim)
+	eq(marks.call(), {"quay_guard": [8, 8 - int(moved["quay_guard"])], "briar_scout": [3, 3 - int(moved["briar_scout"])]}, "half: the houses")
+	eq(marks.call(), {"quay_guard": [8, 4], "briar_scout": [3, 2]}, "half: four guards and two scouts stay")
+	_exact(ts, "None").pressed.emit()
+	eq(marks.call(), {"quay_guard": [8, 0], "briar_scout": [3, 0]}, "none: nobody stays")
+	_close()
+
+## Just after a hire, a picture in Saltmere can carry both the green "+3" of
+## the hire and the house of Keep in town. On the send card's small pictures
+## the house sits in the count band, so it never covers the green note or the
+## troop, and the count still fits beside it.
+func test_the_house_and_the_hire_note_never_overlap() -> void:
+	var Tile: Script = load("res://ui/unit_tile.gd")
+	for c in [[1, 1, "+1"], [8, 2, "+3"], [12, 6, "+12"], [24, 12, "+24"], [40, 20, "+8"]]:
+		var tile: Control = Tile.new("quay_guard", c[0], 56)
+		tile.badge = c[2]
+		tile.keep = c[1]
+		tile.size = Vector2(56, 56)
+		var font := tile.get_theme_default_font()
+		var house: Rect2 = tile.keep_rect()
+		var note: Rect2 = tile.badge_rect()
+		check(not house.intersects(note), "%s: the house %s and the note %s do not overlap" % [str(c), str(house), str(note)])
+		check(house.position.y >= 56 - 1 - Tile.BAND - 0.5, "%s: the house sits in the count band: %s" % [str(c), str(house)])
+		var count: Rect2 = tile.count_rect()
+		check(not house.intersects(count), "%s: the count %s is beside the house %s" % [str(c), str(count), str(house)])
+		var w := font.get_string_size(str(c[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, tile.band_fit()[1]).x
+		check(w <= count.size.x, "%s: the count fits beside the house" % str(c))
+		tile.free()
+
+## When troops wait in Saltmere, the send card comes first but stays short:
+## at both phones and the desktop, the top half of the first row of recruit
+## pictures is in view when the tab opens, even with four kinds in Saltmere
+## and an army of seven groups.
+func test_the_send_card_leaves_the_recruits_in_view() -> void:
+	# The case, the garrison and the army.
+	var cases := [
+		["four kinds", {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}, []],
+		["full army", {"quay_guard": 6, "bell_warden": 2, "briar_scout": 3, "hillrunner": 1},
+			[{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "hillrunner", "count": 3},
+			{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "briar_scout", "count": 2},
+			{"type": "hillrunner", "count": 1}]],
+	]
+	for w in [1280, 1560, 1600]:
+		for c in cases:
+			_fresh(4200)
+			for k in Town.BUILDINGS:
+				Town.restore(game.state["town"], k)
+			game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
+			game.state["town"]["garrison"] = c[1].duplicate()
+			if not c[2].is_empty():
+				game.state["army"] = c[2].duplicate(true)
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("troops")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var first: Control = _first_in_list(ts)
+			eq(String(first.name), "SendCard", "%d %s: the send card leads" % [w, c[0]])
+			var pic: Control = ts._scroll.find_child("Troop_quay_guard", true, false)
+			var view: Rect2 = ts._scroll.get_global_rect()
+			var r: Rect2 = pic.get_global_rect()
+			check(r.position.y + r.size.y * 0.5 <= view.end.y, "%d %s: the first recruit picture's top half is in view: %s in %s" % [w, c[0], str(r), str(view)])
+			for t in _tiles(first):
+				check(t.size.y >= UI.TOUCH, "%d %s: a picture is %d tall" % [w, c[0], int(t.size.y)])
+			check(first.get_global_rect().size.x <= view.size.x, "%d %s: the card fits the list" % [w, c[0]])
+			_close()
+
+## An army can hold two groups of one kind. The green note marks each group
+## with what the rules would really add to it, and a send then gives each
+## group exactly that, so the card and the rule agree on the screen.
+func test_the_send_card_marks_the_groups_that_gain() -> void:
+	_fresh()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "quay_guard", "count": 4}]
+	game.state["town"]["garrison"] = {"quay_guard": 6, "hillrunner": 2}
+	var sim: Dictionary = game.state.duplicate(true)
+	Town.call_reinforcements(sim)
+	var want := []
+	for i in range(sim["army"].size()):
+		var before := int(game.state["army"][i]["count"]) if i < game.state["army"].size() else 0
+		var gain := int(sim["army"][i]["count"]) - before
+		want.append([sim["army"][i]["type"], before, "+%d" % gain if gain > 0 else ""])
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var seen := []
+	for tile in _tiles(ts._scroll.find_child("Army", true, false)):
+		seen.append([tile.type_key, tile.count, tile.badge])
+	eq(seen, want, "each group carries what the rules add to it")
+	check(["hillrunner", 0, "+2"] in seen, "a new group is a new picture with its number")
+	await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 50)
+	_exact(ts, "Send troops to the hero").pressed.emit()
+	var got := []
+	for g in game.state["army"]:
+		got.append([g["type"], int(g["count"])])
+	var expect := []
+	for g in sim["army"]:
+		expect.append([g["type"], int(g["count"])])
+	eq(got, expect, "the send gives each group what its note said")
+	_close()
+
 ## The hero page says what a swap would change before the player commits:
 ## Swap on a choice card opens both choices of that level, and the look says
 ## what the swap changes. The swap is free and immediate.
@@ -260,6 +411,10 @@ func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_c
 	ts.show_page("hero")
 	var text := _all_text(ts)
 	check(text.contains(HeroCards.FREE_HINT), "the page points out the upgrade")
+	var hint: String = HeroCards.FREE_HINT
+	check(hint.ends_with(".") and hint.count(".") == 1 and not hint.contains(":"), "the hint is one plain sentence: " + hint)
+	check(hint.split(" ").size() <= 10, "the hint is short: " + hint)
+	check(hint.contains("gold"), "the hint names the gold edge the card has")
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
 	var card: Control = ts._scroll.find_child("Pick_0", true, false)
 	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")
@@ -739,6 +894,8 @@ func test_hero_card_shows_the_hero_as_pictures_and_numbers() -> void:
 			"mana": "%d / %d" % [int(game.state["hero"]["mana"]), int(s["max_mana"])]}, "%s: four strengths" % cls)
 		var first: Control = ts._scroll.find_child("FirstPick", true, false)
 		check(first != null and _all_text(first).contains("First choice at level 2"), "%s: one quiet card before the first level-up" % cls)
+		check(first != null and not _all_text(first).contains("XP"), "%s: the quiet card leaves the experience to the hero card: %s" % [cls, _all_text(first)])
+		eq(_all_text(ts._scroll).count("XP"), 1, "%s: the page says the experience once" % cls)
 		check(ts._scroll.find_child("Picks", true, false) == null, "%s: no choice cards at level 1" % cls)
 		await _tap_on(card.find_child("Portrait", true, false))
 		check(ts._dialog != null and ts._dialog.get_meta("look", "") == "HeroLook", "%s: a tap on the face opens the closer look" % cls)
@@ -778,6 +935,75 @@ func test_hero_card_shows_who_travels_with_her() -> void:
 	check(_all_text(ts._dialog).contains(load("res://ui/hero_sheet.gd").COMPANIONS["bram"]), "the look says what Bram does")
 	_close()
 
+## When she took the same choice at several levels, each card shows what it
+## added at its own level, and so does the swap look. Together they count up
+## to her Attack now.
+func test_the_same_choice_twice_shows_each_level() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 300
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "power"], "pick": "attack"},
+		{"level": 3, "offers": ["defense", "spell:mend"], "pick": "defense"},
+		{"level": 4, "offers": ["attack", "fortune"], "pick": "attack"}]
+	Town.restore(game.state["town"], "forge")
+	var now := int(game.stats()["attack"])
+	var ts := _screen()
+	ts.show_page("hero")
+	var a: Control = ts._scroll.find_child("Pick_0", true, false).find_child("Value", true, false)
+	var d: Control = ts._scroll.find_child("Pick_1", true, false).find_child("Value", true, false)
+	var b: Control = ts._scroll.find_child("Pick_2", true, false).find_child("Value", true, false)
+	eq(a.text, "%d → %d" % [now - 2, now - 1], "level 2 Attack")
+	eq(b.text, "%d → %d" % [now - 1, now], "level 4 Attack")
+	var def := int(game.stats()["defense"])
+	eq(d.text, "%d → %d" % [def - 1, def], "Defence between them is as before")
+	ts.open_pick(0)
+	var mine: Control = ts._dialog.find_child("Chosen", true, false)
+	check(_all_text(mine).contains("%d → %d" % [now - 2, now - 1]), "the swap look shows level 2: " + _all_text(mine))
+	_close()
+
+## A level-up that she earned and did not choose waits on the page as a gold
+## card with both choices, in place of the quiet card. Choose opens both as
+## level-up cards. Their buttons wait before they take a tap, and a choice
+## shows as a choice card.
+func test_a_level_up_that_waits_can_be_chosen_in_town() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 300
+	eq(Progression.pending_levels(game.state), 3, "three level-ups wait")
+	var ts := _screen()
+	ts.show_page("hero")
+	check(ts._scroll.find_child("FirstPick", true, false) == null, "no quiet card")
+	var card: Control = ts._scroll.find_child("WaitingPick", true, false)
+	check(card != null, "the waiting card")
+	var offers := Progression.offers(game.state, 2)
+	var text := _all_text(card)
+	check(text.contains("Level 2: "), "the level: " + text)
+	for k in offers:
+		check(text.contains(Progression.UPGRADES[k]["name"]), "names %s: %s" % [k, text])
+	check(text.contains("3 level-ups wait"), "how many wait: " + text)
+	check(not _all_text(ts._scroll).contains("First choice"), "nothing says the first choice is still to come")
+	var choose := _exact(card, "Choose")
+	check(choose.size.y >= 56.0 or choose.custom_minimum_size.y >= 56.0, "Choose is a full touch target")
+	choose.pressed.emit()
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "WaitLook", "Choose opens the look")
+	var buttons := []
+	for b in ts._dialog.find_children("*", "Button", true, false):
+		if (b as Button).text == "Choose":
+			buttons.append(b)
+	eq(buttons.size(), 2, "both choices as cards")
+	check(buttons.all(func(b): return b.disabled), "the buttons wait at first")
+	buttons[1].pressed.emit()
+	eq(game.state["hero"]["picks"].size(), 0, "a tap that comes too soon chooses nothing")
+	await _wait_ms(700)
+	check(not buttons[1].disabled, "then they take a tap")
+	buttons[1].pressed.emit()
+	eq(game.state["hero"]["picks"].size(), 1, "chosen")
+	eq(game.state["hero"]["picks"][0]["pick"], offers[1], "the second choice")
+	check(ts._dialog == null, "the look closes")
+	check(ts._scroll.find_child("Pick_0", true, false) != null, "the choice shows as a card")
+	var next := _all_text(ts._scroll.find_child("WaitingPick", true, false))
+	check(next.contains("Level 3: ") and next.contains("2 level-ups wait"), "the next level waits: " + next)
+	_close()
+
 ## Each level-up choice is a card with its picture, its level, its name and
 ## what it gives as on the level-up card: the number before and after. Two
 ## cards share a row. An odd last card is as wide as the list.
@@ -809,6 +1035,41 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 	var star: Control = ts._scroll.find_child("Pick_3", true, false).find_child("Figure", true, false)
 	eq(star.find_child("Value", true, false).text, str(Creatures.spell_amount("starfall", int(game.stats()["power"]))), "the Starfall figure")
 	_close()
+
+## The large figures on the Hero page and on the level-up card use one
+## typeface with lining figures, in which a one has a flag and never reads as
+## a capital I. The display typeface draws a one like an I, so no figure uses
+## it.
+func test_large_figures_use_a_typeface_with_a_clear_one() -> void:
+	var Card: Script = load("res://ui/upgrade_card.gd")
+	var font: FontVariation = Card.figure_font()
+	var ts := TextServerManager.get_primary_interface()
+	eq(font.base_font, UI.STORY, "the story typeface")
+	eq(int(font.opentype_features.get(ts.name_to_tag("lnum"), 0)), 1, "lining figures")
+	_thea_high()
+	var screen := _screen()
+	screen.show_page("hero")
+	var shown := 0
+	for fig in screen._scroll.find_children("Figure", "Control", true, false):
+		var value: Label = fig.find_child("Value", true, false)
+		eq(value.get_theme_font("font"), font, "the Hero page figure '%s'" % value.text)
+		shown += 1
+	check(shown >= 7, "%d figures on the Hero page" % shown)
+	_close()
+	_fresh()
+	var card: Control = Card.build(game.state, "archery", func(): pass)
+	var big: Label = card.find_child("Figure", true, false)
+	eq(big.text, "0 → 1", "the Archery figure")
+	eq(big.get_theme_font("font"), font, "the level-up card figure")
+	card.free()
+	# "+1 Attack": the number in the figure typeface, the word in the display one.
+	card = Card.build(game.state, "attack", func(): pass)
+	var title: Control = card.find_child("Title", true, false)
+	check(title != null, "the heading has its number apart")
+	if title != null:
+		eq([title.get_child(0).text, title.get_child(1).text], ["+1", "Attack"], "the heading's parts")
+		eq(title.get_child(0).get_theme_font("font"), font, "the heading's number")
+	card.free()
 
 ## Swap asks first: it opens both choices and changes nothing. The swap
 ## button waits a moment after the look opens, so the second tap of a double
@@ -876,17 +1137,15 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	ts.show_page("hero")
 	var row: Control = ts._scroll.find_child("Spells", true, false)
 	var shown := []
-	for c in row.get_children():
-		if c.name.begins_with("Spell_"):
-			shown.append(String(c.name).substr(6))
-	eq(shown, game.stats()["spells"], "one tile for each known spell")
+	for c in row.find_children("Spell_*", "PanelContainer", true, false):
+		shown.append(String(c.name).substr(6))
+	eq(shown, game.stats()["spells"], "one card for each known spell")
 	var saved: String = game.snapshot()
 	var sound := game.get_node("/root/Sound")
 	var reduced: bool = sound.reduced_motion
 	for still in [false, true]:
 		sound.reduced_motion = still
-		var pic: Control = row.find_child("Spell_starfall", true, false).get_child(0)
-		eq(pic.corner, "%d mana" % int(Creatures.SPELLS["starfall"]["cost"]), "the mana cost on the picture")
+		var pic: Control = row.find_child("Spell_starfall", true, false).find_child("SpellPicture", true, false)
 		pic.tapped.emit(pic.key)
 		var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
 		check(book != null, "a tap opens the spellbook")
@@ -901,6 +1160,43 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	sound.reduced_motion = reduced
 	eq(game.snapshot(), saved, "browsing changes nothing")
 	_close()
+
+## The spell cards are as wide as the building cards, three to a row and the
+## rest sharing a row, with no gap in any row at every size. The mana cost
+## sits under the painting with a drop, never on it.
+func test_spell_cards_are_large_and_keep_the_painting_clear() -> void:
+	for w in [1280, 1560, 1600]:
+		for setup in ["wren_high", "thea_high", "wren_1"]:
+			match setup:
+				"wren_1": _fresh()
+				"wren_high": _wren_high()
+				"thea_high": _thea_high()
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("hero")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var at := "%d %s" % [w, setup]
+			var row: Control = ts._scroll.find_child("Spells", true, false)
+			var list: Rect2 = row.get_global_rect()
+			var cards := row.find_children("Spell_*", "PanelContainer", true, false)
+			eq(cards.size(), game.stats()["spells"].size(), "%s: a card for each spell" % at)
+			var lines := {}
+			for c in cards:
+				var r: Rect2 = c.get_global_rect()
+				lines[int(r.position.y)] = lines.get(int(r.position.y), 0.0) + r.size.x
+				var pic: Control = c.find_child("SpellPicture", true, false)
+				# The tiles they replace were 118 by 70.
+				check(pic.size.x >= 140.0 and pic.size.y >= 74.0, "%s: %s's painting is %s" % [at, c.name, str(pic.size)])
+				eq(pic.corner, "", "%s: %s: nothing on the painting" % [at, c.name])
+				# The painting is 764 by 336. A box any wider would stretch its edges.
+				check(pic.size.x / pic.size.y <= 764.0 / 336.0, "%s: %s's box keeps the painting's shape: %s" % [at, c.name, str(pic.size)])
+				var mana: Control = c.find_child("Mana", true, false)
+				var key := String(c.name).substr(6)
+				check(_all_text(mana).contains("%d mana" % int(Creatures.SPELLS[key]["cost"])), "%s: %s's mana cost" % [at, key])
+				check(not mana.get_global_rect().intersects(pic.get_global_rect()), "%s: %s's cost is off the painting" % [at, key])
+			for y in lines:
+				check(lines[y] >= list.size.x - 30.0, "%s: the row at %d is full: %d of %d" % [at, y, int(lines[y]), int(list.size.x)])
+			_close()
 
 ## Equipment shows what it adds as icons with numbers from the rules.
 func test_equipment_shows_what_it_adds() -> void:
@@ -1053,6 +1349,33 @@ func test_an_odd_last_equipment_card_is_wide() -> void:
 	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
 	_close()
 
+## The equipment card on the Hero page and the map's hero sheet say the same
+## thing about each piece, from the rules: the Lamplighter's Hook adds 1 Power
+## and its Knowledge adds 10 Mana.
+func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
+	_wren_high()
+	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
+	var ts := _screen()
+	ts.show_page("hero")
+	var sheet: Control = load("res://ui/hero_sheet.gd").build()
+	game.get_tree().root.add_child(sheet)
+	for a in ["compass", "cloak", "lamp"]:
+		var card: Control = ts._scroll.find_child("Equipment_" + a, true, false)
+		var said := []
+		for cell in card.find_children("*", "HBoxContainer", true, false):
+			if cell.has_meta("stat"):
+				said.append(_all_text(cell).replace("\n", " "))
+		var line: Label = sheet.find_child("Equipment_" + a, true, false)
+		eq(line.text, "%s: %s." % [Progression.ARTIFACTS[a]["name"], ", ".join(said)], "%s: the sheet says what the card shows" % a)
+	var max_mana := func(st: Dictionary) -> int: return int(Progression.stats(st)["max_mana"])
+	var sim: Dictionary = game.state.duplicate(true)
+	sim["hero"]["artifacts"].erase("lamp")
+	var mana: int = max_mana.call(game.state) - max_mana.call(sim)
+	check(sheet.find_child("Equipment_lamp", true, false).text.contains("+%d Mana" % mana) and mana == 10, "the hook adds 10 mana")
+	check(sheet.find_child("Equipment_lamp", true, false).text.contains("+1 Power"), "the hook adds 1 power")
+	sheet.free()
+	_close()
+
 ## Back or Keep my reserve on the reserve question returns to the picker with
 ## the chosen count, and spends nothing.
 func test_reserve_question_returns_to_the_picker() -> void:
@@ -1120,8 +1443,16 @@ func test_troop_cards_show_each_state() -> void:
 	var locked := _troop_card_of(ts, "hillrunner")
 	check(_hire_button(ts, "hillrunner") == null, "locked: no Hire button")
 	check(locked.find_child("Picture_stables", true, false) != null, "locked: the picture of the Hill Stables")
-	check(_all_text(locked).contains("Needs Hill Stables"), _all_text(locked))
+	# The same words as a waiting building on the Buildings tab.
+	check(_all_text(locked).contains("Needs the Hill Stables"), _all_text(locked))
 	check(_all_text(locked).contains("+4 a week"), "locked: what the dwelling would give: " + _all_text(locked))
+	# Green growth means a working dwelling, so a locked card shows it grey.
+	var growth_colour := func(t: String) -> Color:
+		var row: Control = _troop_card_of(ts, t).find_child("Growth", true, false)
+		return row.get_child(1).get_theme_color("font_color")
+	eq(growth_colour.call("hillrunner"), UI.DIM, "locked: the weekly growth is grey")
+	eq(growth_colour.call("quay_guard"), UI.GREEN, "built: the weekly growth is green")
+	eq(growth_colour.call("briar_scout"), UI.GREEN, "built and empty: the weekly growth is green")
 	for card in grid.get_children():
 		for n in card.find_children("*", "Label", true, false):
 			var l := n as Label
@@ -1175,7 +1506,7 @@ func test_the_first_card_is_the_likely_action() -> void:
 	for tile in _tiles(first):
 		tiles.append([tile.type_key, tile.count])
 	eq(tiles, [["quay_guard", 8]], "the hire card shows who it hires")
-	_exact(first, "Hire all · 480").pressed.emit()
+	_exact(first, "Hire all 8 · 480").pressed.emit()
 	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "the guards wait in the garrison")
 	eq(int(game.state["gold"]), 1020, "gold after the hire")
 	first = _first_in_list(ts)
@@ -1204,7 +1535,8 @@ func test_the_first_card_is_the_likely_action() -> void:
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
 ## all the gold buys more, a second row with the reserve badge buys that and
-## asks before it spends the reserve.
+## asks before it spends the reserve. Each row's button says how many troops
+## it hires.
 func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	_fresh(700)
 	var ts := _screen(true)
@@ -1216,11 +1548,13 @@ func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	eq([_tiles(keep)[0].count, _tiles(use)[0].count], [3, 8], "each row shows who it hires")
 	check(keep.find_child("ReserveBadge", true, false) == null, "the first row keeps the reserve")
 	check(use.find_child("ReserveBadge", true, false) != null, "the second row carries the reserve badge")
-	_exact(use, "Hire all · 480").pressed.emit()
+	check(_exact(keep, "Hire 3 · 180") != null, "the first row says how many it hires")
+	check(_exact(use, "Hire all 8 · 480") != null, "the second row says how many it hires")
+	_exact(use, "Hire all 8 · 480").pressed.emit()
 	check(ts._dialog != null and _all_text(ts._dialog).contains("uses 280 gold of the reserve"), "the reserve question")
 	_exact(ts._dialog, "Keep my reserve").pressed.emit()
 	eq(int(game.state["gold"]), 700, "nothing spent after no")
-	_exact(keep, "Hire · 180").pressed.emit()
+	_exact(keep, "Hire 3 · 180").pressed.emit()
 	check(ts._dialog == null, "no question above the reserve")
 	eq(int(game.state["gold"]), 520, "gold after the hire")
 	eq(game.state["town"]["garrison"], {"quay_guard": 3}, "three hired")
@@ -1300,9 +1634,9 @@ func test_the_unit_look_shows_a_large_picture() -> void:
 		_close()
 
 ## After Hire all, the send card takes the place of the hire card, so the
-## second tap of a double tap lands on a picture of the hero's army. That tap
-## opens nothing, and Keep in town ignores a tap that soon too. After the
-## short wait the same picture opens its look.
+## second tap of a double tap can land on a picture of the hero's army. A tap
+## on that picture so soon opens nothing, and Keep in town ignores a tap that
+## soon too. After the short wait the same picture opens its look.
 func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 	for w in [1280, 1600]:
 		_fresh(1500)
@@ -1310,16 +1644,13 @@ func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 		ts.show_page("troops")
 		for i in range(4):
 			await game.get_tree().process_frame
-		var hire := _exact(ts, "Hire all · 480")
-		var at := hire.get_global_rect().get_center()
+		var hire := _exact(ts, "Hire all 8 · 480")
 		hire.pressed.emit()
 		for i in range(3):
 			await game.get_tree().process_frame
-		var under: Control = null
-		for tile in _tiles(ts._scroll.find_child("Army", true, false)):
-			if tile.get_global_rect().has_point(at):
-				under = tile
-		check(under != null, "%d: a picture of the army lies under the finger" % w)
+		var army := _tiles(ts._scroll.find_child("Army", true, false))
+		check(not army.is_empty(), "%d: the army's pictures are on the card" % w)
+		var at: Vector2 = army[-1].get_global_rect().get_center()
 		_push(at, true)
 		_push(at, false)
 		for i in range(2):
@@ -2246,7 +2577,51 @@ func test_steward_next_purchase_follows_the_jobs() -> void:
 	check(done != null and ts._panel.find_child("NextBuilding", true, false) == null, "the finished plan")
 	var pic: Control = done.find_children("Picture_*", "Control", true, false)[0]
 	eq(pic.state, "built", "the Built ribbon")
+	# The count of the plan's buildings carries a tick, not the hammer that
+	# means "you can build this" on a building's picture.
+	var marks := []
+	for n in done.find_children("*", "Control", true, false):
+		if n.get_script() == load("res://ui/town_icon.gd"):
+			marks.append(n.kind)
+	eq(marks, ["done"], "the finished plan is marked done")
 	_close()
+
+## The next building's card shows what the building gives as a picture and a
+## number, the same row as its card on the Buildings page: coins and the
+## daily gold, a recruit and the weekly growth, or the spells it teaches.
+func test_steward_next_building_shows_its_benefit() -> void:
+	var Info: Script = load("res://ui/town_buildings.gd")
+	# The plan, what stands already, and the building the card shows.
+	for c in [["growth", [], "hall"], ["defence", ["hall"], "briar"], ["magic", ["hall"], "study"]]:
+		_fresh(1500)
+		game.state["town"]["plan"] = c[0]
+		for k in c[1]:
+			Town.restore(game.state["town"], k)
+		var ts := _screen(true, false, 1280, 720)
+		var card: Control = ts._panel.find_child("NextBuilding", true, false)
+		eq(card.get_meta("building"), c[2], "%s: the next building" % c[0])
+		var row: Control = card.find_child("Benefit", true, false)
+		check(row != null, "%s: the card has a benefit row" % c[0])
+		if row == null:
+			_close()
+			continue
+		var info: Dictionary = Info.benefit(c[2])
+		eq(row.get_meta("kind"), info["kind"], "%s: the same kind of picture as the Buildings page" % c[0])
+		match info["kind"]:
+			"spells":
+				for sp in info["spells"]:
+					check(row.find_child("Spell_" + sp, true, false) != null, "%s: the picture of %s" % [c[0], sp])
+			_:
+				eq(row.get_node("Value").text, info["value"], "%s: the number" % c[0])
+		# The small pictures in the row are not touch targets of their own: a
+		# tap on one opens the building's closer look, as a tap anywhere on
+		# the card does.
+		for i in range(3):
+			await game.get_tree().process_frame
+		var pic: Control = row.get_child(0)
+		await _tap_on(pic)
+		eq(_look(ts), "CloserLook", "%s: a tap on the small picture opens the building" % c[0])
+		_close()
 
 ## At both phones and the desktop, in every state, the steward page stays in
 ## the screen, every control is a touch target, and no two controls or cards
@@ -2332,6 +2707,57 @@ func test_steward_job_cards_say_what_they_do() -> void:
 		var need := content.get_combined_minimum_size() + Vector2(16, 16)
 		check(need.y <= b.size.y + 1.0, "%s: the content needs %d of %d high" % [b.name, int(need.y), int(b.size.y)])
 		check(need.x <= b.size.x + 1.0, "%s: the content needs %d of %d wide" % [b.name, int(need.x), int(b.size.x)])
+	_close()
+
+## Auto-send has its own picture, a house with an arrow out of its door. The
+## chevrons mean Speed in a creature's strengths, so neither the job card nor
+## the send card on the Troops tab uses them.
+func test_auto_send_has_its_own_icon() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 3}
+	var ts := _screen(true)
+	var kinds := func(root: Node) -> Array:
+		var out := []
+		for n in root.find_children("*", "Control", true, false):
+			if n.get_script() == load("res://ui/town_icon.gd"):
+				out.append(n.kind)
+		return out
+	var job: Array = kinds.call(_named(ts, "Auto-send: Off"))
+	eq(job, ["send"], "the Auto-send card")
+	ts.show_page("troops")
+	var send: Array = kinds.call(ts._scroll.find_child("SendCard", true, false))
+	check("send" in send and not "speed" in send, "the send card: %s" % str(send))
+	ts.show_page("steward")
+	ts.open_steward_help()
+	check("send" in kinds.call(ts._dialog) and not "speed" in kinds.call(ts._dialog), "the help panel")
+	_close()
+
+## Knowledge has its own icon, an open book, on the hero's closer look and on
+## the level-up card. Mana keeps the water drop.
+func test_knowledge_has_its_own_icon() -> void:
+	var TownIconScript: Script = load("res://ui/town_icon.gd")
+	var UpgradeCardScript: Script = load("res://ui/upgrade_card.gd")
+	check("book" in TownIconScript.KINDS, "the book is a town icon")
+	var art: Control = UpgradeCardScript.picture("knowledge", 40)
+	check(art.get_script() == TownIconScript and art.kind == "book", "the level-up card draws a book")
+	art.free()
+	_thea_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var pick: Control = ts._scroll.find_child("Pick_2", true, false).find_child("PickPicture", true, false)
+	eq(pick.key, "knowledge", "the third choice is Knowledge")
+	var pick_art: Control = pick.find_child("Art", true, false)
+	check(pick_art.get_script() == TownIconScript and pick_art.kind == "book", "the choice card draws a book")
+	ts.open_hero()
+	var icons := {}
+	for cell in ts._dialog.find_children("*", "HBoxContainer", true, false):
+		if cell.has_meta("stat"):
+			for n in cell.find_children("*", "Control", true, false):
+				if n.get("kind") != null:
+					icons[cell.get_meta("stat")] = n.kind
+					break
+	eq(icons.get("knowledge", ""), "book", "Knowledge in the look")
+	eq(icons.get("mana", ""), "mana", "Mana in the look")
 	_close()
 
 ## The building list has no half-empty rows and stays about as short as the

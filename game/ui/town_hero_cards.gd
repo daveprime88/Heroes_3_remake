@@ -12,7 +12,7 @@ const MapArt := preload("res://ui/map/sprites.gd")
 ## The one hint line of the page.
 const HINT := "Tap a picture to look closer."
 ## The hint line when a swap gains something and loses nothing.
-const FREE_HINT := "Swap a Free gain card: you lose nothing."
+const FREE_HINT := "Swap a gold card to gain more and lose nothing."
 
 ## Each hero strength: the stat in `Progression.stats()`, the icon, the word
 ## under the number and what one point does, for the closer look.
@@ -20,7 +20,7 @@ const STATS := {
 	"attack": {"icon": "attack", "word": "Attack", "text": "Each point: every stack deals about 5% more damage."},
 	"defense": {"icon": "defence", "word": "Defence", "text": "Each point: every stack takes about 3% less damage."},
 	"power": {"icon": "power", "word": "Power", "text": "Makes Ember Bolt, Mend and Starfall stronger."},
-	"knowledge": {"icon": "mana", "word": "Knowledge", "text": "10 mana for each point."},
+	"knowledge": {"icon": "book", "word": "Knowledge", "text": "10 mana for each point."},
 	"mana": {"icon": "mana", "word": "Mana", "text": "Spells cost mana. Half of it returns each morning."},
 	"morale": {"icon": "morale", "word": "Morale", "text": "Each point: 8% chance that a stack acts twice."},
 	"luck": {"icon": "luck", "word": "Luck", "text": "Each point: 8% chance that an attack deals double damage."},
@@ -101,12 +101,19 @@ static func stat_grid(state: Dictionary, stats: Array, columns: int) -> GridCont
 		grid.add_child(cell)
 	return grid
 
-## A copy of the save without the level choice at `index`. Its strengths are
-## the hero's before that choice took effect, so a card can show what the
-## choice adds.
+## A copy of the save without the level choice at `index`, and without any
+## later level that took the same choice. Its strengths are the hero's before
+## that choice took effect, so a card can show what the choice added at its
+## own level: with Attack at levels 2 and 4, the cards read "2 → 3" and
+## "3 → 4", not "3 → 4" twice. Earlier choices, buildings, finds and
+## companions count as they are now.
 static func without(state: Dictionary, index: int) -> Dictionary:
 	var sim: Dictionary = state.duplicate(true)
-	sim["hero"]["picks"][index]["pick"] = ""
+	var picks: Array = sim["hero"]["picks"]
+	var key: String = picks[index]["pick"]
+	for i in range(index, picks.size()):
+		if picks[i]["pick"] == key:
+			picks[i]["pick"] = ""
 	return sim
 
 ## What `key` gives in place of the choice at `index`: {"from", "to", "unit"}
@@ -148,6 +155,14 @@ static func equipment_gifts(state: Dictionary, key: String) -> Array:
 	var sim: Dictionary = state.duplicate(true)
 	sim["hero"]["artifacts"].erase(key)
 	return _gifts(state, sim)
+
+## What equipment `key` adds, in the words of its card, such as
+## "+1 Power, +10 Mana". The map's hero sheet says the same.
+static func equipment_text(state: Dictionary, key: String) -> String:
+	var parts := []
+	for g in equipment_gifts(state, key):
+		parts.append("%s %s" % [g[1], STATS[g[0]]["word"]])
+	return ", ".join(parts)
 
 ## The strengths that `more` has above `less`, as [stat, "+1"] pairs.
 static func _gifts(more: Dictionary, less: Dictionary) -> Array:
@@ -191,8 +206,9 @@ static func words(text: String, px: int, color: Color, min_w := 100) -> Label:
 	return l
 
 ## Before the first level-up: one quiet card with the two kinds of choice,
-## an army upgrade or magic, and the experience still needed.
-static func first_pick_card(state: Dictionary, w: float) -> PanelContainer:
+## an army upgrade or magic. The hero card above it shows the experience
+## still needed.
+static func first_pick_card(_state: Dictionary, w: float) -> PanelContainer:
 	var row := UI.hbox(12)
 	for k in ["attack", "power"]:
 		var pic := UpgradeCard.picture(k, 52)
@@ -206,11 +222,43 @@ static func first_pick_card(state: Dictionary, w: float) -> PanelContainer:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.add_child(words("First choice at level 2", 20, UI.INK, 120))
-	var xp := int(state["hero"]["xp"])
-	col.add_child(words("%d XP to go" % Progression.xp_to_next(xp), 16, UI.DIM, 120))
+	col.add_child(words("An army upgrade or magic.", 16, UI.DIM, 120))
 	row.add_child(col)
 	var card := card_panel(row, w)
 	card.name = "FirstPick"
+	return card
+
+## A level-up that the hero has earned and not chosen: how many wait, the
+## two choices of the first as pictures with their names, and Choose. A gold
+## edge marks it, as it marks a free swap.
+static func waiting_card(state: Dictionary, count: int, w: float, on_choose: Callable) -> PanelContainer:
+	var lvl: int = state["hero"]["picks"].size() + 2
+	var offers := Progression.offers(state, lvl)
+	var col := UI.vbox(6)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(words("A level-up waits" if count == 1 else "%d level-ups wait" % count, 20, UI.GOLD, 120))
+	var pics := UI.hbox(10)
+	for i in range(offers.size()):
+		var pic := UpgradeCard.picture(offers[i], 44)
+		if pic != null:
+			pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			pics.add_child(pic)
+		if i == 0:
+			var o := UI.label("or", 17, UI.DIM)
+			o.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			pics.add_child(o)
+	col.add_child(pics)
+	var names := []
+	for k in offers:
+		names.append(Progression.UPGRADES[k]["name"])
+	col.add_child(words("Level %d: %s." % [lvl, " or ".join(names)], 16, UI.INK, 120))
+	var row := UI.hbox(12)
+	row.add_child(col)
+	var b := UI.button("Choose", on_choose, 130)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(b)
+	var card := card_panel(row, w, true)
+	card.name = "WaitingPick"
 	return card
 
 ## What a choice gives, as on the level-up card: the number in large type
@@ -219,7 +267,7 @@ static func figure_box(f: Dictionary) -> Control:
 	var box := UI.vbox(0)
 	box.name = "Figure"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var big := UI.heading(figure_text(f), 28)
+	var big := UpgradeCard.figure_label(figure_text(f), 32)
 	big.autowrap_mode = TextServer.AUTOWRAP_OFF
 	big.name = "Value"
 	box.add_child(big)

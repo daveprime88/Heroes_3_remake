@@ -4,7 +4,7 @@ extends Control
 ## Each icon fills the control's square, so one script serves every size.
 
 const KINDS := ["coin", "health", "attack", "defence", "damage", "speed", "shots", "melee",
-	"morale", "sight", "growth", "lock", "hammer", "house"]
+	"morale", "sight", "growth", "lock", "hammer", "house", "send", "done", "book"]
 
 const GOLD := Color(1.0, 0.8, 0.36)
 const GOLD_DARK := Color(0.62, 0.42, 0.12)
@@ -35,7 +35,7 @@ func _init(k: String = "coin", px: float = 28.0) -> void:
 const DRAW := {"coin": "_coin", "health": "_heart", "attack": "_sword", "melee": "_crossed",
 	"defence": "_shield", "damage": "_burst", "speed": "_chevrons", "shots": "_arrow",
 	"morale": "_banner", "sight": "_eye", "growth": "_sheaf", "lock": "_lock",
-	"hammer": "_hammer", "house": "_house"}
+	"hammer": "_hammer", "house": "_house", "send": "_send", "done": "_done", "book": "_book"}
 
 func _draw() -> void:
 	var s := minf(size.x, size.y)
@@ -173,6 +173,40 @@ func _house(o: Vector2, s: float) -> void:
 	_poly(o, s, [Vector2(0.2, 0.48), Vector2(0.8, 0.48), Vector2(0.8, 0.9), Vector2(0.2, 0.9)], Color(0.86, 0.78, 0.62))
 	_poly(o, s, [Vector2(0.08, 0.52), Vector2(0.5, 0.1), Vector2(0.92, 0.52)], Color(0.78, 0.32, 0.22))
 	_poly(o, s, [Vector2(0.42, 0.64), Vector2(0.58, 0.64), Vector2(0.58, 0.9), Vector2(0.42, 0.9)], WOOD)
+
+## Troops that leave the town for the hero: a small house and a bold arrow
+## out of its door. Auto-send and the send card use it.
+func _send(o: Vector2, s: float) -> void:
+	_poly(o, s, [Vector2(0.06, 0.5), Vector2(0.42, 0.5), Vector2(0.42, 0.88), Vector2(0.06, 0.88)], Color(0.86, 0.78, 0.62))
+	_poly(o, s, [Vector2(0.0, 0.53), Vector2(0.24, 0.22), Vector2(0.48, 0.53)], Color(0.78, 0.32, 0.22))
+	_poly(o, s, [Vector2(0.3, 0.6), Vector2(0.64, 0.6), Vector2(0.64, 0.44), Vector2(0.98, 0.7),
+		Vector2(0.64, 0.96), Vector2(0.64, 0.8), Vector2(0.3, 0.8)], GOLD)
+
+## Done: a white tick on a green disc, in the colours of the Built ribbon.
+func _done(o: Vector2, s: float) -> void:
+	var c := _p(o, s, 0.5, 0.5)
+	draw_circle(c, s * 0.44, Color(0.2, 0.52, 0.26), true, -1.0, true)
+	draw_circle(c, s * 0.44, OUTLINE, false, maxf(1.5, s * 0.05), true)
+	draw_polyline(PackedVector2Array([_p(o, s, 0.27, 0.52), _p(o, s, 0.44, 0.69), _p(o, s, 0.74, 0.33)]),
+		Color(0.96, 1.0, 0.94), maxf(2.0, s * 0.11), true)
+
+## Knowledge: an open book in a blue cover with lines of writing, and a small
+## blue spark over its spine for the mana it brings.
+func _book(o: Vector2, s: float) -> void:
+	var cover := Color(0.2, 0.36, 0.72)
+	var page := Color(0.97, 0.93, 0.82)
+	_poly(o, s, [Vector2(0.04, 0.38), Vector2(0.5, 0.48), Vector2(0.96, 0.38), Vector2(0.96, 0.9),
+		Vector2(0.5, 0.98), Vector2(0.04, 0.9)], cover)
+	_poly(o, s, [Vector2(0.1, 0.32), Vector2(0.5, 0.42), Vector2(0.5, 0.9), Vector2(0.1, 0.82)], page)
+	_poly(o, s, [Vector2(0.5, 0.42), Vector2(0.9, 0.32), Vector2(0.9, 0.82), Vector2(0.5, 0.9)], page)
+	var w := maxf(1.0, s * 0.035)
+	for k in range(3):
+		var y := 0.5 + k * 0.1
+		draw_line(_p(o, s, 0.17, y - 0.01), _p(o, s, 0.43, y + 0.05), STEEL_DARK, w, true)
+		draw_line(_p(o, s, 0.57, y + 0.05), _p(o, s, 0.83, y - 0.01), STEEL_DARK, w, true)
+	draw_line(_p(o, s, 0.5, 0.42), _p(o, s, 0.5, 0.9), OUTLINE, maxf(1.0, s * 0.04), true)
+	_poly(o, s, [Vector2(0.5, 0.02), Vector2(0.56, 0.16), Vector2(0.68, 0.2), Vector2(0.56, 0.24),
+		Vector2(0.5, 0.36), Vector2(0.44, 0.24), Vector2(0.32, 0.2), Vector2(0.44, 0.16)], Color(0.55, 0.8, 1.0))
 
 ## A coin as a texture, for a button's icon. One texture for each size.
 static func coin_texture(px: int = 26) -> Texture2D:

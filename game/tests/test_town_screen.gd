@@ -936,6 +936,86 @@ func test_hero_page_fits_at_every_size() -> void:
 					ts.handle_back()
 			_close()
 
+## Wren at level 6 with five choices and no companion.
+func _wren_level6() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 720
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "leadership"], "pick": "leadership"},
+		{"level": 3, "offers": ["archery", "spell:haste"], "pick": "spell:haste"},
+		{"level": 4, "offers": ["defense", "power"], "pick": "defense"},
+		{"level": 5, "offers": ["fortune", "spell:starfall"], "pick": "fortune"},
+		{"level": 6, "offers": ["knowledge", "logistics"], "pick": "logistics"}]
+
+## After a swap the page shows the card that changed. It does not jump back
+## to the top of the list, where the player cannot see the new choice.
+func test_a_swap_keeps_the_swapped_card_in_view() -> void:
+	_wren_level6()
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("hero")
+	for i in range(4):
+		await game.get_tree().process_frame
+	ts._scroll.ensure_control_visible(ts._scroll.find_child("Pick_4", true, false))
+	await game.get_tree().process_frame
+	check(ts._scroll.scroll_vertical > 0, "the list is scrolled to the last choice")
+	ts.open_pick(4)
+	await _wait_ms(700)
+	_exact(ts._dialog, "Swap to this").pressed.emit()
+	for i in range(4):
+		await game.get_tree().process_frame
+	eq(game.state["hero"]["picks"][4]["pick"], "knowledge", "swapped")
+	var card: Control = ts._scroll.find_child("Pick_4", true, false)
+	var view: Rect2 = ts._scroll.get_global_rect()
+	check(card != null and view.encloses(card.get_global_rect()), "the swapped card is in view: %s in %s" % [str(card.get_global_rect()), str(view)])
+	_close()
+
+## The Swap buttons of two cards in a row line up, even when one card's line
+## wraps, as the Build buttons do on the building cards.
+func test_swap_buttons_line_up_in_each_row() -> void:
+	_wren_level6()
+	for w in [1280, 1560, 1600]:
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("hero")
+		for i in range(4):
+			await game.get_tree().process_frame
+		for pair in [[0, 1], [2, 3]]:
+			var a := _exact(ts._scroll.find_child("Pick_%d" % pair[0], true, false), "Swap")
+			var b := _exact(ts._scroll.find_child("Pick_%d" % pair[1], true, false), "Swap")
+			eq(int(a.get_global_rect().position.y), int(b.get_global_rect().position.y), "%d: Swap buttons of cards %d and %d" % [w, pair[0], pair[1]])
+		_close()
+
+## Every part of the hero's card that opens the closer look is a full touch
+## target: the face, the name and the bar beside it, and each companion.
+func test_hero_card_taps_are_full_touch_targets() -> void:
+	_wren_high()
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("hero")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var card: Control = ts._scroll.find_child("HeroCard", true, false)
+	for c in card.find_child("Companions", true, false).get_children():
+		check(c.size.y >= UI.TOUCH, "%s is %d tall" % [c.get_meta("companion"), int(c.size.y)])
+	for part in ["Name", "XpBar", "ToNext"]:
+		await _tap_on(card.find_child(part, true, false))
+		check(ts._dialog != null and ts._dialog.get_meta("look", "") == "HeroLook", "a tap on %s opens the closer look" % part)
+		if ts._dialog != null:
+			ts.handle_back()
+		await game.get_tree().process_frame
+	_close()
+
+## An odd last piece of equipment is as wide as the list, as an odd last
+## choice card is.
+func test_an_odd_last_equipment_card_is_wide() -> void:
+	_wren_high()
+	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
+	var ts := _screen()
+	ts.show_page("hero")
+	var grid: Control = ts._scroll.find_child("Equipment", true, false)
+	var last: Control = ts._scroll.find_child("Equipment_lamp", true, false)
+	eq(grid.get_child_count(), 2, "two cards share a row")
+	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
+	_close()
+
 ## Back or Keep my reserve on the reserve question returns to the picker with
 ## the chosen count, and spends nothing.
 func test_reserve_question_returns_to_the_picker() -> void:

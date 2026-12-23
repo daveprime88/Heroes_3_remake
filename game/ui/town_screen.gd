@@ -1464,17 +1464,20 @@ func _fill_hero(v: VBoxContainer) -> void:
 	var found: Array = h["artifacts"]
 	if not found.is_empty():
 		v.add_child(_caption("Found on the road"))
-		var grid := _grid(2)
-		grid.name = "Equipment"
-		for a in found:
-			grid.add_child(HeroCards.equipment_card(st, a, w if found.size() > 1 else full))
-		if found.size() == 1:
-			grid.columns = 1
-		v.add_child(grid)
+		# As with the choices, an odd last card is as wide as the list.
+		var paired := found.size() - found.size() % 2
+		if paired > 0:
+			var grid := _grid(2)
+			grid.name = "Equipment"
+			for i in range(paired):
+				grid.add_child(HeroCards.equipment_card(st, found[i], w))
+			v.add_child(grid)
+		if paired < found.size():
+			v.add_child(HeroCards.equipment_card(st, found[-1], full))
 
 ## The hero: her portrait, name and class, the level with the experience
 ## bar, her four main strengths, and who travels with her. A tap on the
-## portrait, the name or a companion opens the closer look.
+## portrait, anywhere beside it or on a companion opens the closer look.
 func _hero_card(w: float) -> PanelContainer:
 	var st: Dictionary = Game.state
 	var h: Dictionary = st["hero"]
@@ -1496,7 +1499,6 @@ func _hero_card(w: float) -> PanelContainer:
 	cls.autowrap_mode = TextServer.AUTOWRAP_OFF
 	cls.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	names.add_child(cls)
-	_tappable(names, open_hero)
 	who.add_child(names)
 	var bar := HeroXpBar.new(xp, xp, 160.0)
 	bar.name = "XpBar"
@@ -1508,6 +1510,10 @@ func _hero_card(w: float) -> PanelContainer:
 	l.name = "ToNext"
 	who.add_child(l)
 	top.add_child(who)
+	# The name and the bar beside the face are small targets alone, so the
+	# whole row answers a tap.
+	top.name = "Who"
+	_tappable(top, open_hero)
 	col.add_child(top)
 	col.add_child(HeroCards.stat_grid(st, HeroCards.CARD_STATS, 4))
 	var comps := HeroCards.companions(st)
@@ -1527,7 +1533,10 @@ func _companion_row(comps: Array) -> Control:
 	for c in comps:
 		var row := UI.hbox(8)
 		row.set_meta("companion", c)
-		row.add_child(UI.portrait(c, 48))
+		row.custom_minimum_size.y = UI.TOUCH
+		var face := UI.portrait(c, 48)
+		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(face)
 		var l := UI.label(HeroCards.companion_name(c), 18, UI.INK)
 		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1590,6 +1599,7 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	pic.tapped.connect(func(_k): open_pick(index))
 	var col := UI.vbox(6)
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var n := UI.label(Progression.UPGRADES[key]["name"], 20, UI.GOLD)
 	UI.make_wrapping(n, 100)
 	n.name = "Name"
@@ -1600,6 +1610,11 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 		else _text(HeroCards.PICK_LINES.get(key, ""), 16, UI.DIM, 100)
 	line.name = "Line"
 	col.add_child(line)
+	# The Swap buttons of two cards in a row line up when one line wraps.
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(gap)
 	if swap["worth_it"]:
 		var b := UI.button("Swap", func(): open_pick(index))
 		b.name = "Swap"
@@ -1777,6 +1792,11 @@ func retrain(index: int) -> void:
 		Game.save()
 		Game.changed.emit()
 	_refresh()
+	# The page is rebuilt from the top. Show the card that changed.
+	if page == "hero" and _scroll != null:
+		var card := _scroll.find_child("Pick_%d" % index, true, false) as Control
+		if card != null:
+			_reveal(card)
 
 # --- Question ------------------------------------------------------------
 

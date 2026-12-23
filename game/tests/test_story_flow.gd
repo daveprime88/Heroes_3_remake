@@ -66,21 +66,76 @@ func _new_save(cls: String, seed_value: int) -> void:
 	game.new_game(cls, seed_value)
 	game.state["pending_story"] = ""
 
-## A lantern scene that was open when the app stopped still leads to the battle.
-func test_resumed_lantern_scene_leads_to_battle() -> void:
-	_new_save("guardian", 21)
-	game.set_flag("moth")
-	game.state["pending_story"] = "lantern1_before"
-	game.save()
-	await _continue_game()
-	var d := _dialogue()
-	check(d != null, "the scene is shown again")
-	if d == null:
-		return
-	check(_read(d).contains("call its flame home"), "Mote's lantern line")
-	await _finish(d)
-	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "the battle started")
-	check(main.screen != null and main.screen.has_method("_toggle_log"), "the battle screen is open")
+## A lantern scene that was open when the app stopped ends on Fight or Not
+## yet, as it does on the map. No battle exists until Fight. Not yet returns
+## to the map with nothing pending. Fight starts one battle, also when two
+## taps arrive in one frame.
+func test_resumed_lantern_scene_asks_fight_or_not_yet() -> void:
+	for answer in ["Not yet", "Fight"]:
+		_new_save("guardian", 21)
+		game.set_flag("moth")
+		game.state["pending_story"] = "lantern1_before"
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "the scene is shown again")
+		if d == null:
+			return
+		check(_read(d).contains("call its flame home"), "Mote's lantern line")
+		await _finish(d)
+		eq(game.state.get("battle", {}), {}, "no battle before the player chooses")
+		var b := _button_in(main, answer)
+		check(b != null, "the resumed scene offers %s" % answer)
+		if b == null:
+			return
+		check(b.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s waits before it takes a tap" % answer)
+		if answer == "Not yet":
+			b.pressed.emit()
+			await _frames()
+			eq(game.state.get("battle", {}), {}, "Not yet starts no battle")
+			check(main.screen == main.adventure and _button_in(main, "Fight") == null, "Not yet returns to the map")
+			eq(_saved()["pending_story"], "", "nothing pending after Not yet")
+			continue
+		b.pressed.emit()
+		var first: Control = main.screen
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "Fight starts the battle")
+		check(main.screen == first and main.screen.has_method("_toggle_log"), "two presses on Fight open one battle screen")
+	_kill()
+
+## The mill and breakwater scenes ask the same after a restart as the market
+## scene: no battle until Fight, and the breakwater panel keeps its moth
+## reminder. Fight starts that lantern's battle.
+func test_every_resumed_lantern_scene_asks_before_the_battle() -> void:
+	for n in [2, 3]:
+		var lamp := {}
+		for o in World.OBJECTS:
+			if o["type"] == "lantern" and int(o["lantern"]) == n:
+				lamp = o
+		_new_save("spellcaster", 60 + n)
+		for f in ["moth", "lantern1", "companion"] + (["lantern2", "ferryman"] if n == 3 else []):
+			game.set_flag(f)
+		game.state["lanterns"] = n - 1
+		game.state["companion"] = "bram"
+		game.state["pending_story"] = "lantern%d_before" % n
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "lantern %d: the scene is shown again" % n)
+		if d == null:
+			return
+		await _finish(d)
+		eq(game.state.get("battle", {}), {}, "lantern %d: no battle before Fight" % n)
+		eq(main.get_child(-1).find_child("Protect", true, false) != null, lamp.has("protect"), "lantern %d: the reminder" % n)
+		var b := _button_in(main, "Fight")
+		check(b != null, "lantern %d: Fight is offered" % n)
+		if b == null:
+			return
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), lamp["id"], "lantern %d: Fight starts its battle" % n)
+	_kill()
 
 ## A kill after the last win, before Continue on the result screen, still asks
 ## for the ending. A kill during the homecoming replays it, and then the
@@ -121,7 +176,7 @@ func test_three_lanterns_without_an_ending_asks_again() -> void:
 	game.save()
 	await _continue_game()
 	var d := _dialogue()
-	check(d != null and _read(d).contains("How should the harbour keep its light?"), "the ending choice is shown")
+	check(d != null and _read(d).contains("One more choice") and d.pages.back().has("choices"), "the ending choice is shown")
 
 ## The level-up waits until the victory scene ends.
 func test_level_up_waits_for_the_victory_scene() -> void:
@@ -165,6 +220,7 @@ func test_home_offer_survives_a_kill_and_charges_once() -> void:
 	eq(int(_saved()["gold"]), 700, "no second charge")
 
 ## The ledger guess and the companion choice are saved with the scene's end.
+## The companion is chosen on the cards.
 func test_ledger_guess_and_companion_survive_a_kill() -> void:
 	_new_save("guardian", 26)
 	game.state["pending_story"] = "lantern2_after"
@@ -173,13 +229,135 @@ func test_ledger_guess_and_companion_survive_a_kill() -> void:
 	await _continue_game()
 	await _finish(_dialogue(), "guess_hester")
 	eq(_saved()["guess"], "hester", "guess saved")
+	# A save from before the companion cards had Odile's scene open.
 	game.state["pending_story"] = "odile"
 	game.save()
 	await _continue_game()
-	await _finish(_dialogue(), "recruit_odile")
+	var ov := _companions()
+	check(ov != null, "the companion cards open again")
+	if ov == null:
+		return
+	ov.find_child("ChooseOdile", true, false).pressed.emit()
+	await _frames()
+	await _finish(_dialogue())
 	var s := _saved()
 	eq(s["companion"], "odile", "companion saved")
 	eq(s["pending_story"], "", "nothing pending")
+
+func _companions() -> Control:
+	for c in main.get_children():
+		if c.has_meta("companions") and not c.is_queued_for_deletion():
+			return c
+	return null
+
+## A save with the market lantern lit and the hero between the travellers.
+func _at_market(cls: String, seed_value: int) -> void:
+	_new_save(cls, seed_value)
+	game.set_flag("moth")
+	game.set_flag("lantern1")
+	game.state["lanterns"] = 1
+	game.state["hero"]["pos"] = [9, 18]
+	game._reveal_around(Vector2i(9, 18))
+	game.save()
+
+## Reaching either traveller opens one panel with both on cards. Each card
+## shows its route and the number its companion gives, from the rules, and
+## the morale that both give. Choose waits for the delay of a story choice,
+## recruits exactly one companion once, and the companion then speaks one
+## line. The meeting takes two taps, one fewer than the old scene. Continue
+## keeps the choice.
+func test_either_traveller_shows_both_companions() -> void:
+	for pair in [["bram", "odile"], ["odile", "bram"]]:
+		var met: String = pair[0]
+		var pick: String = pair[1]
+		_at_market("guardian", 41)
+		await _continue_game()
+		var alone := Progression.stats(game.state)
+		main.adventure._use_object(World.object_by_id(met))
+		await _frames()
+		check(_dialogue() == null, "no story page before the cards, from %s" % met)
+		var ov := _companions()
+		check(ov != null, "the cards open from %s" % met)
+		if ov == null:
+			return
+		var want := {}
+		for comp in World.COMPANIONS:
+			var sim: Dictionary = game.state.duplicate(true)
+			sim["companion"] = comp
+			var st := Progression.stats(sim)
+			want[comp] = {"defence": int(st["defense"]) - int(alone["defense"]),
+				"tiles": (int(st["max_mp"]) - int(alone["max_mp"])) / int(World.COST["="]),
+				"morale": int(st["morale"]) - int(alone["morale"])}
+		eq(want["bram"]["defence"], 1, "Bram gives one defence in the rules")
+		eq(want["odile"]["tiles"], 4, "Odile gives four road tiles in the rules")
+		for comp in World.COMPANIONS:
+			var name: String = String(World.PEOPLE[comp]["name"]).get_slice(",", 0)
+			var card: Node = ov.find_child("Card" + name, true, false)
+			check(card != null, "a card for %s, from %s" % [name, met])
+			if card == null:
+				return
+			check(card.find_child("Route", true, false) != null, "%s's route" % name)
+			var big: int = want[comp]["defence"] if comp == "bram" else want[comp]["tiles"]
+			eq(card.find_child("Figure", true, false).text, "+%d" % big, "%s's figure" % name)
+			eq(card.find_child("Morale", true, false).find_child("Count", true, false).text, "+%d Morale" % want[comp]["morale"], "%s's morale" % name)
+			var choose: Button = card.find_child("Choose" + name, true, false)
+			check(choose != null and choose.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s's Choose waits before it takes a tap" % name)
+		var pick_name := String(World.PEOPLE[pick]["name"]).get_slice(",", 0)
+		var b: Button = ov.find_child("Choose" + pick_name, true, false)
+		b.pressed.emit()
+		b.pressed.emit()
+		ov.find_child("Choose" + String(World.PEOPLE[met]["name"]).get_slice(",", 0), true, false).pressed.emit()
+		await _frames()
+		var s := _saved()
+		eq(s["companion"], pick, "one companion, picked from %s" % met)
+		eq(s["pending_story"], pick, "the companion's line is pending")
+		var joined := 0
+		for line in s["journal"]:
+			if String(line).contains("joined you"):
+				joined += 1
+		eq(joined, 1, "one companion joins after three presses")
+		var d := _dialogue()
+		check(d != null and d.pages.size() == 1 and d.pages[0]["who"] == pick, "%s speaks one line" % pick)
+		check(_companions() == null, "the cards close")
+		if d == null:
+			return
+		await _finish(d)
+		eq(_saved()["pending_story"], "", "nothing pending after the line")
+		await _continue_game()
+		check(_companions() == null and _dialogue() == null, "Continue asks nothing more")
+		eq(game.state["companion"], pick, "Continue keeps %s" % pick)
+		check(Progression.stats(game.state)["morale"] == alone["morale"] + 1, "the companion's morale counts")
+	_kill()
+
+## Not yet closes the cards with no companion and nothing pending, and both
+## travellers wait. While the cards are open, Back closes nothing and Continue
+## opens them again.
+func test_not_yet_keeps_both_travellers() -> void:
+	_at_market("spellcaster", 42)
+	await _continue_game()
+	main.adventure._use_object(World.object_by_id("odile"))
+	await _frames()
+	check(_companions() != null, "the cards open")
+	check(String(_saved()["pending_story"]) in World.COMPANIONS, "the open cards are saved")
+	main._on_back()
+	await _frames()
+	check(_companions() != null, "Back makes no choice")
+	await _continue_game()
+	var ov := _companions()
+	check(ov != null, "Continue opens the cards again")
+	if ov == null:
+		return
+	var later := _button_in(ov, "Not yet")
+	check(later != null and later.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Not yet waits before it takes a tap")
+	later.pressed.emit()
+	await _frames()
+	check(_companions() == null and _dialogue() == null, "Not yet returns to the map")
+	eq(_saved()["companion"], "", "no companion")
+	eq(_saved()["pending_story"], "", "nothing pending")
+	main.adventure._use_object(World.object_by_id("bram"))
+	await _frames()
+	check(_companions() != null, "both travellers wait")
+	_kill()
 
 ## The chest pays once, even if the app stops while its choice is open.
 func test_chest_pays_once_after_a_kill() -> void:
@@ -266,8 +444,10 @@ func _control(title: String) -> Button:
 			return node
 	return null
 
-## A new level cannot hide the homecoming. Both upgrades are still available
-## after a restart and each tap spends exactly one pending choice.
+## A new level cannot hide the homecoming. The ending shows no upgrade
+## button. The saved level-ups wait in the hero sheet, which View hero opens
+## and a gold dot marks. Both are still there after a restart, and each tap
+## spends exactly one saved choice.
 func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 	_new_save("spellcaster", 56)
 	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
@@ -279,15 +459,24 @@ func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 	await _finish(_dialogue())
 	check(main.screen.has_meta("ending") and not _levelup_open(), "the painting comes first")
 	eq(Progression.pending_levels(_saved()), 2, "two upgrades saved")
-	_control("Choose upgrade").pressed.emit()
-	check(_levelup_open() and _control("Decide later") != null, "the reward is optional")
+	check(_control("Choose upgrade") == null, "the ending offers no upgrade of its own")
+	check(main.screen.find_child("SavedDot", true, false) != null, "a gold dot on View hero")
+	_control("View hero").pressed.emit()
+	var sheet: Node = main.get_child(-1)
+	check(sheet.has_meta("hero_sheet"), "View hero opens the sheet")
+	var row: Node = sheet.find_child("SavedLevelUp", true, false)
+	check(row != null, "the sheet holds the saved level-ups")
+	eq(_labels_with("2 saved level-ups"), 1, "the sheet counts them")
+	_control("Choose now").pressed.emit()
+	check(_levelup_open() and _control("Choose later") != null, "the reward is optional")
 	main._on_back()
 	await _frames()
-	check(not _levelup_open(), "Back saves both choices for later")
+	check(not _levelup_open() and main.get_child(-1).has_meta("hero_sheet"), "Back saves both choices and shows the sheet")
 	await _continue_game()
 	check(not _levelup_open(), "Continue shows the same homecoming")
 	for remaining in [1, 0]:
-		_control("Choose upgrade").pressed.emit()
+		_control("View hero").pressed.emit()
+		_control("Choose now").pressed.emit()
 		for label in main.get_child(-1).find_children("*", "Label", true, false):
 			check(not label.text.contains("in town"), "no visit to a closed town promised")
 		var choose := _control("Choose")
@@ -296,16 +485,59 @@ func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 		await _frames()
 		eq(Progression.pending_levels(_saved()), remaining, "only one upgrade per choice")
 		check(main.screen.has_meta("ending") and not _levelup_open(), "return to the painting after every pick")
+		check(main.get_child(-1).has_meta("hero_sheet"), "the sheet opens again on the new numbers")
+		eq(_control("Choose now") != null, remaining > 0, "Choose now while a level-up is saved")
+		main._on_back()
+		await _frames()
 	await _continue_game()
-	check(_control("Choose upgrade") == null, "no empty reward panel")
+	check(main.screen.find_child("SavedDot", true, false) == null, "no dot once every level-up is chosen")
 	_control("View hero").pressed.emit()
 	check(main.get_child(-1).has_meta("hero_sheet"), "inspect the final army")
+	check(main.get_child(-1).find_child("SavedLevelUp", true, false) == null, "no empty reward row")
 	_control("Spellbook").pressed.emit()
 	check(main.get_child(-1).find_child("Spellbook", true, false) != null, "review learned spells after the ending")
 	for step in 2:
 		main._on_back()
 		await _frames()
 	check(main.get_child(-1).has_meta("ending"), "Back returns to the finished campaign")
+
+## The hero sheet on the map shows no saved level-up, because play goes on and
+## each level-up opens at once.
+func test_the_map_sheet_has_no_saved_level_up() -> void:
+	_new_save("guardian", 57)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.save()
+	await _continue_game()
+	var sheet: Control = HeroSheet.build()
+	main.add_child(sheet)
+	check(sheet.find_child("SavedLevelUp", true, false) == null, "no saved level-up on the map")
+	_kill()
+
+## The saved level-up's cards open on a plain dim, not over the sheet's text.
+## The sheet comes back when the cards close with Choose later or Back.
+func test_saved_level_up_cards_hide_the_sheet() -> void:
+	_new_save("guardian", 58)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.save()
+	await _continue_game()
+	_control("View hero").pressed.emit()
+	var sheet: Control = main.get_child(-1)
+	check(sheet.has_meta("hero_sheet"), "View hero opens the sheet")
+	for close in ["Choose later", "Back"]:
+		_control("Choose now").pressed.emit()
+		check(_levelup_open() and not sheet.visible, "the sheet hides under the cards, before %s" % close)
+		if close == "Back":
+			main._on_back()
+		else:
+			_control(close).pressed.emit()
+		await _frames()
+		check(not _levelup_open() and sheet.visible, "%s shows the sheet again" % close)
+	eq(Progression.pending_levels(_saved()), 2, "nothing chosen")
+	_kill()
+
+var HeroSheet: Script = load("res://ui/hero_sheet.gd")
 
 func _button_in(node: Node, prefix: String) -> Button:
 	if node == null:
@@ -411,10 +643,11 @@ func test_a_double_tap_on_the_last_page_ends_the_story_once() -> void:
 	eq(count["n"], 1, "story endings after two taps on its last page")
 	_kill()
 
-## A quick second tap on "Tap to continue" lands where the next page shows its
-## last choice. That tap picks nothing, so the permanent ending needs a tap
-## that the player makes after she sees the choice.
-func test_a_quick_second_tap_picks_no_choice() -> void:
+## The ending choice is the only page of its scene, so it opens under the
+## finger that skipped the lantern moment. A tap on a choice before the delay
+## picks nothing, so the permanent ending needs a tap that the player makes
+## after she sees the choice.
+func test_a_quick_tap_picks_no_ending() -> void:
 	_new_save("guardian", 5)
 	game.state["companion"] = "bram"
 	game.state["lanterns"] = 3
@@ -425,40 +658,26 @@ func test_a_quick_second_tap_picks_no_choice() -> void:
 	main.story("lantern3_after")
 	await _frames()
 	var d := _dialogue()
+	check(d != null and d.pages.size() == 1 and d.pages[0].has("choices"), "the scene is one page with the choice")
+	if d == null:
+		return
 	var picked := ["<none>"]
 	d.finished.connect(func(e): picked[0] = e)
-	var ci := -1
-	for i in d.pages.size():
-		if not d.pages[i].get("choices", []).is_empty():
-			ci = i
-			break
-	check(ci > 0, "the scene has a page before its choice")
-	d.index = ci - 1
-	d._show()
-	await _frames()
-	await _wait(0.3)
-	var r: Rect2 = d._hint.get_global_rect()
-	var spot := Vector2(r.end.x - 60, r.get_center().y)
 	for gap in [0.12, 0.25, 0.5]:
-		_tap(spot)
-		await _frames()
-		eq(d.index, ci, "the first tap shows the choice page")
-		await _wait(gap)
-		var under := _button_in(d, "A travelling")
-		check(under != null and under.get_global_rect().has_point(spot), "the last choice covers the hint's place")
-		_tap(spot)
-		await _frames()
-		eq(picked[0], "<none>", "choice after a second tap %.2f s later" % gap)
-		eq(game.state.get("ending", ""), "", "ending after a second tap %.2f s later" % gap)
-		d.index = ci - 1
 		d._show()
-		await _wait(0.3)
-	_tap(spot)
+		await _frames()
+		var under := _button_in(d, "A travelling")
+		check(under != null, "the choice is in view")
+		if under == null:
+			return
+		await _wait(gap - 0.05)
+		_tap(under.get_global_rect().get_center())
+		await _frames()
+		eq(picked[0], "<none>", "choice after a tap %.2f s after it appears" % gap)
+		eq(game.state.get("ending", ""), "", "ending after a tap %.2f s after it appears" % gap)
+	d._show()
 	await _wait(0.7)
 	var b := _button_in(d, "A travelling")
-	check(b != null, "the choice page is shown")
-	if b == null:
-		return
 	_tap(b.get_global_rect().get_center())
 	await _frames()
 	eq(picked[0], "ending_flotilla", "a tap after the choice is in view picks it")
@@ -531,7 +750,8 @@ func test_new_adventure_reads_a_damaged_save_without_a_notice() -> void:
 	game.delete_save()
 
 ## Reaching a dark lantern shows its scene, then lets the player fight or step
-## back, as before a guard. Not yet starts no battle.
+## back, as before a guard. Not yet starts no battle. A return in the same
+## session goes straight to Fight or Not yet, without the scene.
 func test_lantern_scene_then_fight_or_not_yet() -> void:
 	_new_save("guardian", 31)
 	game.set_flag("moth")
@@ -545,10 +765,13 @@ func test_lantern_scene_then_fight_or_not_yet() -> void:
 		main.adventure._use_object(World.object_by_id("lantern_market"))
 		await _frames()
 		var d := _dialogue()
-		check(d != null, "the lantern scene opens")
-		if d == null:
-			return
-		await _finish(d)
+		if answer == "Not yet":
+			check(d != null, "the lantern scene opens")
+			if d == null:
+				return
+			await _finish(d)
+		else:
+			check(d == null, "a return after Not yet skips the scene")
 		eq(game.state.get("battle", {}), {}, "no battle before the player chooses")
 		var b := _button_in(main, answer)
 		check(b != null, "the choice offers %s" % answer)
@@ -593,6 +816,47 @@ func test_a_double_tap_on_a_scene_does_not_press_fight() -> void:
 	eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), "lantern_market", "a later tap on Fight starts the battle")
 	_kill()
 
+## At the breakwater the Fight or Not yet panel shows a Lantern Moth and says
+## to keep the moths alive, on the first visit and on a return that skips the
+## scene. After a restart the scene plays once more.
+func test_a_return_to_the_breakwater_keeps_the_moth_reminder() -> void:
+	_new_save("spellcaster", 32)
+	for f in ["moth", "lantern1", "lantern2", "ferryman"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 2
+	game.state["companion"] = "odile"
+	game.state["hero"]["pos"] = [34, 6]
+	game._reveal_around(Vector2i(34, 6))
+	game.save()
+	await _continue_game()
+	var lamp := World.object_by_id("lantern_breakwater")
+	for visit in ["first", "return", "after a restart"]:
+		main.adventure._use_object(lamp)
+		await _frames()
+		var d := _dialogue()
+		eq(d != null, visit != "return", "the breakwater scene on the %s visit" % visit)
+		if d != null:
+			await _finish(d)
+		var keep: Node = main.get_child(-1).find_child("Protect", true, false)
+		check(keep != null, "the panel shows the moths on the %s visit" % visit)
+		if keep != null:
+			eq(keep.find_children("*", "Label", true, false)[0].text, "Keep the Lantern Moths alive.", "the reminder on the %s visit" % visit)
+			check(keep.find_children("*", "TextureRect", true, false).size() == 1, "a Lantern Moth picture on the %s visit" % visit)
+		var b := _button_in(main, "Not yet")
+		check(b != null, "Not yet on the %s visit" % visit)
+		if b == null:
+			return
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}), {}, "no battle after the %s visit" % visit)
+		if visit == "return":
+			await _continue_game()
+	check(not main._scenes_read.is_empty(), "the scene counts as read")
+	main._start("guardian")
+	await _frames()
+	check(main._scenes_read.is_empty(), "a new adventure plays every scene again")
+	_kill()
+
 ## How to play holds more than one screen of text. Its scroll bar has a width,
 ## so the player sees that more lies below and can drag the bar.
 func test_a_long_panel_shows_its_scroll_bar() -> void:
@@ -609,6 +873,35 @@ func test_a_long_panel_shows_its_scroll_bar() -> void:
 	var bar: VScrollBar = scrolls[0].get_v_scroll_bar()
 	check(bar.max_value > bar.page + 1, "How to play needs more than one screen: %d of %d" % [bar.page, bar.max_value])
 	check(bar.visible and bar.size.x >= 8, "the scroll bar is %.1f wide" % bar.size.x)
+	_kill()
+
+## How to play matches what the map and the town show. A picture of the route
+## arrows stands for the words about colours. It names the Auto-send switch
+## and the town, not a tab, says that moving away in battle is safe, and stays
+## within the 10 lines and 232 words that it had before.
+func test_how_to_play_matches_the_map_and_the_town() -> void:
+	var lines: Array = Main.HELP
+	var words := 0
+	for line in lines:
+		words += String(line).split(" ", false).size()
+	check(lines.size() <= 10 and words <= 232, "How to play has %d lines and %d words" % [lines.size(), words])
+	var all := "\n".join(lines)
+	for gone in ["dots", "outline", "under Troops", "open Troops", "open Steward"]:
+		check(not all.contains(gone), "How to play leaves out '%s'" % gone)
+	for kept in ["Auto-send", "in town", "Moving past or away from an enemy is safe", "Glimmer"]:
+		check(all.contains(kept), "How to play says '%s'" % kept)
+	_new_save("guardian", 5)
+	game.save()
+	await _continue_game()
+	main.show_help()
+	await _frames()
+	var pic: Node = main.get_child(-1).find_child("RoutePicture", true, false)
+	check(pic != null, "the route arrows are drawn")
+	if pic != null:
+		var words_in_pic := []
+		for l in pic.find_children("*", "Label", true, false):
+			words_in_pic.append(l.text)
+		eq(words_in_pic, ["Today", "Another day"], "the arrows carry one word each")
 	_kill()
 
 ## Two taps on Continue after a win arrive in one frame, as after a stalled

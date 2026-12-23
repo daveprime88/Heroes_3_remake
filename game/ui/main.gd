@@ -12,6 +12,7 @@ const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
 const UpgradeCard := preload("res://ui/upgrade_card.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
+const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
 
 var screen: Control
@@ -105,7 +106,7 @@ func _on_back() -> void:
 	if top.has_meta("town"):
 		top.closed.emit()
 		return
-	if top is Dialogue or top.has_meta("levelup"):
+	if top is Dialogue or top.has_meta("levelup") or top.has_meta("companions"):
 		return
 	if screen == adventure and adventure != null:
 		show_menu()
@@ -168,6 +169,7 @@ func _continue() -> void:
 	if not Game.load_game():
 		show_title()
 		return
+	_scenes_read = {}
 	if not Game.state.get("battle", {}).is_empty():
 		var b := Game.resume_battle()
 		show_battle(b, Game.state["battle"]["setup"]["object_id"])
@@ -194,17 +196,34 @@ func _continue() -> void:
 	# All three lanterns are lit, but no ending was chosen: ask again.
 	if pending == "" and int(Game.state["lanterns"]) >= 3:
 		pending = "lantern3_after"
+	# A traveller's key is pending while the companion cards are open, and
+	# while the chosen companion speaks. A save from before the cards had the
+	# traveller's whole scene open. Both ask again until a companion is chosen.
+	if pending in World.COMPANIONS:
+		if Game.state["companion"] == "":
+			_meet_travellers()
+			return
+		if Game.state["companion"] != pending:
+			pending = ""
 	if pending != "":
 		story(pending, _follow_up(pending))
 
-## What runs after a story that leads somewhere: the lantern battle after its
-## scene. Other stories return to the map.
+## What runs after a story that leads somewhere: a lantern's scene asks Fight
+## or Not yet, as it does when the hero reaches the lantern. Other stories
+## return to the map.
 func _follow_up(key: String) -> Callable:
 	for o in World.OBJECTS:
 		if o["type"] == "lantern" and key == "lantern%d_before" % int(o["lantern"]):
-			var id: String = o["id"]
-			return func(_e): start_battle(id)
+			var lamp: Dictionary = o
+			return func(_e):
+				_scenes_read[key] = true
+				_confirm_guard(lamp)
 	return Callable()
+
+## The lantern scenes read to the end since this game was started or
+## continued. The save does not keep them, so after a restart each scene
+## plays once more.
+var _scenes_read := {}
 
 ## A new adventure replaces the save, so the player confirms when one exists,
 ## a finished adventure included. The summary reads the save without loading
@@ -281,6 +300,7 @@ func _choose_hero() -> void:
 
 func _start(cls: String) -> void:
 	Game.new_game(cls)
+	_scenes_read = {}
 	show_adventure()
 	story("intro")
 
@@ -316,14 +336,23 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		var o := World.object_by_id(id)
 		if o["type"] == "lantern":
 			# The scene comes first. Then the player can fight or step back, as
-			# before a guard. A scene resumed by Continue leads to the battle.
-			story("lantern%d_before" % int(o["lantern"]), func(_e): _confirm_guard(o))
+			# before a guard. A scene resumed by Continue asks the same. A
+			# player who stepped back has read the scene, so a return in the
+			# same session goes straight to Fight or Not yet.
+			var key := "lantern%d_before" % int(o["lantern"])
+			if _scenes_read.has(key):
+				_confirm_guard(o)
+			else:
+				story(key, _follow_up(key))
 		else:
 			_confirm_guard(o)
 	elif r.begins_with("@candle:"):
 		_candle(r.substr(8))
 	elif r.begins_with("@scholar:"):
 		_scholar(obj)
+	elif r in World.COMPANIONS:
+		if Game.state["companion"] == "":
+			_meet_travellers()
 	else:
 		if r in ["mine", "shrine", "well"]:
 			Sound.sfx("pickup")
@@ -341,6 +370,17 @@ func _confirm_guard(o: Dictionary) -> void:
 	col.add_child(row)
 	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
 		UI.strength_word(o["army"]).to_lower(), _kinds_text(o["army"])], 20, UI.INK, true))
+	# A fight that is lost with its allies says so here, where the player
+	# decides, also when a return skips the scene that said it first.
+	if o.has("protect"):
+		var keep := UI.hbox(10)
+		keep.name = "Protect"
+		keep.add_child(UI.troop_icon(o["protect"], 56))
+		var line := UI.label("Keep the %s alive." % Creatures.t(o["protect"])["many"], 20, UI.GREEN, true)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		keep.add_child(line)
+		col.add_child(keep)
 	# The first panel says what Not yet does, where the player is looking.
 	if not Game.hint_shown("guard"):
 		Game.mark_hint("guard")
@@ -351,6 +391,9 @@ func _confirm_guard(o: Dictionary) -> void:
 	var h := {}
 	var btns := UI.hbox(12)
 	btns.add_child(UI.button("Fight", func():
+		# Two taps in one stalled frame start one battle.
+		if h["ov"].is_queued_for_deletion():
+			return
 		h["ov"].queue_free()
 		start_battle(o["id"]), 160))
 	btns.add_child(UI.button("Not yet", func(): h["ov"].queue_free(), 160))
@@ -384,6 +427,33 @@ static func _kinds_text(army: Array) -> String:
 		return names[0]
 	var last: String = names.pop_back()
 	return ", ".join(names) + " and " + last
+
+## Both travellers on one panel. Choose recruits that companion, saved with
+## its line as the pending story, then the companion speaks once. Not yet
+## closes the panel with nothing chosen. The panel itself keeps a traveller's
+## key pending, so Continue opens it again.
+func _meet_travellers() -> void:
+	Game.state["pending_story"] = World.COMPANIONS[0]
+	Game.save()
+	# Lambdas capture a local by value when they are made, so they read the
+	# overlay through this dictionary, which is filled in afterwards.
+	var h := {}
+	h["ov"] = CompanionChoice.build(Game.state, func(comp: String):
+		if h["ov"].is_queued_for_deletion() or Game.state["companion"] != "":
+			return
+		h["ov"].queue_free()
+		Game.state["pending_story"] = comp
+		Game.apply_effect("recruit_" + comp)
+		Sound.sfx("pickup")
+		story(comp),
+	func():
+		if h["ov"].is_queued_for_deletion():
+			return
+		h["ov"].queue_free()
+		Game.state["pending_story"] = ""
+		Game.save()
+		_check_level.call_deferred())
+	add_child(h["ov"])
 
 func _candle(id: String) -> void:
 	var o := World.object_by_id(id)
@@ -473,7 +543,7 @@ func _check_level() -> void:
 	for c in get_children():
 		if c.is_queued_for_deletion():
 			continue
-		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
+		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment") or c.has_meta("companions"):
 			return
 	show_levelup()
 
@@ -494,7 +564,7 @@ func show_levelup() -> void:
 	col.add_child(UI.heading("%s reaches level %d" % [Game.state["hero"]["name"], lvl], 32, true))
 	var hint := "Choose one. You can swap it later in town, for free."
 	if home:
-		hint = "Choose a lesson to keep, or decide later. This adventure is complete."
+		hint = "This adventure is complete. Choose a lesson to keep, or choose later."
 	col.add_child(UI.label(hint, 18, UI.DIM))
 	var row := UI.hbox(16)
 	# Lambdas capture a local by value when they are made, so they read the
@@ -510,7 +580,10 @@ func show_levelup() -> void:
 			Game.changed.emit()
 			h["ov"].queue_free()
 			if home:
+				# The sheet opens again on the new numbers and any level-up
+				# that is still saved.
 				show_ending()
+				_ending_hero()
 			else:
 				_check_level.call_deferred()))
 	col.add_child(row)
@@ -518,7 +591,7 @@ func show_levelup() -> void:
 	h["ov"].set_meta("levelup", true)
 	if home:
 		h["ov"].set_meta("closable", true)
-		col.add_child(UI.button("Decide later", h["ov"].queue_free))
+		col.add_child(UI.button("Choose later", h["ov"].queue_free))
 	# The cards can open under the finger that closed a scene. Their buttons
 	# take a tap only after the same delay as a story choice.
 	var buttons := col.find_children("*", "Button", true, false)
@@ -645,22 +718,32 @@ func show_menu() -> void:
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
 
+## How to play. The first row shows the route arrows as the map draws them,
+## so the line beside them needs no words about colours.
+const HELP := [
+	"Map: tap a place to see the way and when you arrive. Tap it again to walk. Drag to look around. End day to rest and collect income.",
+	"Guards attack when you step next to them. Before a fight you can still back away.",
+	"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
+	"Moving past or away from an enemy is safe. Only a melee attack draws a strike back, once per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
+	"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
+	"In town, spend gold on buildings and troops. At Saltmere or a signal post, send recruits to your hero.",
+	"Hester can do this for you: in town, turn on Auto-build, Auto-hire or Auto-send, and choose how much gold to keep.",
+	"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
+	"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",
+]
+
 func show_help() -> void:
 	var col := UI.vbox(10)
 	col.custom_minimum_size = Vector2(760, 0)
 	col.add_child(UI.heading("How to play", 30))
-	for line in [
-		"Map: tap a place to see the path and when you arrive. Tap the same place again to walk. Drag to look around.",
-		"Green dots are reachable today. Red dots need another day. End day to rest and collect income.",
-		"Guards attack when you step next to them. Before a fight you can still back away.",
-		"Battle: tap an enemy or a hex to see what would happen. Tap the same place again to do it. Tap during the enemy's moves to skip to your next decision.",
-		"Each melee attack draws one strike back per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
-		"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
-		"In Town, choose Buildings or Troops to spend gold. At Saltmere or a signal post, open Troops to send recruits to your hero.",
-		"To delegate, open Steward. Turn on building, hiring or both and choose how much gold to keep. Hester follows those orders each morning. Troop transfers have a separate switch under Troops.",
-		"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
-		"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",
-	]:
+	var first := UI.hbox(16)
+	first.add_child(_route_picture())
+	var map_line := UI.label(HELP[0], 18, UI.INK, true)
+	map_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_line.custom_minimum_size.x = 0
+	first.add_child(map_line)
+	col.add_child(first)
+	for line in HELP.slice(1):
 		col.add_child(UI.label("· " + line, 18, UI.INK, true))
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(780, 470)
@@ -673,6 +756,38 @@ func show_help() -> void:
 	h["ov"] = UI.overlay(UI.panel(outer))
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## A route as the map draws it: green arrows that the hero reaches today,
+## then red arrows and the goal for another day, each with one word.
+func _route_picture() -> Control:
+	var pic := UI.hbox(6)
+	pic.name = "RoutePicture"
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for part in [[3, UI.GREEN, "Today", false], [2, UI.RED, "Another day", true]]:
+		var n: int = part[0]
+		var col: Color = part[1]
+		var goal: bool = part[3]
+		var box := UI.vbox(2)
+		var strip := Control.new()
+		strip.custom_minimum_size = Vector2(34 * (n + (1 if goal else 0)), 36)
+		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strip.draw.connect(func():
+			for i in n + (1 if goal else 0):
+				var c := Vector2(17 + 34 * i, 18)
+				if goal and i == n:
+					strip.draw_arc(c, 12, 0, TAU, 24, col, 4.0, true)
+					strip.draw_line(c + Vector2(-6, -6), c + Vector2(6, 6), col, 3.0, true)
+					strip.draw_line(c + Vector2(6, -6), c + Vector2(-6, 6), col, 3.0, true)
+					continue
+				var arrow := PackedVector2Array([c + Vector2(14, 0), c + Vector2(-9, 12), c + Vector2(-3, 0), c + Vector2(-9, -12)])
+				strip.draw_colored_polygon(arrow, col)
+				strip.draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(0.05, 0.05, 0.03, 0.8), 2.0, true))
+		box.add_child(strip)
+		var word := UI.label(part[2], 15, col)
+		word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(word)
+		pic.add_child(box)
+	return pic
 
 func show_settings() -> void:
 	add_child(Settings.new())
@@ -714,18 +829,45 @@ func show_ending() -> void:
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(stats)
 	col.add_child(EndingRecap.build(Game.state))
-	var review := UI.hbox(10)
-	var hero := UI.button("View hero", func(): add_child(HeroSheet.build()))
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	review.add_child(hero)
+	# A level-up that the last battle saved waits inside the hero sheet. A gold
+	# dot on View hero says that one is there.
+	var hero := UI.button("View hero", _ending_hero)
 	if Progression.pending_levels(Game.state) > 0:
-		var learn := UI.button("Choose upgrade", show_levelup)
-		learn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		review.add_child(learn)
-	col.add_child(review)
+		var dot := Control.new()
+		dot.name = "SavedDot"
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		dot.offset_left = -22
+		dot.offset_right = -4
+		dot.offset_top = 4
+		dot.offset_bottom = 22
+		dot.draw.connect(func():
+			var c := dot.size / 2.0
+			dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
+			dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
+			dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
+		hero.add_child(dot)
+	col.add_child(hero)
 	col.add_child(UI.large_button("Back to the title", show_title, true))
 	_set_screen(root)
 	Sound.music(Game.state["ending"])
+
+## The hero sheet over the ending, with any saved level-up and its Choose now.
+## The sheet hides while the level-up cards are open, so their words stand on
+## a plain dim and not on the sheet's text. It shows again when the cards
+## close without a pick. A pick rebuilds the ending and opens a new sheet.
+func _ending_hero() -> void:
+	# Lambdas capture a local by value when they are made, so they read the
+	# sheet through this dictionary, which is filled in afterwards.
+	var h := {}
+	h["sheet"] = HeroSheet.build(-1, func():
+		var sheet: Control = h["sheet"]
+		show_levelup()
+		sheet.hide()
+		get_child(-1).tree_exited.connect(func():
+			if is_instance_valid(sheet) and not sheet.is_queued_for_deletion():
+				sheet.show()))
+	add_child(h["sheet"])
 
 func _centered(text: String, px: int, color: Color) -> Label:
 	var l := UI.prose(text, px, color)

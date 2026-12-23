@@ -71,8 +71,11 @@ func test_intro_has_at_most_three_pages() -> void:
 			check(not p.has("choices"), "%s intro asks for no choice" % cls)
 
 ## The most taps in each scene. A candle that nobody has seen first asks
-## Glimmer or Leave it, so its memory counts one tap more.
-const CAPS := {"intro": 3, "lantern2_after": 5, "ferryman": 6, "ending_common": 4, "ending": 10}
+## Glimmer or Leave it, so its memory counts one tap more. A scene whose
+## picture already shows the event has no page that tells it again: the
+## mended bridge, the drakes at the mill and the lit breakwater lantern.
+const CAPS := {"intro": 3, "lantern2_before": 1, "lantern2_after": 4, "lantern3_before": 2, "lantern3_after": 1,
+	"bridge_mend": 1, "ferryman": 6, "ending_common": 4, "ending": 10}
 ## Scenes that a player can meet before the first lantern is lit. Each fits
 ## four taps. Every other scene fits six, unless CAPS says fewer.
 const EARLY := ["intro", "candle", "memory_arden", "moth", "chest", "well", "well_dry", "waypoint",
@@ -589,3 +592,44 @@ func test_the_goal_keeps_the_ledger_question_open() -> void:
 		game.apply_effect("guess_" + guess)
 		check(String(game.objective()["text"]).contains("Old Callum"), "the goal after the '%s' guess names Old Callum" % guess)
 	eq(game.objective()["pos"], Vector2i(32, 15), "the goal points at Callum's boat")
+
+## The market scene counts the lanterns once, in Mote's line, for either hero.
+## Thea still sees that the wick was trimmed. Hester gives the market's gold a
+## day from the town rules.
+func test_the_market_scene_counts_once_and_names_the_gold() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		game.new_game(cls, 55)
+		var txt := _texts(World.pages("lantern1_after", game.state))
+		eq(txt.count("One flame home"), 1, "%s: Mote counts the flames" % cls)
+		check(not txt.contains("Two to go"), "%s: no second count" % cls)
+		eq(txt.contains("the wick is trimmed"), cls == "spellcaster", "%s: the wick" % cls)
+		check(txt.contains("hester: The market is open again: +%d gold a day" % int(Town.BUILDINGS["market"]["income"])),
+			"%s: Hester names the market's gold a day" % cls)
+
+## The mill scene says where the tide road rose, because the view stays on
+## the lantern. The ledger and the compass come in the same scene.
+func test_the_mill_scene_says_where_the_tide_road_is() -> void:
+	game.new_game("guardian", 57)
+	game.state["companion"] = "bram"
+	var first := String(World.pages("lantern2_after", game.state)[0]["text"])
+	check(first.contains("tide road") and first.contains("to the south"), "the tide road and where: " + first)
+	check(first.contains("the passenger list from the flood ferry"), "the ledger on the same page: " + first)
+	var mill: Vector2i = World.object_by_id("lantern_mill")["pos"]
+	for y in World.HEIGHT:
+		for x in World.WIDTH:
+			if World.tile(Vector2i(x, y)) == "w":
+				check(y > mill.y, "the tide road at %d,%d lies south of the mill" % [x, y])
+
+## Odile's line after she joins says where her marsh path starts, and the map
+## agrees: every marsh tile lies north of the broken bridge.
+func test_odile_points_to_the_marsh_on_the_map() -> void:
+	var line := String(World.STORY["odile"][0]["text"])
+	check(line.contains("north of the bridge"), "Odile names the bridge: " + line)
+	var bridge: Vector2i = World.object_by_id("bridge")["pos"]
+	var marsh := 0
+	for y in World.HEIGHT:
+		for x in World.WIDTH:
+			if World.tile(Vector2i(x, y)) == "m":
+				marsh += 1
+				check(y < bridge.y, "the marsh at %d,%d lies north of the bridge" % [x, y])
+	check(marsh > 0, "the map has a marsh")

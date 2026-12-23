@@ -2059,7 +2059,7 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 	var waiting := _troops_present(town["garrison"])
 	var spare := Town.reinforcements(town)
 	if not waiting.is_empty() and not can_send:
-		return "Send them at Saltmere or a signal post."
+		return away_text(town.get("auto_send", false))
 	if moved.size() < spare.size():
 		return "The army has 7 groups. New kinds stay here."
 	if not waiting.is_empty() and moved.is_empty():
@@ -2069,6 +2069,14 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 			return "Auto-send takes them as you pass Saltmere or a signal post."
 		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
 	return auto_send_text(town.get("auto_send", false))
+
+## The two lines under the send card when the hero is away: where she must
+## stand to send the troops, and that they wait. With Auto-send off, the
+## second line says that Auto-send can take them on the way.
+static func away_text(auto_send: bool) -> String:
+	var who: String = Game.state["hero"]["name"]
+	return "%s must stand at Saltmere's gate or a signal post.\n%s" % [who,
+		"They wait here. Auto-send takes them on the way." if auto_send else "They wait here. Auto-send can take them on the way."]
 
 static func _cap_first(s: String) -> String:
 	return s.substr(0, 1).to_upper() + s.substr(1)

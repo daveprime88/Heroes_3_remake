@@ -1623,7 +1623,7 @@ func test_the_send_card_says_why_nobody_leaves() -> void:
 	var ts := _screen(false)
 	ts.show_page("troops")
 	var card: Control = ts._scroll.find_child("SendCard", true, false)
-	check(_all_text(card).contains("Send them at Saltmere or a signal post."), _all_text(card))
+	check(_all_text(card).contains("must stand at Saltmere's gate or a signal post."), _all_text(card))
 	check(_exact(card, "Send troops to the hero").disabled, "away: the Send button is off")
 	_close()
 	ts = _screen(true)
@@ -3213,3 +3213,29 @@ func test_a_send_says_who_joined_and_keeps_the_card() -> void:
 	card = ts._scroll.find_child("SendCard", true, false)
 	check(not _all_text(card).contains("Joined the army"), "a change to Keep in town ends the message")
 	_close()
+
+# --- Away from Saltmere, the send card says where to stand (playtest F10) ---
+
+## Away from Saltmere and the signal posts, the send card says in two lines
+## where the hero must stand, that the troops wait, and what Auto-send does.
+## Each line stays on one line at every phone and desktop width.
+func test_away_the_send_card_says_where_to_stand() -> void:
+	for w in [1280, 1560, 1600]:
+		for auto in [false, true]:
+			_fresh(1500)
+			game.state["town"]["garrison"] = {"quay_guard": 8}
+			game.state["town"]["auto_send"] = auto
+			var ts := _screen(false, false, w, 720)
+			ts.show_page("troops")
+			for i in range(3):
+				await game.get_tree().process_frame
+			var card: Control = ts._scroll.find_child("SendCard", true, false)
+			check(_exact(card, "Send troops to the hero").disabled, "%d: away, Send is off" % w)
+			var note: Label = card.find_child("Note", true, false)
+			var hero: String = game.state["hero"]["name"]
+			var lines := note.text.split("\n")
+			eq(lines[0], "%s must stand at Saltmere's gate or a signal post." % hero, "%d: where to stand" % w)
+			eq(lines[1], "They wait here. Auto-send %s them on the way." % ("takes" if auto else "can take"), "%d: they wait, and Auto-send %s" % [w, auto])
+			eq(note.get_line_count(), 2, "%d, Auto-send %s: two lines, each on one line: %s" % [w, auto, note.text])
+			check(card.get_global_rect().encloses(note.get_global_rect()), "%d: the lines fit the card" % w)
+			_close()

@@ -711,6 +711,21 @@ func test_area_borders_follow_the_river_and_the_cliffs() -> void:
 		for b in SoundScript.AREA_BORDERS:
 			check(absi(x - b) >= SoundScript.AREA_MARGIN, "%s lies outside the border margin" % o["id"])
 
+## Each place lies in its planned area, so the music changes between the
+## places on either side of the river and of the cliffs. The far end of each
+## crossing is in the new area.
+func test_each_place_lies_in_its_area() -> void:
+	var areas := {
+		"town": 0, "candle_steps": 0, "glade_wisps": 0, "lantern_market": 0, "bram": 0,
+		"bridge_sentries": 1, "lantern_mill": 1, "mine_salt": 1, "moth_guard": 1,
+		"harbour_storm": 2, "ferryman": 2, "lantern_breakwater": 2, "scholar_harbour": 2,
+	}
+	for id in areas:
+		var p: Vector2i = World.object_by_id(id)["pos"]
+		eq(SoundScript.map_area(p.x), areas[id], "area of %s" % id)
+	eq(SoundScript.map_area(15, 0), 1, "area of the east tile of the marsh and the bridge")
+	eq(SoundScript.map_area(25, 1), 2, "area of the east tile of the tide road")
+
 ## A step back and forth at a crossing keeps the track. The hero changes area
 ## only one column past the border, and changes back only one column before it.
 func test_border_margin_stops_a_flip_on_one_step() -> void:
@@ -932,6 +947,34 @@ func test_missing_track_falls_back_to_the_first() -> void:
 	_run_for(s, 1.0)
 	eq(_playing_music(s), ["battle"], "music players after a missing battle track")
 	check(absf(_voice(s, "battle").player.volume_db - SoundScript.MUSIC_TRIM_DB["battle"]) < 0.01, "the fallback plays at its own trim")
+	await _done(s)
+
+## With one track of each mode missing, the shuffle picks between the tracks
+## that can play, so each town visit, map crossing and battle still changes
+## the music.
+func test_a_missing_track_never_stops_the_shuffle() -> void:
+	_clean_settings()
+	var s := _sound()
+	for track in ["map_2", "town_3", "battle_2"]:
+		s._found[track] = false
+	s.seed_shuffle(17)
+	s.music_for("map", _at(4))
+	var walk := [16, 4]
+	var kept := {"map": 0, "town": 0, "battle": 0}
+	var last := {"town": "", "battle": ""}
+	for i in range(60):
+		var before: String = s._current
+		s.map_step(_at(walk[i % walk.size()]))
+		if s._current == before:
+			kept["map"] += 1
+		for mode in ["town", "battle"]:
+			s.music_for(mode, {})
+			if s._current == last[mode]:
+				kept[mode] += 1
+			last[mode] = s._current
+			s.music_for("map", _at(walk[i % walk.size()]))
+	for mode in kept:
+		eq(kept[mode], 0, "%s changes that keep the track with one file missing" % mode)
 	await _done(s)
 
 ## A new track uses the trim of the first track of its mode, unless the trim

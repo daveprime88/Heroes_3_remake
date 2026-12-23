@@ -245,13 +245,21 @@ func seed_shuffle(value: int) -> void:
 func set_next_pick(mode: String, track: String) -> void:
 	_next_pick[mode] = track
 
-## A track of `mode` at random, other than `last`.
+## A track of `mode` at random that sounds different from `last`. A track whose
+## file is missing counts as the first track of its mode, which plays instead.
 func _pick(mode: String, last: String) -> String:
 	if _next_pick.has(mode):
 		var track: String = _next_pick[mode]
 		_next_pick.erase(mode)
 		return track
-	var options: Array = TRACKS[mode].filter(func(t): return t != last)
+	var heard := _playable(last)
+	var options: Array[String] = []
+	for t in TRACKS[mode]:
+		var p := _playable(t)
+		if p != heard and not p in options:
+			options.append(p)
+	if options.is_empty():
+		return heard
 	return options[_shuffle.randi_range(0, options.size() - 1)]
 
 ## The map area of column `x`. A hero in `last` stays there until the tile is

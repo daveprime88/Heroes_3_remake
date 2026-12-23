@@ -5,6 +5,7 @@ extends "res://tests/test_case.gd"
 
 const MapView := preload("res://ui/map_view.gd")
 const MapPaint := preload("res://ui/map/paint.gd")
+const EndingRecap := preload("res://ui/ending_recap.gd")
 
 func _view() -> Control:
 	game.new_game("guardian", 77)
@@ -265,4 +266,156 @@ func test_taps_wait_for_the_pause_to_end() -> void:
 	mv.taps_ignored_until = 0
 	mv._tap(screen)
 	eq(mv.preview_goal, goal, "a tap after the pause shows the way")
+	_done(mv)
+
+# --- What the player's choices show on the map ----------------------------------
+
+## Each family's candle stands beside one house. Once Hester lights that
+## family's hearth, one window of the house glows warm, inside the house
+## picture. Unpaid homes and old saves without "homes" show none.
+func test_paid_hearths_show_a_warm_window() -> void:
+	var mv := _view()
+	eq(mv.HEARTH_HOUSES.keys().size(), World.FAMILIES.size(), "one house for each family")
+	for id in World.FAMILIES:
+		check(mv.HEARTH_HOUSES.has(id), "%s has a house" % id)
+		var cell: Vector2i = mv.HEARTH_HOUSES.get(id, Vector2i(-1, -1))
+		var candle: Vector2i = World.object_by_id(id)["pos"]
+		eq(World.tile(cell), "h", "the %s house is a house tile" % id)
+		check(absi(cell.x - candle.x) <= 1 and absi(cell.y - candle.y) <= 1, "the %s house is next to its candle" % id)
+		check(not mv._house_at(cell).is_empty(), "the %s house has a picture" % id)
+	eq(mv.warm_windows(), [], "no window glows before a hearth is paid")
+	game.state["homes"] = {"candle_pell": true, "candle_morrow": true}
+	var lit: Array = mv.warm_windows()
+	eq(lit.map(func(w): return w["id"]), ["candle_pell", "candle_morrow"], "a window for each paid hearth")
+	for w in lit:
+		var rect: Rect2 = mv._house_at(mv.HEARTH_HOUSES[w["id"]])["rect"]
+		check(rect.has_point(w["at"]), "the %s window is inside its house picture" % w["id"])
+	mv.cam += Vector2(300, 100)
+	eq(mv.warm_windows().map(func(w): return w["at"]), lit.map(func(w): return w["at"]), "a window stays on its house when the view moves")
+	game.state.erase("homes")
+	eq(mv.warm_windows(), [], "a save without homes shows no window")
+	game.state["homes"] = []
+	eq(mv.warm_windows(), [], "a damaged homes value shows no window")
+	_done(mv)
+
+## Before the last choice the lighthouse has no beam and the families' boats
+## are not home. The beacon sweeps its beam. The flotilla draws an arc of
+## gold moth lights from the lighthouse lamp to a homecoming boat instead.
+func test_the_harbour_shows_the_chosen_ending() -> void:
+	var mv := _view()
+	game.state["lanterns"] = 3
+	game.state["ending"] = ""
+	check(not mv.beacon_beam_shown(), "no beam before the choice")
+	check(not mv.homecoming_shown(), "the boats are not home before the choice")
+	eq(mv.flotilla_lights(), [], "no moth lights before the choice")
+	game.state["ending"] = "beacon"
+	check(mv.beacon_beam_shown(), "the beacon sweeps its beam")
+	check(mv.homecoming_shown(), "the boats are home after the beacon")
+	eq(mv.flotilla_lights(), [], "the beacon has no moth lights")
+	game.state["ending"] = "flotilla"
+	check(not mv.beacon_beam_shown(), "the flotilla has no beam")
+	check(mv.homecoming_shown(), "the boats are home after the flotilla")
+	var lights: Array = mv.flotilla_lights()
+	eq(lights.size(), mv.FLOTILLA_LIGHTS, "the flotilla's moth lights")
+	var lamp: Vector2 = mv._prop_point(MapPaint.building("lighthouse"), 0.4, 0.15) + mv.cam
+	var boat: Vector2 = mv.HOMECOMING[mv.FLOTILLA_BOAT] * mv.TILE
+	for l in lights:
+		var at: Vector2 = l["at"]
+		check(at.distance_to(lamp) < lamp.distance_to(boat) + 40.0 and at.distance_to(boat) < lamp.distance_to(boat) + 40.0,
+			"a moth light %s is on the short way from the lamp to the boat" % at)
+	_done(mv)
+
+## With reduced motion the moth lights stand still. Without it they drift
+## towards the boat.
+func test_the_flotilla_holds_still_with_reduced_motion() -> void:
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	if sound == null:
+		return
+	var mv := _view()
+	game.state["lanterns"] = 3
+	game.state["ending"] = "flotilla"
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = true
+	var a: Array = mv.flotilla_lights().map(func(l): return l["at"])
+	mv._process(0.5)
+	eq(mv.flotilla_lights().map(func(l): return l["at"]), a, "the lights hold still with reduced motion")
+	sound.reduced_motion = false
+	mv._process(0.5)
+	check(mv.flotilla_lights().map(func(l): return l["at"]) != a, "the lights drift without reduced motion")
+	sound.reduced_motion = before
+	_done(mv)
+
+## At the homecoming the view glides to the point it holds, and keeps that
+## point in the middle when the view changes size. With reduced motion it
+## jumps there at once.
+func test_the_homecoming_view_glides_or_jumps() -> void:
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	if sound == null:
+		return
+	var before: bool = sound.reduced_motion
+	var px := Vector2(34.0, 5.0) * MapView.TILE
+	for still in [false, true]:
+		sound.reduced_motion = still
+		var mv := _view()
+		var start: Vector2 = mv.cam
+		mv.hold_view_on(px)
+		var target: Vector2 = mv.clamp_cam(px - mv.size / 2.0)
+		check(start.distance_to(target) > 50.0, "the view starts away from the harbour")
+		mv._process(0.03)
+		if still:
+			eq(mv.cam, target, "with reduced motion the view jumps to the harbour")
+		else:
+			check(mv.cam != start and mv.cam != target, "the view glides towards the harbour")
+			for i in 60:
+				mv._process(0.03)
+			check(mv.cam.distance_to(target) < 1.0, "the glide ends on the harbour")
+		mv.size = Vector2(980, 720)
+		for i in 60:
+			mv._process(0.03)
+		check(mv.cam.distance_to(mv.clamp_cam(px - mv.size / 2.0)) < 1.0, "still=%s: a narrower view keeps the harbour in the middle" % still)
+		_done(mv)
+	sound.reduced_motion = before
+
+## At the homecoming every candle flame is gold, seen or not. The memories in
+## the save stay as they are, so the recap still counts the ones seen.
+func test_every_flame_turns_gold_at_the_homecoming() -> void:
+	var mv := _view()
+	game.state["lanterns"] = 3
+	game.set_flag("memory_candle_steps")
+	var candles: Array = World.OBJECTS.filter(func(o): return o["type"] == "candle")
+	eq(candles.filter(func(o): return mv.candle_gold(o)).size(), 1, "before the choice only the seen candle is gold")
+	game.state["ending"] = "beacon"
+	eq(candles.filter(func(o): return mv.candle_gold(o)).size(), candles.size(), "at the homecoming every candle is gold")
+	eq(EndingRecap.counts(game.state)["memories"], 1, "the recap still counts one memory")
+	for o in candles:
+		eq(game.flag("memory_" + o["id"]), o["id"] == "candle_steps", "the save keeps the memory flag of %s" % o["id"])
+	_done(mv)
+
+## The first chest, scholar and salt mine that the player has revealed and
+## not used glint. A find under the fog does not glint. Once the player uses
+## one of a kind, no object of that kind glints.
+func test_the_first_unused_finds_glint() -> void:
+	var mv := _view()
+	eq(mv.GLINT_KINDS, ["chest", "scholar", "mine"], "the kinds that glint")
+	game.state["explored"] = ""
+	game._state_replaced()
+	game._reveal_around(World.START)
+	check(not "scholar_road" in mv.glint_targets(), "a scholar under the fog does not glint")
+	# Only the harbour scholar is in sight: it is the first one revealed.
+	game._reveal_around(Vector2i(30, 3))
+	check("scholar_harbour" in mv.glint_targets(), "the harbour scholar glints when it is the only one revealed")
+	var all := PackedByteArray()
+	all.resize(World.WIDTH * World.HEIGHT)
+	all.fill(1)
+	game.state["explored"] = Marshalls.raw_to_base64(all)
+	game._state_replaced()
+	eq(mv.glint_targets(), ["chest_crossroads", "scholar_road", "mine_salt"], "with all revealed, the first of each kind glints")
+	game.state["done"]["scholar_road"] = true
+	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "after one scholar no scholar glints")
+	game.state["ending"] = "beacon"
+	eq(mv.glint_targets(), [], "nothing glints at the homecoming")
+	game.state["ending"] = ""
+	game.state["done"]["mine_salt"] = true
+	game.state["done"]["chest_crossroads"] = true
+	eq(mv.glint_targets(), [], "nothing glints once each kind is used")
 	_done(mv)

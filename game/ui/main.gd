@@ -797,7 +797,19 @@ func show_settings() -> void:
 ## The homecoming. It stays pending until it ends, so Continue replays it.
 func _ending_sequence() -> void:
 	Sound.music(Game.state["ending"])
+	_frame_homecoming()
 	story("ending", func(_e): show_ending())
+
+## The middle of the view during the homecoming, in map tiles. The view
+## then holds the lighthouse, the boat north of it and the Pell house
+## between the goal bar and the story box.
+const HOMECOMING_VIEW := Vector2(34.0, 5.0)
+
+## Moves the view up to the lighthouse, so the boats and the light of the
+## chosen ending show above the story box.
+func _frame_homecoming() -> void:
+	if adventure != null and is_instance_valid(adventure):
+		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
 
 func show_ending() -> void:
 	var root := Harbour.new()

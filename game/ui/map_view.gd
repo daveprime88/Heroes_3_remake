@@ -117,6 +117,7 @@ func _process(delta: float) -> void:
 	var still := _still()
 	if not still:
 		_anim += delta
+	_follow_held(delta, still)
 	if absf(hero_px.x - _last_hero.x) > 0.5:
 		_facing = signf(hero_px.x - _last_hero.x)
 	if hero_px != _last_hero:
@@ -132,6 +133,27 @@ func _process(delta: float) -> void:
 		_dirty = false
 		queue_redraw()
 		_top.queue_redraw()
+
+## A point in big-map pixels that the view keeps in its middle, as during
+## the homecoming, or (-1, -1) for none. The view glides there, or jumps
+## there with reduced motion, and keeps it in the middle when its size changes.
+var held_px := Vector2(-1, -1)
+
+func hold_view_on(px: Vector2) -> void:
+	held_px = px
+	_dirty = true
+
+func _follow_held(delta: float, still: bool) -> void:
+	if held_px.x < 0.0 or size.y <= 0.0:
+		return
+	var target := _clamp_cam(held_px - size / 2.0)
+	if cam == target:
+		return
+	if still or cam.distance_to(target) < 0.5:
+		cam = target
+	else:
+		cam = cam.lerp(target, minf(1.0, delta * 10.0))
+	_dirty = true
 
 func _center(p: Vector2i) -> Vector2:
 	return Vector2(p.x + 0.5, p.y + 0.5) * TILE
@@ -451,6 +473,8 @@ func _objects_to_draw(v: Rect2i) -> Array:
 
 ## Microseconds the last _draw() took, for performance checks.
 var draw_usec := 0
+## The ids from glint_targets() for the frame being drawn.
+var _glints: Array = []
 
 func _draw() -> void:
 	var t0 := Time.get_ticks_usec()
@@ -460,13 +484,16 @@ func _draw() -> void:
 	_draw_starfog(v)
 	_draw_market()
 	_draw_buildings()
+	_draw_hearths()
 	_draw_harbour_boats()
 	_draw_labels()
 	var objs := _objects_to_draw(v)
+	_glints = glint_targets()
 	_draw_use_rings(objs)
 	for o in objs:
 		_draw_object(o)
 	_draw_beams()
+	_draw_flotilla()
 	_draw_hero()
 	_draw_ambient(v)
 	draw_usec = Time.get_ticks_usec() - t0
@@ -702,15 +729,83 @@ func _draw_buildings() -> void:
 func _prop_by_kind(kind: String) -> Dictionary:
 	return MapPaint.building(kind)
 
+## The house beside each family's candle, by candle id.
+const HEARTH_HOUSES := {"candle_steps": Vector2i(6, 6), "candle_pell": Vector2i(30, 4),
+	"candle_morrow": Vector2i(30, 9), "candle_quill": Vector2i(30, 12)}
+## One painted window of each house picture, as fractions of its rect.
+const HOUSE_WINDOW := {"cottage": Vector2(0.32, 0.43), "fishery": Vector2(0.41, 0.54)}
+
+## The house picture on `cell`, or {}.
+func _house_at(cell: Vector2i) -> Dictionary:
+	for pr in MapPaint.buildings():
+		if pr["kind"] == "house" and pr["cell"] == cell:
+			return pr
+	return {}
+
+## The warm windows of the hearths that Hester has lit, in big-map pixels:
+## one {"id": candle id, "at": point} for each paid home, explored or not.
+## A save without "homes" has none.
+func warm_windows() -> Array:
+	var homes = Game.state.get("homes", {})
+	var out: Array = []
+	if typeof(homes) != TYPE_DICTIONARY:
+		return out
+	for id in HEARTH_HOUSES:
+		if not homes.get(id, false):
+			continue
+		var pr := _house_at(HEARTH_HOUSES[id])
+		if pr.is_empty():
+			continue
+		var w: Vector2 = HOUSE_WINDOW.get(pr["key"], Vector2(0.4, 0.5))
+		out.append({"id": id, "at": _prop_point(pr, w.x, w.y) + cam, "cell": pr["cell"]})
+	return out
+
+## A paid hearth shows as one warm window in its family's house, lit or dark
+## district alike. The glow flickers a little, and holds still with reduced
+## motion.
+func _draw_hearths() -> void:
+	for wv in warm_windows():
+		var at: Vector2 = wv["at"] - cam
+		if not Game.is_explored(wv["cell"]) or not Rect2(Vector2.ZERO, size).grow(40).has_point(at):
+			continue
+		var fl := _flicker(at.x * 0.013 + 5.0)
+		_soft_at(at, Vector2(30, 30) * fl, Color(1.0, 0.7, 0.3, 0.8))
+		draw_rect(Rect2(at - Vector2(3, 4), Vector2(6, 8)), Color(1.0, 0.84, 0.48))
+		draw_circle(at + Vector2(0, -0.5), 1.6, Color(1.0, 0.97, 0.84))
+
+## The ending that the player chose: "beacon", "flotilla", or "" before the
+## last choice.
+func _ending() -> String:
+	return String(Game.state.get("ending", ""))
+
+## True once the player has chosen an ending: the families' boats are home
+## and every candle flame is gold.
+func homecoming_shown() -> bool:
+	return _ending() != ""
+
+## True if the lighthouse sweeps its beam: only for the permanent beacon.
+func beacon_beam_shown() -> bool:
+	return _lanterns() >= 3 and _ending() == "beacon"
+
+## True if candle `o` shows a gold flame: its memory was seen, or the
+## families are home. The memories in the save do not change.
+func candle_gold(o: Dictionary) -> bool:
+	return Game.flag("memory_" + String(o["id"])) or homecoming_shown()
+
 const MOORINGS := [Vector2(33.55, 12.7), Vector2(34.6, 17.4), Vector2(33.7, 3.4)]
 const HOMECOMING := [Vector2(34.9, 9.3), Vector2(35.2, 14.3), Vector2(34.4, 19.6), Vector2(35.3, 1.8)]
+## The homecoming boat that the flotilla's arc of moth lights leads in. It
+## is north of the lighthouse, so the ending's story pages do not cover it.
+const FLOTILLA_BOAT := 3
+## The moth lights on the flotilla's arc.
+const FLOTILLA_LIGHTS := 7
 
-## Boats on the harbour. When the last lantern burns, the families' boats
-## come home and moor along the shore.
+## Boats on the harbour. Once the player chooses how the harbour keeps its
+## light, the families' boats come home and moor along the shore.
 func _draw_harbour_boats() -> void:
 	var tex := MapArt.scenery("boat")
 	var spots: Array = MOORINGS.duplicate()
-	if _lanterns() >= 3:
+	if homecoming_shown():
 		spots.append_array(HOMECOMING)
 	for i in range(spots.size()):
 		var w: Vector2 = spots[i] * TILE
@@ -784,7 +879,7 @@ func _draw_object(o: Dictionary) -> void:
 	var foot := c + Vector2(0, 26)
 	match o["type"]:
 		"candle":
-			var done: bool = Game.flag("memory_" + o["id"])
+			var done := candle_gold(o)
 			var r := _sprite(MapArt.scenery("candle"), foot, 46.0)
 			var flame := r.position + Vector2(r.size.x * 0.45, r.size.y * 0.1)
 			var glow := 0.7 + 0.3 * sin(_anim * 3.0 + p.x)
@@ -813,12 +908,18 @@ func _draw_object(o: Dictionary) -> void:
 			_draw_person(o, c)
 		"chest":
 			_sprite(MapArt.scenery("chest"), foot, 44.0)
-			_sparkle(c + Vector2(4, -14), p.x)
+			if o["id"] in _glints:
+				_glint(c + Vector2(6, -12), p.x)
+			else:
+				_sparkle(c + Vector2(4, -14), p.x)
 		"gold":
 			_sprite(MapArt.scenery("gold"), foot, 38.0)
 			_sparkle(c + Vector2(-8, -6), p.y)
 		"scholar":
 			_sprite(MapArt.scenery("scholar"), foot, 66.0)
+			if o["id"] in _glints:
+				_book(c + Vector2(26, -34))
+				_glint(c + Vector2(40, -46), p.x)
 		"waypoint":
 			_sprite(MapArt.scenery("waypoint"), foot, 70.0, true)
 		"well":
@@ -827,6 +928,8 @@ func _draw_object(o: Dictionary) -> void:
 				_sparkle(c + Vector2(0, 4), 3.0, Color(0.6, 0.85, 1.0))
 		"mine":
 			var mr := _sprite(MapArt.scenery("mine"), foot, 56.0)
+			if o["id"] in _glints:
+				_glint(c + Vector2(-4, 0), p.x)
 			if Game.state["done"].has(o["id"]):
 				var pole := Vector2(mr.end.x - 8, mr.position.y + 6)
 				draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
@@ -849,6 +952,65 @@ func _draw_object(o: Dictionary) -> void:
 			_draw_sign(c)
 		"bridge", "town":
 			pass
+
+## The kinds of optional find that glint on the map until the player uses
+## one of that kind.
+const GLINT_KINDS := ["chest", "scholar", "mine"]
+
+## The ids of the objects that glint: for each kind in GLINT_KINDS, the
+## first one in World.OBJECTS that the player has revealed and not used, and
+## none once she has used one of that kind. Nothing glints at the homecoming.
+func glint_targets() -> Array:
+	if String(Game.state.get("ending", "")) != "":
+		return []
+	var used := {}
+	for o in World.OBJECTS:
+		if o["type"] in GLINT_KINDS and Game.state["done"].has(o["id"]):
+			used[o["type"]] = true
+	var out: Array = []
+	var found := {}
+	for o in Game.visible_objects():
+		var kind: String = o["type"]
+		if not kind in GLINT_KINDS or used.has(kind) or found.has(kind) or not Game.is_explored(o["pos"]):
+			continue
+		found[kind] = true
+		out.append(o["id"])
+	return out
+
+## A small four-point glint that brightens now and then. With reduced motion
+## it holds still at half strength, as a marker.
+func _glint(at: Vector2, seed_v: float) -> void:
+	var s := 0.55
+	if not _still():
+		var t := fmod(_anim * 0.45 + seed_v * 0.29, 1.0)
+		s = 0.25 + 0.75 * pow(sin(t * PI), 4.0)
+	_soft_at(at, Vector2(30, 30) * (0.7 + 0.5 * s), Color(1.0, 0.9, 0.55, 0.55 * s))
+	var l := 6.0 + 7.0 * s
+	var w := 1.6 + 0.8 * s
+	var col := Color(1.0, 0.97, 0.82, 0.5 + 0.5 * s)
+	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -l), at + Vector2(w, 0), at + Vector2(0, l), at + Vector2(-w, 0)]), col)
+	draw_colored_polygon(PackedVector2Array([at + Vector2(-l, 0), at + Vector2(0, -w), at + Vector2(l, 0), at + Vector2(0, w)]), col)
+	draw_circle(at, 1.8 + s, Color(1, 1, 0.92, 0.6 + 0.4 * s))
+
+## An open book over the scholar's tent: someone here teaches. It bobs a
+## little, and holds still with reduced motion.
+func _book(at: Vector2) -> void:
+	_soft_at(at, Vector2(56, 44), Color(1.0, 0.88, 0.55, 0.45))
+	# The book is drawn about its middle at 1.3 times its size.
+	draw_set_transform(at + Vector2(0, sin(_anim * 1.8) * 2.0), 0.0, Vector2(1.3, 1.3))
+	var p := Vector2.ZERO
+	var ink := Color(0.25, 0.15, 0.08)
+	var left := PackedVector2Array([p + Vector2(0, -5), p + Vector2(-12, -8), p + Vector2(-12, 5), p + Vector2(0, 8)])
+	var right := PackedVector2Array([p + Vector2(0, -5), p + Vector2(12, -8), p + Vector2(12, 5), p + Vector2(0, 8)])
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -6), p + Vector2(13, -6), p + Vector2(13, 7), p + Vector2(0, 10), p + Vector2(-13, 7)]), Color(0.55, 0.22, 0.18))
+	for page in [left, right]:
+		draw_colored_polygon(page, Color(0.98, 0.93, 0.8))
+		draw_polyline(page + PackedVector2Array([page[0]]), ink, 1.2, true)
+	for i in range(3):
+		var y := -3.0 + i * 3.0
+		draw_line(p + Vector2(-9, y - 1.5), p + Vector2(-3, y), Color(ink, 0.6), 1.0)
+		draw_line(p + Vector2(3, y), p + Vector2(9, y - 1.5), Color(ink, 0.6), 1.0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _sparkle(at: Vector2, seed_v: float, col: Color = Color(1, 0.97, 0.8)) -> void:
 	var t := fmod(_anim * 0.7 + seed_v * 0.37, 1.0)
@@ -926,7 +1088,9 @@ func _draw_sign(c: Vector2) -> void:
 	for i in range(3):
 		draw_line(b + Vector2(6, 6 + i * 4.5), b + Vector2(32 - i * 6, 6 + i * 4.5), Color(0.25, 0.15, 0.07, 0.8), 1.5)
 
-## Light beams from the mill and the lighthouse once their lanterns burn.
+## Light beams from the mill once its lantern burns, and from the lighthouse
+## once the player makes it a permanent beacon. Before that choice, and for
+## the flotilla, the lighthouse lamp glows without a beam.
 func _draw_beams() -> void:
 	var lit := _lanterns()
 	for kind in ["mill", "lighthouse"]:
@@ -939,6 +1103,9 @@ func _draw_beams() -> void:
 		var src := _prop_point(pr, 0.4 if kind == "lighthouse" else 0.55, 0.15 if kind == "lighthouse" else 0.5)
 		if not Rect2(Vector2.ZERO, size).grow(300).has_point(src):
 			continue
+		if kind == "lighthouse" and not beacon_beam_shown():
+			_soft_at(src, Vector2(56, 56) * _flicker(r.position.x), Color(1.0, 0.85, 0.5, 0.55))
+			continue
 		var base_angle := 0.25 if kind == "mill" else PI * 0.95
 		var ang := base_angle + sin(_anim * 0.35) * 0.45
 		var dir := Vector2.from_angle(ang)
@@ -947,6 +1114,46 @@ func _draw_beams() -> void:
 		var cols := PackedColorArray([Color(1, 0.88, 0.55, 0.32), Color(1, 0.88, 0.55, 0.0), Color(1, 0.88, 0.55, 0.0)])
 		draw_polygon(PackedVector2Array([src, src + dir * reach + side * 46.0, src + dir * reach - side * 46.0]), cols)
 		_soft_at(src, Vector2(70, 70) * _flicker(r.position.x), Color(1.0, 0.85, 0.5, 0.6))
+
+## The flotilla's moth lights: a short arc of gold lights from the
+## lighthouse lamp to one homecoming boat, or [] for any other ending. Each
+## light is {"at": point in big-map pixels, "k": share of the way to the
+## boat}. The lights drift along the arc towards the boat. With reduced
+## motion they stand still at even steps.
+func flotilla_lights() -> Array:
+	if _ending() != "flotilla":
+		return []
+	var pr := _prop_by_kind("lighthouse")
+	if pr.is_empty():
+		return []
+	var src := _prop_point(pr, 0.4, 0.15) + cam
+	var boat: Vector2 = HOMECOMING[FLOTILLA_BOAT] * TILE + Vector2(0, -34)
+	# The arc bows out over the water, west of the straight line.
+	var bend := (src + boat) / 2.0 + Vector2(-96, 0)
+	var out: Array = []
+	for i in range(FLOTILLA_LIGHTS):
+		var k := (i + 0.5) / FLOTILLA_LIGHTS
+		if not _still():
+			k = fmod(k + _anim * 0.08, 1.0)
+		out.append({"at": src.lerp(bend, k).lerp(bend.lerp(boat, k), k), "k": k})
+	return out
+
+func _draw_flotilla() -> void:
+	var pr := _prop_by_kind("lighthouse")
+	if pr.is_empty() or not Game.is_explored(pr["cell"]):
+		return
+	var i := 0
+	for light in flotilla_lights():
+		var at: Vector2 = light["at"] - cam
+		var k: float = light["k"]
+		# A light fades in as it leaves the lamp and out as it reaches the boat.
+		var a := clampf(minf(k, 1.0 - k) * 8.0, 0.0, 1.0) * _flicker(i * 1.9)
+		_soft_at(at, Vector2(36, 36), Color(1.0, 0.76, 0.3, 0.8 * a))
+		var wing := Color(1.0, 0.86, 0.45, 0.95 * a)
+		draw_colored_polygon(PackedVector2Array([at, at + Vector2(-7, -4), at + Vector2(-5, 3)]), wing)
+		draw_colored_polygon(PackedVector2Array([at, at + Vector2(7, -4), at + Vector2(5, 3)]), wing)
+		draw_circle(at, 2.4, Color(1.0, 0.97, 0.82, a))
+		i += 1
 
 # --- Hero, path and ambience ---
 

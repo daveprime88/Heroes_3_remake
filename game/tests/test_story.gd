@@ -75,7 +75,7 @@ func test_intro_has_at_most_three_pages() -> void:
 ## picture already shows the event has no page that tells it again: the
 ## mended bridge, the drakes at the mill and the lit breakwater lantern.
 const CAPS := {"intro": 3, "lantern2_before": 1, "lantern2_after": 4, "lantern3_before": 2, "lantern3_after": 1,
-	"bridge_mend": 1, "ferryman": 6, "ending_common": 4, "ending": 10}
+	"bridge_mend": 1, "ferryman": 6, "ending_common": 4, "ending": 7}
 ## Scenes that a player can meet before the first lantern is lit. Each fits
 ## four taps. Every other scene fits six, unless CAPS says fewer.
 const EARLY := ["intro", "candle", "memory_arden", "moth", "chest", "well", "well_dry", "waypoint",
@@ -392,6 +392,42 @@ func test_what_the_hero_did_changes_each_family_line() -> void:
 	eq(lines, [World.FAMILIES["candle_steps"]["seen"], World.FAMILIES["candle_pell"]["arrive"],
 		World.FAMILIES["candle_morrow"]["ready"], World.FAMILIES["candle_quill"]["arrive"]], "the family lines in order")
 	check(lines[0].contains("waves back"), "the hero answers Maisie's wave")
+
+## The four families come home on one page of the ending. Each row keeps the
+## family's own line and marks the memory and the hearth on their own, for
+## every mix of memories seen and hearths lit. The page's text holds the four
+## lines, and no family line has a page of its own.
+func test_the_families_share_one_page_with_their_marks() -> void:
+	game.new_game("guardian", 13)
+	game.state["ending"] = "beacon"
+	var ids: Array = World.FAMILIES.keys()
+	for mix in range(1 << (ids.size() * 2)):
+		var st: Dictionary = game.state.duplicate(true)
+		st["homes"] = {}
+		for i in ids.size():
+			if mix & (1 << (i * 2)):
+				st["flags"]["memory_" + ids[i]] = true
+			if mix & (1 << (i * 2 + 1)):
+				st["homes"][ids[i]] = true
+		var page: Dictionary = World.families_page(st)
+		var rows: Array = page.get("families", [])
+		if rows.size() != ids.size():
+			check(false, "mix %d: one row for each family (got %d)" % [mix, rows.size()])
+			continue
+		for i in ids.size():
+			var seen := (mix & (1 << (i * 2))) != 0
+			var warm := (mix & (1 << (i * 2 + 1))) != 0
+			var want: String = World.FAMILIES[ids[i]]["ready" if warm else ("seen" if seen else "arrive")]
+			var r: Dictionary = rows[i]
+			if r["id"] != ids[i] or r["seen"] != seen or r["warm"] != warm or r["text"] != want:
+				check(false, "mix %d: the %s row is %s" % [mix, ids[i], r])
+		eq(page["text"], "\n".join(rows.map(func(r): return r["text"])), "mix %d: the page text holds the four lines" % mix)
+		var ending := World.ending_pages(st)
+		eq(ending.filter(func(p): return p.has("families")).size(), 1, "mix %d: one families page" % mix)
+		for r in rows:
+			eq(ending.filter(func(p): return String(p["text"]) == r["text"]).size(), 0, "mix %d: no page of its own for %s" % [mix, r["id"]])
+	eq(World.ending_pages(game.state).size(), World.pages("ending_beacon", game.state).size() + 1 + World.pages("ending_common", game.state).size(),
+		"the ending is its own pages, the families page and the last words")
 
 ## Before Callum's story, nothing tells the player that the families are coming
 ## home: not the first candle, its offer, the journal, or the lit hearth.

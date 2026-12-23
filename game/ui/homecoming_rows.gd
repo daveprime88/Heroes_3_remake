@@ -1,0 +1,62 @@
+extends RefCounted
+## The families' homecoming as four rows on one story page. Each row has a
+## candle mark, lit if the hero saw the family's memory, a hearth mark, lit if
+## Hester lit the family's hearth, and the family's line. A short caption
+## over each column of marks names it. The rows come from
+## `World.families_page()`.
+
+const RewardIcon := preload("res://ui/reward_icon.gd")
+
+## The size of a mark and the width of its column.
+const MARK := 40.0
+const COLUMN := 64.0
+## The tint of a mark for something the player did not do.
+const FADED := Color(0.55, 0.62, 0.8, 0.35)
+const TEXT_PX := 21
+
+## The rows for `rows`. `fill` turns a line's placeholders into words, such
+## as {hero} into the hero's name.
+static func build(rows: Array, fill: Callable) -> VBoxContainer:
+	var col := UI.vbox(6)
+	col.name = "Families"
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var head := UI.hbox(0)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for cap in ["Memory", "Hearth"]:
+		var l := UI.label(cap, 15, UI.DIM)
+		l.custom_minimum_size.x = COLUMN
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		head.add_child(l)
+	col.add_child(head)
+	for r in rows:
+		var row := UI.hbox(0)
+		row.name = "Family_" + String(r["id"])
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(_mark("candle", bool(r["seen"]), "Memory"))
+		row.add_child(_mark("hearth", bool(r["warm"]), "Hearth"))
+		var gap := Control.new()
+		gap.custom_minimum_size.x = 10
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(gap)
+		var line := UI.prose(String(fill.call(String(r["text"]))), TEXT_PX)
+		line.name = "Line"
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(line)
+		col.add_child(row)
+	return col
+
+## A mark in its column: full colour if `done`, faded if not. Its name ends
+## in Lit or Cold to match.
+static func _mark(kind: String, done: bool, what: String) -> CenterContainer:
+	var box := CenterContainer.new()
+	box.custom_minimum_size = Vector2(COLUMN, MARK)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.name = what + ("Lit" if done else "Cold")
+	var icon := RewardIcon.new(kind, MARK)
+	if not done:
+		icon.modulate = FADED
+	box.add_child(icon)
+	return box

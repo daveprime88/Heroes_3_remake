@@ -8,6 +8,8 @@ extends Control
 
 signal finished(effect: String)
 
+const HomecomingRows := preload("res://ui/homecoming_rows.gd")
+
 const CHOICE_DELAY_MS := 600
 
 var pages: Array = []
@@ -18,6 +20,9 @@ var _name: Label
 var _text: Label
 var _choices: VBoxContainer
 var _hint: Label
+var _col: VBoxContainer
+## The families' rows of the homecoming page, while it shows.
+var _rows: Control
 var _shown_at := 0
 var _choices_live := false
 var _closed := false
@@ -59,6 +64,7 @@ func _ready() -> void:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(col)
+	_col = col
 	_name = UI.label("", 24, UI.GOLD)
 	_name.add_theme_font_override("font", UI.typeface(UI.STORY, 700))
 	col.add_child(_name)
@@ -109,6 +115,18 @@ func _show() -> void:
 		_portrait_slot.add_child(seal)
 	else:
 		_portrait_slot.add_child(UI.portrait(key, 150))
+	# A page with "families" shows them as rows in place of its text.
+	if _rows != null:
+		_rows.queue_free()
+		_rows = null
+	var families: Array = p.get("families", [])
+	_text.visible = families.is_empty()
+	_name.visible = families.is_empty() or _name.text != ""
+	if not families.is_empty():
+		_portrait_slot.visible = false
+		_rows = HomecomingRows.build(families, _fill)
+		_col.add_child(_rows)
+		_col.move_child(_rows, _text.get_index() + 1)
 	for c in _choices.get_children():
 		c.queue_free()
 	var choices: Array = p.get("choices", [])

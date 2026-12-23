@@ -223,51 +223,61 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
 	_close()
 
-## The hero page says what a swap would change before the player taps it,
-## and the swap is free and immediate.
+## The hero page says what a swap would change before the player commits:
+## Swap on a choice card opens both choices of that level, and the look says
+## what the swap changes. The swap is free and immediate.
 func test_hero_swap_shows_its_effect_and_retrains_free() -> void:
 	_fresh()
 	game.state["hero"]["xp"] = 60
 	game.state["hero"]["picks"] = [{"level": 2, "offers": ["attack", "leadership"], "pick": "attack"}]
 	var ts := _screen()
 	ts.show_page("hero")
-	var text := _all_text(ts)
-	check(text.contains("Swapping: -1 Attack, +1 Morale"), "swap preview")
 	_exact(ts, "Spellbook").pressed.emit()
 	var guide := _all_text(ts._dialog)
 	check(guide.contains("Ember Bolt") and guide.contains("Learn at the Lamp Study"), "the book explains where to learn spells")
 	ts.handle_back()
 	var gold := int(game.state["gold"])
-	_button(ts, "Swap to this").pressed.emit()
+	_exact(ts, "Swap").pressed.emit()
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "PickLook", "Swap opens both choices")
+	check(_all_text(ts._dialog).contains("Swapping: -1 Attack, +1 Morale"), "swap preview: " + _all_text(ts._dialog))
+	await _wait_ms(700)
+	_exact(ts._dialog, "Swap to this").pressed.emit()
 	eq(game.state["hero"]["picks"][0]["pick"], "leadership", "pick swapped")
 	eq(int(game.state["gold"]), gold, "free")
+	check(ts._dialog == null, "the look closes after the swap")
 	_close()
 
 ## When the Lamp Study teaches a spell that Wren took at a level, the hero
-## page says where else the spell comes from and offers the other card as a
-## upgrade that loses nothing. The swap keeps the spell and costs no gold.
+## page points out the free gain. The chosen card names the building, and the
+## look explains the swap. The swap keeps the spell and costs no gold.
 func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_chosen_spell() -> void:
 	_fresh()
 	game.state["hero"]["xp"] = 60
 	game.state["hero"]["picks"] = [{"level": 2, "offers": ["defense", "spell:mend"], "pick": "spell:mend"}]
 	Town.restore(game.state["town"], "study")
+	var HeroCards: Script = load("res://ui/town_hero_cards.gd")
 	var ts := _screen()
 	ts.show_page("hero")
 	var text := _all_text(ts)
-	check(text.contains("A spell you chose is now taught elsewhere too"), "the page points out the upgrade")
+	check(text.contains(HeroCards.FREE_HINT), "the page points out the upgrade")
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
-	check(text.contains("You also know Mend from the Lamp Study, so you keep it. Swapping gains +1 Defence and loses nothing."), "the other card explains the swap")
-	check(text.contains("Army") and text.contains("Magic"), "each card names its kind")
+	var card: Control = ts._scroll.find_child("Pick_0", true, false)
+	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")
+	_exact(card, "Swap").pressed.emit()
+	var look := _all_text(ts._dialog)
+	check(look.contains("You also know Mend from the Lamp Study, so you keep it. Swapping gains +1 Defence and loses nothing."), "the look explains the swap: " + look)
+	check(look.contains("Army") and look.contains("Magic"), "each card names its kind")
 	var gold := int(game.state["gold"])
-	_button(ts, "Swap to this").pressed.emit()
+	await _wait_ms(700)
+	_exact(ts._dialog, "Swap to this").pressed.emit()
 	eq(game.state["hero"]["picks"][0]["pick"], "defense", "pick swapped")
 	check("mend" in game.stats()["spells"], "Mend is still in the spellbook")
 	eq(int(game.state["gold"]), gold, "free")
-	check(not _all_text(ts).contains("A spell you chose is now taught elsewhere too"), "the hint goes once the swap is made")
+	check(not _all_text(ts).contains(HeroCards.FREE_HINT), "the hint goes once the swap is made")
 	_close()
 
 ## A swap to a spell the hero already knows from a building gains nothing, so
-## the hero page explains why and shows no swap button for it.
+## the card shows no Swap button, and its look explains why and offers no swap.
 func test_hero_page_hides_a_swap_that_gains_nothing() -> void:
 	_fresh()
 	game.state["hero"]["xp"] = 60
@@ -275,8 +285,11 @@ func test_hero_page_hides_a_swap_that_gains_nothing() -> void:
 	Town.restore(game.state["town"], "study")
 	var ts := _screen()
 	ts.show_page("hero")
-	check(_all_text(ts).contains("You already know Mend from the Lamp Study. This swap would gain nothing."), "the card says why")
-	check(_button(ts, "Swap to this") == null, "no swap button")
+	check(_exact(ts, "Swap") == null, "no swap button on the card")
+	check(ts._scroll.find_child("NoGain", true, false) != null, "the card says a swap gains nothing")
+	ts.open_pick(0)
+	check(_all_text(ts._dialog).contains("You already know Mend from the Lamp Study. This swap would gain nothing."), "the look says why")
+	check(_button(ts._dialog, "Swap to this") == null, "no swap button in the look")
 	_close()
 
 ## The painting stays the main view on both phones and the desktop: the steward
@@ -655,6 +668,389 @@ func test_hero_book_previews_every_spell_without_an_order() -> void:
 		eq(game.snapshot(), saved, "browsing never changes the save")
 		await game.get_tree().process_frame
 	sound.reduced_motion = reduced
+	_close()
+
+## Waits `ms` of wall-clock time. A scene tree timer can run ahead of the
+## clock in the first frames after loading.
+func _wait_ms(ms: int) -> void:
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < ms:
+		await game.get_tree().process_frame
+
+## Wren late in the adventure, as in the screenshots: four choices, Bram and
+## the moth with her, and her level 5 Starfall also taught in town.
+func _wren_high() -> void:
+	_fresh()
+	for k in ["study", "library"]:
+		Town.restore(game.state["town"], k)
+	game.state["hero"]["xp"] = 560
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "leadership"], "pick": "attack"},
+		{"level": 3, "offers": ["archery", "spell:haste"], "pick": "archery"},
+		{"level": 4, "offers": ["defense", "power"], "pick": "defense"},
+		{"level": 5, "offers": ["fortune", "spell:starfall"], "pick": "spell:starfall"}]
+	game.state["hero"]["artifacts"] = ["compass"]
+	game.state["companion"] = "bram"
+	game.set_flag("moth")
+
+## Thea at the highest level with seven choices, so the last card is wide.
+func _thea_high() -> void:
+	game.new_game("spellcaster", 5)
+	game.state["pending_story"] = ""
+	game.state["hero"]["xp"] = 1450
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["power", "attack"], "pick": "power"},
+		{"level": 3, "offers": ["spell:mend", "fortune"], "pick": "fortune"},
+		{"level": 4, "offers": ["knowledge", "logistics"], "pick": "knowledge"},
+		{"level": 5, "offers": ["spell:starfall", "archery"], "pick": "spell:starfall"},
+		{"level": 6, "offers": ["spell:haste", "defense"], "pick": "defense"},
+		{"level": 7, "offers": ["power", "leadership"], "pick": "power"},
+		{"level": 8, "offers": ["knowledge", "logistics"], "pick": "logistics"}]
+	game.state["companion"] = "odile"
+	Town.restore(game.state["town"], "study")
+
+## The hero's card shows her face, name and class, the level on the
+## experience bar and her four main strengths as icons with the numbers from
+## the rules. A tap on the face opens the closer look with every strength.
+func test_hero_card_shows_the_hero_as_pictures_and_numbers() -> void:
+	var HeroCards: Script = load("res://ui/town_hero_cards.gd")
+	for cls in ["guardian", "spellcaster"]:
+		game.new_game(cls, 5)
+		game.state["pending_story"] = ""
+		var ts := _screen()
+		ts.show_page("hero")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var card: Control = ts._scroll.find_child("HeroCard", true, false)
+		check(card != null, "%s: the hero card comes first" % cls)
+		if card == null:
+			_close()
+			continue
+		var s: Dictionary = game.stats()
+		var text := _all_text(card)
+		check(text.contains(game.state["hero"]["name"]) and text.contains(Progression.CLASSES[cls]["title"]), "%s: name and class: %s" % [cls, text])
+		check(text.contains("60 XP to level 2"), "%s: experience to the next level" % cls)
+		var bar: Control = card.find_child("XpBar", true, false)
+		check(bar != null and bar.xp_to == int(game.state["hero"]["xp"]), "%s: the experience bar" % cls)
+		var seen := {}
+		for cell in card.find_child("Strengths", true, false).get_children():
+			seen[cell.get_meta("stat")] = cell.find_child("Value", true, false).text
+		eq(seen, {"attack": str(s["attack"]), "defense": str(s["defense"]), "power": str(s["power"]),
+			"mana": "%d / %d" % [int(game.state["hero"]["mana"]), int(s["max_mana"])]}, "%s: four strengths" % cls)
+		var first: Control = ts._scroll.find_child("FirstPick", true, false)
+		check(first != null and _all_text(first).contains("First choice at level 2"), "%s: one quiet card before the first level-up" % cls)
+		check(ts._scroll.find_child("Picks", true, false) == null, "%s: no choice cards at level 1" % cls)
+		await _tap_on(card.find_child("Portrait", true, false))
+		check(ts._dialog != null and ts._dialog.get_meta("look", "") == "HeroLook", "%s: a tap on the face opens the closer look" % cls)
+		if ts._dialog != null:
+			var look: Node = ts._dialog.find_child("Strengths", true, false)
+			var stats := []
+			for cell in look.find_children("*", "HBoxContainer", true, false):
+				if cell.has_meta("stat"):
+					stats.append(cell.get_meta("stat"))
+			eq(stats, HeroCards.LOOK_STATS, "%s: every strength in the look" % cls)
+			check(_all_text(ts._dialog).contains(Progression.CLASSES[cls]["blurb"]), "%s: the class in words" % cls)
+			check(ts.handle_back(), "%s: Back closes the look" % cls)
+			eq(ts.page, "hero", "%s: and keeps the hero page" % cls)
+		_close()
+
+## A companion shows on the hero's card with a face, a name and what the
+## companion adds, from the rules. The closer look says it in words.
+func test_hero_card_shows_who_travels_with_her() -> void:
+	_wren_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var row: Control = ts._scroll.find_child("Companions", true, false)
+	check(row != null, "the companions row")
+	var who := []
+	var gifts := {}
+	for c in row.get_children():
+		who.append(c.get_meta("companion"))
+		for g in c.get_children():
+			if g.has_meta("stat"):
+				gifts[g.get_meta("stat")] = _all_text(g)
+	eq(who, ["mote", "bram"], "the moth and Bram")
+	eq(gifts, {"defense": "+1", "morale": "+1"}, "what Bram adds")
+	var sim: Dictionary = game.state.duplicate(true)
+	sim["companion"] = ""
+	eq(int(game.stats()["defense"]) - int(Progression.stats(sim)["defense"]), 1, "the rules agree on Bram's defence")
+	ts.open_hero()
+	check(_all_text(ts._dialog).contains(load("res://ui/hero_sheet.gd").COMPANIONS["bram"]), "the look says what Bram does")
+	_close()
+
+## Each level-up choice is a card with its picture, its level, its name and
+## what it gives as on the level-up card: the number before and after. Two
+## cards share a row. An odd last card is as wide as the list.
+func test_hero_choice_cards_show_what_each_choice_gives() -> void:
+	_thea_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var picks: Array = game.state["hero"]["picks"]
+	var grid: Control = ts._scroll.find_child("Picks", true, false)
+	eq(grid.get_child_count(), 6, "three rows of two")
+	for i in range(picks.size()):
+		var card: Control = ts._scroll.find_child("Pick_%d" % i, true, false)
+		check(card != null, "card %d" % i)
+		if card == null:
+			continue
+		var pic: Control = card.find_child("PickPicture", true, false)
+		eq(pic.key, picks[i]["pick"], "card %d: the picture of the choice" % i)
+		eq(pic.ribbon, "Level %d" % int(picks[i]["level"]), "card %d: the level ribbon" % i)
+		check(_all_text(card).contains(Progression.UPGRADES[picks[i]["pick"]]["name"]), "card %d: the name" % i)
+	var last: Control = ts._scroll.find_child("Pick_6", true, false)
+	check(last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the seventh card is wide")
+	# Knowledge at level 4: the mana without it and with it.
+	var sim: Dictionary = game.state.duplicate(true)
+	sim["hero"]["picks"][2]["pick"] = ""
+	var fig: Control = ts._scroll.find_child("Pick_2", true, false).find_child("Figure", true, false)
+	eq(fig.find_child("Value", true, false).text, "%d → %d" % [int(Progression.stats(sim)["max_mana"]), int(game.stats()["max_mana"])], "the Knowledge figure")
+	check(_all_text(fig).contains("Mana"), "the figure counts mana")
+	# Starfall at level 5: its damage at Thea's Power, as the level-up card shows.
+	var star: Control = ts._scroll.find_child("Pick_3", true, false).find_child("Figure", true, false)
+	eq(star.find_child("Value", true, false).text, str(Creatures.spell_amount("starfall", int(game.stats()["power"]))), "the Starfall figure")
+	_close()
+
+## Swap asks first: it opens both choices and changes nothing. The swap
+## button waits a moment after the look opens, so the second tap of a double
+## tap does nothing. Keep and Back close the look and change nothing.
+func test_hero_swap_asks_first_and_ignores_a_quick_second_tap() -> void:
+	_wren_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var saved: String = game.snapshot()
+	_exact(ts._scroll.find_child("Pick_0", true, false), "Swap").pressed.emit()
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "PickLook", "Swap opens the look")
+	var to := _exact(ts._dialog, "Swap to this")
+	check(to.disabled, "the swap waits under the finger")
+	to.pressed.emit()
+	eq(game.snapshot(), saved, "a quick second tap changes nothing")
+	_exact(ts._dialog, "Keep").pressed.emit()
+	check(ts._dialog == null, "Keep closes the look")
+	eq(game.snapshot(), saved, "Keep changes nothing")
+	ts.open_pick(0)
+	check(ts.handle_back(), "Back closes the look")
+	eq(game.snapshot(), saved, "Back changes nothing")
+	eq(ts.page, "hero", "the hero page stays open")
+	ts.open_pick(0)
+	await _wait_ms(700)
+	check(not _exact(ts._dialog, "Swap to this").disabled, "the swap takes a tap after a moment")
+	_exact(ts._dialog, "Swap to this").pressed.emit()
+	eq(game.state["hero"]["picks"][0]["pick"], "leadership", "swapped")
+	_close()
+
+## A swipe that starts on a choice picture or card scrolls the list and opens
+## nothing. A tap opens both choices.
+func test_a_swipe_on_a_choice_card_opens_nothing() -> void:
+	_wren_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var card: Control = ts._scroll.find_child("Pick_1", true, false)
+	var pic: Control = card.find_child("PickPicture", true, false)
+	for c in [pic, card.find_child("Figure", true, false)]:
+		ts._scroll.ensure_control_visible(card)
+		for i in range(2):
+			await game.get_tree().process_frame
+		var before: int = ts._scroll.scroll_vertical
+		await _swipe_from(ts, c, -60)
+		check(ts._dialog == null, "%s: a swipe opens nothing" % c.name)
+		check(ts._scroll.scroll_vertical != before, "%s: the swipe scrolls the list" % c.name)
+	ts._scroll.ensure_control_visible(card)
+	for i in range(2):
+		await game.get_tree().process_frame
+	await _tap_on(pic)
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "PickLook", "a tap on the picture opens the choices")
+	ts.handle_back()
+	await game.get_tree().process_frame
+	await _tap_on(card.find_child("Figure", true, false))
+	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "PickLook", "a tap on the card opens the choices")
+	_close()
+
+## Each spell the hero knows is a picture with its name and mana cost. A tap
+## opens the spellbook at that spell. It spends nothing, and Back returns to
+## the hero page.
+func test_spell_tiles_open_the_book_at_that_spell() -> void:
+	_wren_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var row: Control = ts._scroll.find_child("Spells", true, false)
+	var shown := []
+	for c in row.get_children():
+		if c.name.begins_with("Spell_"):
+			shown.append(String(c.name).substr(6))
+	eq(shown, game.stats()["spells"], "one tile for each known spell")
+	var saved: String = game.snapshot()
+	var sound := game.get_node("/root/Sound")
+	var reduced: bool = sound.reduced_motion
+	for still in [false, true]:
+		sound.reduced_motion = still
+		var pic: Control = row.find_child("Spell_starfall", true, false).get_child(0)
+		eq(pic.corner, "%d mana" % int(Creatures.SPELLS["starfall"]["cost"]), "the mana cost on the picture")
+		pic.tapped.emit(pic.key)
+		var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+		check(book != null, "a tap opens the spellbook")
+		if book == null:
+			break
+		check(book.cards["starfall"].get_meta("shown", false), "the book shows Starfall")
+		eq(book.cards["starfall"].get_node("Illustration").is_processing(), not still, "Starfall plays unless motion is reduced")
+		check(not book.cards["mend"].get_meta("shown", false), "only Starfall is lit")
+		check(ts.handle_back(), "Back closes the book")
+		eq(ts.page, "hero", "the hero page stays open")
+		await game.get_tree().process_frame
+	sound.reduced_motion = reduced
+	eq(game.snapshot(), saved, "browsing changes nothing")
+	_close()
+
+## Equipment shows what it adds as icons with numbers from the rules.
+func test_equipment_shows_what_it_adds() -> void:
+	_wren_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var card: Control = ts._scroll.find_child("Equipment_compass", true, false)
+	check(card != null and _all_text(card).contains("Tide Compass"), "the compass card")
+	var gifts := {}
+	for cell in card.find_children("*", "HBoxContainer", true, false):
+		if cell.has_meta("stat"):
+			gifts[cell.get_meta("stat")] = cell.find_child("Value", true, false).text
+	eq(gifts, {"luck": "+1", "max_mp": "+8"}, "luck and movement")
+	_close()
+
+## At both phones and the desktop, for both heroes at level 1 and at a high
+## level, nothing on the Hero page or in its looks is clipped or off screen,
+## and the cards do not overlap.
+func test_hero_page_fits_at_every_size() -> void:
+	for w in [1280, 1560, 1600]:
+		for setup in ["wren_1", "thea_1", "wren_high", "thea_high"]:
+			match setup:
+				"wren_1": _fresh()
+				"thea_1":
+					game.new_game("spellcaster", 5)
+					game.state["pending_story"] = ""
+				"wren_high": _wren_high()
+				"thea_high": _thea_high()
+			var ts := _screen(true, false, w, 720)
+			var screen := Rect2(0, 0, w, 720)
+			ts.show_page("hero")
+			var steps := ["page"]
+			if not game.state["hero"]["picks"].is_empty():
+				steps += ["pick", "hero"]
+			for step in steps:
+				match step:
+					"pick": ts.open_pick(game.state["hero"]["picks"].size() - 1)
+					"hero": ts.open_hero()
+				for i in range(4):
+					await game.get_tree().process_frame
+				var root: Node = ts._panel if step == "page" else ts._dialog
+				var at := "%d %s %s" % [w, setup, step]
+				if step == "page":
+					check(ts._panel.size.x + 16 <= w * 0.5, "%s: panel width %d" % [at, int(ts._panel.size.x)])
+					check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%s: the page is wider than its panel" % at)
+					var rects := []
+					for c in ts._scroll.find_children("Pick_*", "PanelContainer", true, false):
+						rects.append(c.get_global_rect())
+					for i in range(rects.size()):
+						for j in range(i + 1, rects.size()):
+							check(not rects[i].grow(-1).intersects(rects[j].grow(-1)), "%s: cards %d and %d overlap" % [at, i, j])
+				else:
+					var box: Control = ts._dialog.get_child(1).get_child(0)
+					check(screen.encloses(box.get_global_rect()), "%s: inside the screen %s" % [at, str(box.get_global_rect())])
+				for n in root.find_children("*", "Button", true, false):
+					var b := n as Button
+					if not b.is_visible_in_tree():
+						continue
+					var r := b.get_global_rect()
+					check(b.get_combined_minimum_size().x <= b.size.x + 1, "%s: button '%s' clipped" % [at, b.text])
+					check(r.position.x >= 0 and r.end.x <= w, "%s: button '%s' off screen" % [at, b.text])
+					check(b.size.y >= UI.TOUCH, "%s: button '%s' is %d tall" % [at, b.text, int(b.size.y)])
+				for n in root.find_children("*", "Label", true, false):
+					var l := n as Label
+					if l.is_visible_in_tree():
+						check(l.get_theme_font_size("font_size") >= 16, "%s: label '%s' size %d" % [at, l.text, l.get_theme_font_size("font_size")])
+						if l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+							check(l.get_minimum_size().x <= l.size.x + 1, "%s: label '%s' clipped" % [at, l.text])
+				if step != "page":
+					ts.handle_back()
+			_close()
+
+## Wren at level 6 with five choices and no companion.
+func _wren_level6() -> void:
+	_fresh()
+	game.state["hero"]["xp"] = 720
+	game.state["hero"]["picks"] = [
+		{"level": 2, "offers": ["attack", "leadership"], "pick": "leadership"},
+		{"level": 3, "offers": ["archery", "spell:haste"], "pick": "spell:haste"},
+		{"level": 4, "offers": ["defense", "power"], "pick": "defense"},
+		{"level": 5, "offers": ["fortune", "spell:starfall"], "pick": "fortune"},
+		{"level": 6, "offers": ["knowledge", "logistics"], "pick": "logistics"}]
+
+## After a swap the page shows the card that changed. It does not jump back
+## to the top of the list, where the player cannot see the new choice.
+func test_a_swap_keeps_the_swapped_card_in_view() -> void:
+	_wren_level6()
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("hero")
+	for i in range(4):
+		await game.get_tree().process_frame
+	ts._scroll.ensure_control_visible(ts._scroll.find_child("Pick_4", true, false))
+	await game.get_tree().process_frame
+	check(ts._scroll.scroll_vertical > 0, "the list is scrolled to the last choice")
+	ts.open_pick(4)
+	await _wait_ms(700)
+	_exact(ts._dialog, "Swap to this").pressed.emit()
+	for i in range(4):
+		await game.get_tree().process_frame
+	eq(game.state["hero"]["picks"][4]["pick"], "knowledge", "swapped")
+	var card: Control = ts._scroll.find_child("Pick_4", true, false)
+	var view: Rect2 = ts._scroll.get_global_rect()
+	check(card != null and view.encloses(card.get_global_rect()), "the swapped card is in view: %s in %s" % [str(card.get_global_rect()), str(view)])
+	_close()
+
+## The Swap buttons of two cards in a row line up, even when one card's line
+## wraps, as the Build buttons do on the building cards.
+func test_swap_buttons_line_up_in_each_row() -> void:
+	_wren_level6()
+	for w in [1280, 1560, 1600]:
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("hero")
+		for i in range(4):
+			await game.get_tree().process_frame
+		for pair in [[0, 1], [2, 3]]:
+			var a := _exact(ts._scroll.find_child("Pick_%d" % pair[0], true, false), "Swap")
+			var b := _exact(ts._scroll.find_child("Pick_%d" % pair[1], true, false), "Swap")
+			eq(int(a.get_global_rect().position.y), int(b.get_global_rect().position.y), "%d: Swap buttons of cards %d and %d" % [w, pair[0], pair[1]])
+		_close()
+
+## Every part of the hero's card that opens the closer look is a full touch
+## target: the face, the name and the bar beside it, and each companion.
+func test_hero_card_taps_are_full_touch_targets() -> void:
+	_wren_high()
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("hero")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var card: Control = ts._scroll.find_child("HeroCard", true, false)
+	for c in card.find_child("Companions", true, false).get_children():
+		check(c.size.y >= UI.TOUCH, "%s is %d tall" % [c.get_meta("companion"), int(c.size.y)])
+	for part in ["Name", "XpBar", "ToNext"]:
+		await _tap_on(card.find_child(part, true, false))
+		check(ts._dialog != null and ts._dialog.get_meta("look", "") == "HeroLook", "a tap on %s opens the closer look" % part)
+		if ts._dialog != null:
+			ts.handle_back()
+		await game.get_tree().process_frame
+	_close()
+
+## An odd last piece of equipment is as wide as the list, as an odd last
+## choice card is.
+func test_an_odd_last_equipment_card_is_wide() -> void:
+	_wren_high()
+	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
+	var ts := _screen()
+	ts.show_page("hero")
+	var grid: Control = ts._scroll.find_child("Equipment", true, false)
+	var last: Control = ts._scroll.find_child("Equipment_lamp", true, false)
+	eq(grid.get_child_count(), 2, "two cards share a row")
+	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
 	_close()
 
 ## Back or Keep my reserve on the reserve question returns to the picker with

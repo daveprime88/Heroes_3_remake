@@ -2095,105 +2095,383 @@ func _hire_some(t: String, count: int, respect_reserve: bool) -> void:
 
 # --- Hero ----------------------------------------------------------------
 
+const HeroCards := preload("res://ui/town_hero_cards.gd")
+const HeroPicture := preload("res://ui/town_hero_picture.gd")
+const HeroLevelCard := preload("res://ui/upgrade_card.gd")
+const HeroXpBar := preload("res://ui/xp_bar.gd")
+
+## The hero first, as a wide card. Then her spells as pictures, a card for
+## each level-up choice, two to a row, the army and what she found on the
+## road. The longer facts are one tap away, in a closer look.
 func _fill_hero(v: VBoxContainer) -> void:
+	var st: Dictionary = Game.state
+	var h: Dictionary = st["hero"]
+	var w := _card_width()
+	var full := 2.0 * w + 10.0
+	v.add_child(_hero_card(full))
+	var free := not Progression.lossless_swaps(st).is_empty()
+	var hint := _text(HeroCards.FREE_HINT if free else HeroCards.HINT, 16, UI.GOLD if free else UI.DIM)
+	hint.name = "Hint"
+	v.add_child(hint)
+	var head := UI.hbox(10)
+	var cap := _caption("Spells")
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(cap)
+	head.add_child(UI.button("Spellbook", _open_spellbook, 150))
+	v.add_child(head)
+	v.add_child(_spell_row())
+	v.add_child(_caption("Level-up choices · swaps are free"))
+	var picks: Array = h["picks"]
+	if picks.is_empty():
+		v.add_child(HeroCards.first_pick_card(st, full))
+	var pairs := picks.size() - picks.size() % 2
+	if pairs > 0:
+		var grid := _grid(2)
+		grid.name = "Picks"
+		for i in range(pairs):
+			grid.add_child(_pick_card(i, w, false))
+		v.add_child(grid)
+	if pairs < picks.size():
+		v.add_child(_pick_card(picks.size() - 1, w, true))
+	v.add_child(_caption("The army"))
+	v.add_child(_army_tiles())
+	var found: Array = h["artifacts"]
+	if not found.is_empty():
+		v.add_child(_caption("Found on the road"))
+		# As with the choices, an odd last card is as wide as the list.
+		var paired := found.size() - found.size() % 2
+		if paired > 0:
+			var grid := _grid(2)
+			grid.name = "Equipment"
+			for i in range(paired):
+				grid.add_child(HeroCards.equipment_card(st, found[i], w))
+			v.add_child(grid)
+		if paired < found.size():
+			v.add_child(HeroCards.equipment_card(st, found[-1], full))
+
+## The hero: her portrait, name and class, the level with the experience
+## bar, her four main strengths, and who travels with her. A tap on the
+## portrait, anywhere beside it or on a companion opens the closer look.
+func _hero_card(w: float) -> PanelContainer:
+	var st: Dictionary = Game.state
+	var h: Dictionary = st["hero"]
+	var xp := int(h["xp"])
+	var col := UI.vbox(10)
+	var top := UI.hbox(14)
+	var face := UI.portrait(h["class"], 104)
+	face.name = "Portrait"
+	_tappable(face, open_hero)
+	top.add_child(face)
+	var who := UI.vbox(4)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var names := UI.hbox(10)
+	var n := UI.label(h["name"], 26, UI.GOLD)
+	n.autowrap_mode = TextServer.AUTOWRAP_OFF
+	n.name = "Name"
+	names.add_child(n)
+	var cls := UI.label(Progression.CLASSES[h["class"]]["title"], 18, UI.DIM)
+	cls.autowrap_mode = TextServer.AUTOWRAP_OFF
+	cls.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	names.add_child(cls)
+	who.add_child(names)
+	var bar := HeroXpBar.new(xp, xp, 160.0)
+	bar.name = "XpBar"
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	who.add_child(bar)
+	var to_next := Progression.xp_to_next(xp)
+	var left := "%d XP to level %d" % [to_next, Progression.level_for_xp(xp) + 1] if to_next > 0 else "Highest level"
+	var l := _text(left, 16, UI.DIM)
+	l.name = "ToNext"
+	who.add_child(l)
+	top.add_child(who)
+	# The name and the bar beside the face are small targets alone, so the
+	# whole row answers a tap.
+	top.name = "Who"
+	_tappable(top, open_hero)
+	col.add_child(top)
+	col.add_child(HeroCards.stat_grid(st, HeroCards.CARD_STATS, 4))
+	var comps := HeroCards.companions(st)
+	if not comps.is_empty():
+		col.add_child(_companion_row(comps))
+	var card := HeroCards.card_panel(col, w)
+	card.name = "HeroCard"
+	return card
+
+## Who travels with the hero: each face and name, and what each adds as
+## icons with numbers.
+func _companion_row(comps: Array) -> Control:
+	var flow := HFlowContainer.new()
+	flow.name = "Companions"
+	flow.add_theme_constant_override("h_separation", 22)
+	flow.add_theme_constant_override("v_separation", 6)
+	for c in comps:
+		var row := UI.hbox(8)
+		row.set_meta("companion", c)
+		row.custom_minimum_size.y = UI.TOUCH
+		var face := UI.portrait(c, 48)
+		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(face)
+		var l := UI.label(HeroCards.companion_name(c), 18, UI.INK)
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(l)
+		for g in HeroCards.companion_gifts(Game.state, c):
+			var gift := UI.hbox(3)
+			gift.set_meta("stat", g[0])
+			gift.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			gift.add_child(HeroCards.icon(HeroCards.STATS[g[0]]["icon"], 24))
+			var gl := UI.label(g[1], 17, UI.GREEN)
+			gl.autowrap_mode = TextServer.AUTOWRAP_OFF
+			gift.add_child(gl)
+			row.add_child(gift)
+		_tappable(row, open_hero)
+		flow.add_child(row)
+	return flow
+
+## The hero's spells as pictures with their names and mana costs. A tap on
+## one opens the spellbook at that spell. The Spellbook button above the row
+## opens it as it is, with the spells she can still learn.
+func _spell_row() -> Control:
+	var flow := HFlowContainer.new()
+	flow.name = "Spells"
+	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("v_separation", 8)
+	for sp in Game.stats()["spells"]:
+		var key: String = sp
+		var cell := UI.vbox(2)
+		cell.name = "Spell_" + key
+		var pic := HeroPicture.new("spell:" + key, 118, 70)
+		pic.corner = "%d mana" % int(Creatures.SPELLS[key]["cost"])
+		pic.tapped.connect(func(_k): _open_spellbook(key))
+		cell.add_child(pic)
+		var n := UI.label(Creatures.SPELLS[key]["name"], 16, UI.BLUE)
+		n.autowrap_mode = TextServer.AUTOWRAP_OFF
+		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cell.add_child(n)
+		flow.add_child(cell)
+	return flow
+
+## A level-up choice: its picture with the level, its name, what it gives as
+## a large figure, one short line, and Swap. A tap on the card opens both
+## choices of that level, as the level-up showed them. A choice that a swap
+## cannot improve says so instead of Swap. A swap that gains something and
+## loses nothing has a gold edge. `wide` makes the card as wide as the list,
+## with the picture on the left.
+func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
+	var st: Dictionary = Game.state
+	var p: Dictionary = st["hero"]["picks"][index]
+	var key: String = p["pick"]
+	var swap := Progression.swap_preview(st, index)
+	var free: bool = swap["no_loss"]
+	var pic := HeroPicture.new(key, cw - (10.0 if wide else 20.0), roundf((cw - 20.0) / 2.1))
+	pic.name = "PickPicture"
+	pic.ribbon = "Level %d" % int(p["level"])
+	if free:
+		pic.tag = "Free gain"
+	pic.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
+	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	pic.tapped.connect(func(_k): open_pick(index))
+	var col := UI.vbox(6)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var n := UI.label(Progression.UPGRADES[key]["name"], 20, UI.GOLD)
+	UI.make_wrapping(n, 100)
+	n.name = "Name"
+	col.add_child(n)
+	col.add_child(HeroCards.figure_box(HeroCards.figure(st, index, key)))
+	var also: Array = swap["pick_also_from"]
+	var line := _text("Also from %s." % " and ".join(also), 16, UI.BLUE, 100) if not also.is_empty() \
+		else _text(HeroCards.PICK_LINES.get(key, ""), 16, UI.DIM, 100)
+	line.name = "Line"
+	col.add_child(line)
+	# The Swap buttons of two cards in a row line up when one line wraps.
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(gap)
+	if swap["worth_it"]:
+		var b := UI.button("Swap", func(): open_pick(index))
+		b.name = "Swap"
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_child(b)
+	else:
+		var none := UI.hbox(6)
+		none.name = "NoGain"
+		none.add_child(TownIcon.new("lock", 22))
+		none.add_child(_text("A swap gains nothing", 16, UI.DIM, 100))
+		col.add_child(none)
+	var body: BoxContainer
+	if wide:
+		body = UI.hbox(12)
+	else:
+		body = UI.vbox(6)
+	body.add_child(pic)
+	body.add_child(col)
+	var card := HeroCards.card_panel(body, 2.0 * cw + 10.0 if wide else cw, free)
+	card.name = "Pick_%d" % index
+	card.set_meta("pick", index)
+	_tappable(card, func(): open_pick(index))
+	return card
+
+## The spellbook as a guide. `at` names a spell to show first: its card is
+## lit, and its picture plays unless motion is reduced.
+func _open_spellbook(at := "") -> void:
+	_close_dialog()
+	var book := Spellbook.new()
+	_dialog = book.guide(_close_dialog)
+	add_child(_dialog)
+	if book.cards.has(at):
+		var card: Button = book.cards[at]
+		card.add_theme_stylebox_override("normal", card.get_theme_stylebox("hover"))
+		card.set_meta("shown", true)
+		card.get_node("Illustration").preview(true)
+
+## Both choices of one level, as the level-up showed them, each with what it
+## gives in place of the other. Keep closes the look. Swap to this shows only
+## when the swap gains something, and it is greyed for a moment after the
+## look opens, so the second tap of a double tap cannot swap. The swap is
+## free. Android Back changes nothing.
+func open_pick(index: int) -> void:
+	_close_dialog()
+	var st: Dictionary = Game.state
+	var p: Dictionary = st["hero"]["picks"][index]
+	var key: String = p["pick"]
+	var other: String = p["offers"][0] if key == p["offers"][1] else p["offers"][1]
+	var swap := Progression.swap_preview(st, index)
+	var base := HeroCards.without(st, index)
+	var opened := Time.get_ticks_msec()
+	var col := UI.vbox(12)
+	col.add_child(UI.heading("Level %d choice" % int(p["level"]), 28))
+	var row := UI.hbox(16)
+	var mine := HeroLevelCard.build(base, key, _dismiss, "Keep")
+	var gold := UI.panel_box()
+	gold.border_color = UI.GOLD
+	gold.set_border_width_all(3)
+	mine.add_theme_stylebox_override("panel", gold)
+	row.add_child(_pick_side("Your choice", mine, UI.GOLD, "Chosen"))
+	var theirs := HeroLevelCard.build(base, other, func():
+		if Time.get_ticks_msec() - opened < BUILD_REPEAT_MS:
+			return
+		_close_dialog()
+		retrain(index), "Swap to this" if swap["worth_it"] else "")
+	row.add_child(_pick_side("The other choice", theirs, UI.DIM, "Other"))
+	col.add_child(row)
+	var say := _text(swap["text"], 18, UI.GOLD if swap["no_loss"] else (UI.BLUE if swap["worth_it"] else UI.DIM), 400)
+	say.name = "SwapText"
+	col.add_child(say)
+	var to := _exact_button(theirs, "Swap to this")
+	if to != null:
+		to.disabled = true
+		# The connection ends by itself if the look closes first.
+		get_tree().create_timer(BUILD_REPEAT_MS / 1000.0).timeout.connect(to.set.bind("disabled", false))
+	_dialog = UI.overlay(UI.panel(col), 0.55)
+	_dialog.name = "PickLook"
+	_dialog.set_meta("look", "PickLook")
+	add_child(_dialog)
+
+## A choice card under a small caption that says whose it is.
+func _pick_side(caption: String, card: Control, color: Color, node_name: String) -> Control:
+	var side := UI.vbox(6)
+	side.name = node_name
+	var c := UI.label(caption, 16, color)
+	c.uppercase = true
+	c.autowrap_mode = TextServer.AUTOWRAP_OFF
+	side.add_child(c)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(card)
+	return side
+
+static func _exact_button(root: Node, text: String) -> Button:
+	for b in root.find_children("*", "Button", true, false):
+		if (b as Button).text == text:
+			return b
+	return null
+
+## The closer look at the hero: the portrait, the level and experience, every
+## strength with what it does, her skills and who travels with her.
+func open_hero() -> void:
+	_close_dialog()
 	var st: Dictionary = Game.state
 	var h: Dictionary = st["hero"]
 	var s := Game.stats()
 	var cls: Dictionary = Progression.CLASSES[h["class"]]
-	var head := UI.hbox(14)
-	head.add_child(UI.portrait(h["class"], 72))
-	var who := UI.vbox(2)
-	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	who.add_child(_text("%s, %s" % [h["name"], cls["title"]], 22, UI.GOLD))
-	var lvl := Progression.level_for_xp(int(h["xp"]))
-	var to_next := Progression.xp_to_next(int(h["xp"]))
-	who.add_child(_text("Level %d · %s" % [lvl, ("%d XP to level %d" % [to_next, lvl + 1]) if to_next > 0 else "highest level"], 17, UI.DIM))
-	head.add_child(who)
-	head.add_child(UI.button("Spellbook", _open_spellbook, 150))
-	v.add_child(head)
-
+	var xp := int(h["xp"])
+	var lvl := Progression.level_for_xp(xp)
+	var wide := minf(1000.0, size.x - 64.0)
+	var row := UI.hbox(20)
+	row.custom_minimum_size.x = wide - 36.0
+	var left := UI.vbox(6)
+	left.custom_minimum_size.x = 170
+	var face := UI.portrait(h["class"], 150)
+	left.add_child(face)
+	left.add_child(UI.heading(h["name"], 28))
+	left.add_child(UI.label("Level %d %s" % [lvl, cls["title"]], 19))
+	var to_next := Progression.xp_to_next(xp)
+	left.add_child(_text("%d XP" % xp, 17, UI.BLUE, 100))
+	left.add_child(_text(("%d more to level %d" % [to_next, lvl + 1]) if to_next > 0 else "Highest level", 16, UI.DIM, 100))
+	row.add_child(left)
+	var col := UI.vbox(10)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(_text(cls["blurb"], 17, UI.INK, 300))
 	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	var mana := "%d / %d" % [int(h["mana"]), int(s["max_mana"])]
-	for pair in [["Attack", s["attack"]], ["Defence", s["defense"]], ["Power", s["power"]], ["Knowledge", s["knowledge"]],
-			["Morale", _signed(s["morale"])], ["Luck", _signed(s["luck"])], ["Mana", mana], ["Movement", s["max_mp"]]]:
-		var cell := UI.vbox(0)
+	grid.name = "Strengths"
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 10)
+	for stat in HeroCards.LOOK_STATS:
+		var cell := UI.hbox(10)
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var a := UI.label(pair[0], 16, UI.DIM)
-		a.autowrap_mode = TextServer.AUTOWRAP_OFF
-		cell.add_child(a)
-		var b := UI.label(str(pair[1]), 20, UI.INK)
-		b.autowrap_mode = TextServer.AUTOWRAP_OFF
-		cell.add_child(b)
+		var fig := HeroCards.stat_cell(stat, HeroCards.value(st, s, stat), 30.0, 22)
+		fig.custom_minimum_size.x = 128
+		fig.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		cell.add_child(fig)
+		var t := _text(HeroCards.STATS[stat]["text"], 16, UI.DIM, 150)
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_child(t)
 		grid.add_child(cell)
-	v.add_child(UI.panel(grid, Color(0.1, 0.12, 0.2, 0.92)))
-
-	v.add_child(_caption("The army · tap a picture to see its strengths"))
-	v.add_child(_army_tiles())
-
-	var picks: Array = h["picks"]
-	v.add_child(_caption("Level-up choices · swap any time, for free"))
-	if picks.is_empty():
-		v.add_child(_text("Each new level offers one magic upgrade and one army or travel upgrade. Your choices appear here, and you can swap each one for the other option.", 17, UI.DIM))
-	if not Progression.lossless_swaps(st).is_empty():
-		v.add_child(_text("A spell you chose is now taught elsewhere too. Swap that choice to gain an upgrade and keep the spell.", 17, UI.GOLD))
-	for i in range(picks.size()):
-		v.add_child(_pick_row(i, picks[i]))
-
-	if not h["artifacts"].is_empty():
-		v.add_child(_caption("Equipment"))
-		for a in h["artifacts"]:
-			var info: Dictionary = Progression.ARTIFACTS[a]
-			v.add_child(_text("%s: %s" % [info["name"], info["text"]], 17))
-
-static func _signed(n) -> String:
-	return ("+%d" % int(n)) if int(n) > 0 else str(int(n))
-
-func _open_spellbook() -> void:
-	_close_dialog()
-	_dialog = Spellbook.new().guide(_close_dialog)
+	col.add_child(grid)
+	var known := HeroCards.SKILLS.filter(func(k): return int(s.get(k, 0)) > 0)
+	if not known.is_empty():
+		var skills := HFlowContainer.new()
+		skills.name = "Skills"
+		skills.add_theme_constant_override("h_separation", 18)
+		for k in known:
+			var chip := UI.hbox(6)
+			chip.add_child(HeroLevelCard.picture(k, 28))
+			var sl := UI.label("%s %d" % [Progression.UPGRADES[k]["name"], int(s[k])], 17, UI.INK)
+			sl.autowrap_mode = TextServer.AUTOWRAP_OFF
+			sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			chip.add_child(sl)
+			skills.add_child(chip)
+		col.add_child(skills)
+	for c in HeroCards.companions(st):
+		var crow := UI.hbox(10)
+		crow.add_child(UI.portrait(c, 48))
+		var ct := _text(HeroSheet.COMPANIONS.get(c, HeroCards.companion_name(c)), 16, UI.INK, 200)
+		ct.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		crow.add_child(ct)
+		col.add_child(crow)
+	var buttons := UI.hbox(12)
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_child(UI.button("Close", _dismiss, 140))
+	col.add_child(buttons)
+	row.add_child(col)
+	_dialog = UI.overlay(UI.panel(row), 0.55)
+	_dialog.name = "HeroLook"
+	_dialog.set_meta("look", "HeroLook")
 	add_child(_dialog)
-
-func _pick_row(index: int, p: Dictionary) -> Control:
-	var box := UI.vbox(6)
-	box.add_child(UI.label("Level %d" % int(p["level"]), 17, UI.DIM))
-	var swap := Progression.swap_preview(Game.state, index)
-	var row := UI.hbox(8)
-	for o in p["offers"]:
-		var key: String = o
-		var up: Dictionary = Progression.UPGRADES[key]
-		var chosen: bool = p["pick"] == key
-		var col := UI.vbox(4)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_child(UI.label(Progression.lane_label(key), 16, UI.DIM))
-		col.add_child(_text(up["name"], 19, UI.GOLD if chosen else UI.INK))
-		col.add_child(_text(up["text"], 16, UI.INK if chosen else UI.DIM))
-		if chosen:
-			col.add_child(UI.label("Chosen", 16, UI.GREEN))
-			if not swap["pick_also_from"].is_empty():
-				col.add_child(_text("Also from %s." % " and ".join(swap["pick_also_from"]), 16, UI.BLUE))
-		elif swap["worth_it"]:
-			col.add_child(_text(swap["text"], 16, UI.GOLD if swap["no_loss"] else UI.BLUE))
-			col.add_child(UI.button("Swap to this", func(): retrain(index)))
-		else:
-			col.add_child(_text(swap["text"], 16, UI.DIM))
-		var card := UI.panel(col, Color(0.16, 0.14, 0.1, 0.94) if chosen else Color(0.1, 0.12, 0.2, 0.92))
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if chosen:
-			var sb := UI.panel_box(Color(0.16, 0.14, 0.1, 0.94))
-			sb.border_color = UI.GOLD
-			card.add_theme_stylebox_override("panel", sb)
-		row.add_child(card)
-	box.add_child(row)
-	return box
 
 func retrain(index: int) -> void:
 	if Progression.retrain(Game.state, index):
 		Game.save()
 		Game.changed.emit()
 	_refresh()
+	# The page is rebuilt from the top. Show the card that changed.
+	if page == "hero" and _scroll != null:
+		var card := _scroll.find_child("Pick_%d" % index, true, false) as Control
+		if card != null:
+			_reveal(card)
 
 # --- Question ------------------------------------------------------------
 

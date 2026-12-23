@@ -90,8 +90,9 @@ static func town_line(state: Dictionary, key: String) -> String:
 			return "The %s in town teaches it too." % Town.BUILDINGS[b]["name"]
 	return ""
 
-## The whole card. `on_choose` runs when the player taps Choose.
-static func build(state: Dictionary, key: String, on_choose: Callable) -> PanelContainer:
+## The whole card. `on_choose` runs when the player taps the button, which
+## reads `button_text`. An empty `button_text` leaves the button out.
+static func build(state: Dictionary, key: String, on_choose: Callable, button_text := "Choose") -> PanelContainer:
 	var up: Dictionary = Progression.UPGRADES[key]
 	var card := UI.vbox(8)
 	card.custom_minimum_size = Vector2(380, 0)
@@ -122,5 +123,6 @@ static func build(state: Dictionary, key: String, on_choose: Callable) -> PanelC
 		var also := UI.label(town, 16, UI.DIM, true)
 		also.name = "Town"
 		card.add_child(also)
-	card.add_child(UI.large_button("Choose", on_choose))
+	if button_text != "":
+		card.add_child(UI.large_button(button_text, on_choose))
 	return UI.panel(card)

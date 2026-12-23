@@ -580,6 +580,7 @@ func _process(delta: float) -> void:
 	_hint_when_clear()
 	if not Game.state.is_empty():
 		_hide_bars_in_scenes()
+		_mark_new_crossing()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
@@ -848,6 +849,31 @@ func _hide_bars_in_scenes() -> void:
 	if _top.visible == hide:
 		_top.visible = not hide
 		_bottom.visible = not hide
+
+## True once this screen has marked the tide road on the minimap.
+var _crossing_marked := false
+
+## When the ledger scene opens after the mill lantern, the minimap rings the
+## tide road that the lantern raised, far outside the view, and shows its
+## stones through the fog while the ring lasts. It rings once for each
+## screen, so Continue during the scene rings it again.
+func _mark_new_crossing() -> void:
+	if _crossing_marked or String(Game.state.get("pending_story", "")) != "lantern2_after":
+		return
+	if _lantern_moment_open() or not _overlay_open():
+		return
+	_crossing_marked = true
+	var road := tide_road()
+	minimap.pulse(road[road.size() / 2], road)
+
+## The tiles of the tide road, west to east.
+static func tide_road() -> Array:
+	var cells: Array = []
+	for y in range(World.HEIGHT):
+		for x in range(World.WIDTH):
+			if World.tile(Vector2i(x, y)) == "w":
+				cells.append(Vector2i(x, y))
+	return cells
 
 ## True while the lighting of a lantern covers the map.
 func _lantern_moment_open() -> bool:

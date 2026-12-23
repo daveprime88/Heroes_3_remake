@@ -900,6 +900,48 @@ func test_goal_bars_hide_during_lantern_scenes_and_the_ending() -> void:
 	await _frames(1)
 	check(adv._top.visible and adv._bottom.visible, "the bars come back afterwards")
 
+## When the ledger scene opens after the mill lantern, the minimap rings the
+## new tide road for a few seconds, also with reduced motion. It waits until
+## the lantern is lit, rings once, and then the minimap stops redrawing.
+func test_ledger_scene_rings_the_tide_road_on_the_minimap() -> void:
+	eq(Adventure.tide_road(), [Vector2i(23, 10), Vector2i(24, 10), Vector2i(25, 10)], "the tide road")
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _make("guardian", Vector2i(21, 3), func():
+			game.set_flag("moth")
+			game.state["companion"] = "bram"
+			game.set_flag("bridge_mended")
+			game.state["lanterns"] = 2
+			game.set_flag("lantern2"))
+		var other := Control.new()
+		holder.add_child(other)
+		game.state["pending_story"] = "lantern1_after"
+		await _frames(2)
+		check(not adv.minimap.pulsing(), "reduced %s: no ring in another scene" % reduced)
+		other.free()
+		game.state["pending_story"] = "lantern2_after"
+		var moment := Control.new()
+		moment.set_meta("lantern_moment", true)
+		holder.add_child(moment)
+		await _frames(2)
+		check(not adv.minimap.pulsing(), "reduced %s: no ring while the lantern is lit" % reduced)
+		moment.free()
+		var scene := Control.new()
+		holder.add_child(scene)
+		await _frames(2)
+		check(adv.minimap.pulsing(), "reduced %s: the ledger scene rings the tide road" % reduced)
+		eq(adv.minimap._pulse_cell, Vector2i(24, 10), "reduced %s: the ringed tile" % reduced)
+		eq(adv.minimap._pulse_tiles.size(), 3, "reduced %s: the stones show under the ring" % reduced)
+		await tree.create_timer(adv.minimap.PULSE_TIME + 0.2).timeout
+		check(not adv.minimap.pulsing(), "reduced %s: the ring goes" % reduced)
+		var n: int = adv.minimap.draws
+		await _frames(8)
+		check(not adv.minimap.pulsing(), "reduced %s: it rings once" % reduced)
+		eq(adv.minimap.draws, n, "reduced %s: minimap draws after the ring" % reduced)
+		scene.free()
+	Sound.reduced_motion = was
+
 ## Closing a book from the road brings the player back to the army sheet,
 ## so looking up a spell neither moves the hero nor loses the selected stack.
 func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:

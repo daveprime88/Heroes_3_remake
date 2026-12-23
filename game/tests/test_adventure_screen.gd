@@ -718,6 +718,114 @@ func test_goal_after_looking_away_does_not_walk() -> void:
 		check(adv.map.cam.distance_to(at_goal) < 1.0, "Goal after %s shows the goal again" % look)
 	Sound.reduced_motion = was
 
+## A goal next to the hero has no way to plan. The second Goal tap uses it,
+## as a tap on it does. What it opens asks before a fight, so the glade's
+## moth only asks Fight or Not yet, and no battle starts.
+func test_second_goal_tap_uses_the_goal_next_to_the_hero() -> void:
+	var cases := [
+		["the Arden candle", Vector2i(6, 8), func(): pass, "@candle:candle_steps"],
+		["the moth after the glade", Vector2i(8, 2), func():
+			game.state["done"]["candle_steps"] = true
+			game.state["done"]["glade_wisps"] = true, "moth"],
+		["the moth behind the wisps", Vector2i(8, 2), func(): game.state["done"]["candle_steps"] = true, "@battle:glade_wisps"],
+	]
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	for c in cases:
+		await _make("guardian", c[1], c[2])
+		adv.look_at_goal()
+		await _frames(1)
+		check(adv._info.text.ends_with("It is next to you. Tap it, or tap Goal again."), "%s: the first tap says so: %s" % [c[0], adv._info.text])
+		eq(reached_log, [], "%s: the first tap uses nothing" % c[0])
+		adv.look_at_goal()
+		await _frames(1)
+		eq(reached_log, [c[3]], "%s: the second tap uses the goal" % c[0])
+		eq(walks_log.size(), 0, "%s: no walk" % c[0])
+		eq(game.hero_pos(), c[1], "%s: the hero stays" % c[0])
+		check(game.state.get("battle", {}).is_empty(), "%s: no battle starts" % c[0])
+	Sound.reduced_motion = was
+
+## The second Goal tap uses a goal next to the hero only while the view and
+## the goal are the same. A drag of the map, a new objective or a tap on the
+## lanterns in the sidebar each make the next Goal tap only show the goal.
+func test_goal_next_to_the_hero_needs_the_same_view_and_goal() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	await _make("guardian", Vector2i(6, 8))
+	adv.look_at_goal()
+	await _frames(1)
+	_drag_map(Vector2(400, 200))
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a drag only shows the goal")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the next Goal tap uses it")
+
+	await _make("guardian", Vector2i(6, 8))
+	adv.look_at_goal()
+	await _frames(1)
+	game.state["done"]["candle_steps"] = true
+	game.changed.emit()
+	await _frames(1)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a new objective uses nothing")
+	eq(walks_log.size(), 0, "Goal after a new objective does not walk")
+	check(adv._info.text.contains(game.objective()["text"]), "Goal names the new objective: " + adv._info.text)
+
+	await _make("guardian", Vector2i(6, 8))
+	for i in 3:
+		_tracker_tap(true)
+		await _frames(1)
+	eq(reached_log, [], "taps on the lanterns use nothing")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(reached_log, [], "Goal after a tap on the lanterns only shows the goal")
+	Sound.reduced_motion = was
+
+## A tap on the goal itself skips the walk that would renew the hint line.
+## The advice about the old objective still goes once the objective changes.
+func test_a_new_objective_clears_the_old_goal_advice() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	var old: String = game.objective()["text"]
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv._info.text.contains(old), "the hint line names the goal: " + adv._info.text)
+	_tap_cell(Vector2i(6, 7))
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the tap uses the candle")
+	check(game.objective()["text"] != old, "the objective moved on")
+	eq(adv._info.text, adv.HINT, "the old advice is gone")
+	check(adv._objective.text.contains(game.objective()["text"]), "the bar names the new objective")
+
+## The objective bar and the hint line hide while a lantern scene, the
+## lighting of a lantern or the ending plays. The save already names the next
+## objective then, such as the market, before the player has seen the
+## lantern lit.
+func test_goal_bars_hide_during_lantern_scenes_and_the_ending() -> void:
+	await _make("guardian", Vector2i(10, 16), func():
+		game.set_flag("moth")
+		game.state["lanterns"] = 1)
+	check(adv._top.visible and adv._bottom.visible, "the bars show on the map")
+	for key in ["lantern1_before", "lantern1_after", "lantern3_after", "ending"]:
+		game.state["pending_story"] = key
+		await _frames(1)
+		check(not adv._top.visible and not adv._bottom.visible, "%s: the bars hide" % key)
+	game.state["pending_story"] = "moth"
+	await _frames(1)
+	check(adv._top.visible and adv._bottom.visible, "another scene keeps the bars")
+	game.state["pending_story"] = ""
+	var moment := Control.new()
+	moment.set_meta("lantern_moment", true)
+	holder.add_child(moment)
+	await _frames(1)
+	check(not adv._top.visible, "the bars hide while a lantern is lit")
+	moment.free()
+	await _frames(1)
+	check(adv._top.visible and adv._bottom.visible, "the bars come back afterwards")
+
 ## Closing a book from the road brings the player back to the army sheet,
 ## so looking up a spell neither moves the hero nor loses the selected stack.
 func test_hero_sheet_opens_a_free_spellbook_above_the_army() -> void:

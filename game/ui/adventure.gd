@@ -106,10 +106,16 @@ var _hint_summary := ""
 var _hint_candle := ""
 var _end_day_armed := false
 ## True while the way drawn on the map is the one that Goal planned and the
-## view still shows the goal, so the next Goal tap walks it.
+## view still shows the goal, so the next Goal tap walks it. When the goal
+## stands next to the hero, `_goal_use` holds its id and the next Goal tap
+## uses it, as a tap on it does.
 var _goal_armed := false
+var _goal_use := ""
 ## The camera position that shows the goal Goal armed.
 var _goal_cam := Vector2.ZERO
+## The objective's text when the sidebar last refreshed, so advice about an
+## objective that is done can go.
+var _objective_was := ""
 ## The glide of the last look, while it runs.
 var _look_tween: Tween
 var _busy := false
@@ -491,6 +497,8 @@ func _layout() -> void:
 
 func _process(delta: float) -> void:
 	_hint_when_clear()
+	if not Game.state.is_empty():
+		_hide_bars_in_scenes()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
@@ -525,6 +533,7 @@ func _refresh() -> void:
 	if Game.state.is_empty():
 		return
 	_objective.text = "◆  " + Game.objective()["text"]
+	_forget_old_goal()
 	var st := Game.stats()
 	var h: Dictionary = Game.state["hero"]
 	if _portrait_key != h["class"]:
@@ -677,22 +686,78 @@ func look_at_hero() -> void:
 	look_at_world(map.hero_px)
 
 ## Shows the objective and plans the way there, so a second tap on the goal
-## or on Goal sets off. If no way leads there, the hint says why.
+## or on Goal sets off. A goal next to the hero needs no way: the second Goal
+## tap uses it, as a tap on it does, and whatever it opens still asks before
+## a fight, a purchase or a companion. Both second taps need the view and the
+## goal unchanged. If no way leads there, the hint says why.
 func look_at_goal() -> void:
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]
 	# A drag of the map moves the view without a look. The glide to the goal
 	# still counts as a view of the goal.
 	var on_goal: bool = map.cam.distance_to(_goal_cam) < 1.0 or (_look_tween != null and _look_tween.is_running())
-	if _goal_armed and on_goal and map.preview_goal == p and not map.preview.is_empty() and not map.walking and not _busy:
-		var plan: Dictionary = map.preview
-		map.clear_preview()
-		map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
-		return
+	if _goal_armed and on_goal and not map.walking and not _busy and not day_changing():
+		var near := _goal_neighbour(p)
+		if _goal_use != "" and near.get("id", "") == _goal_use:
+			_goal_armed = false
+			_goal_use = ""
+			map.clear_preview()
+			_use_object(near)
+			return
+		if _goal_use == "" and map.preview_goal == p and not map.preview.is_empty():
+			var plan: Dictionary = map.preview
+			map.clear_preview()
+			map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
+			return
 	look_at_world(map.cell_center(p))
 	_goal_cam = map.clamp_cam(map.cell_center(p) - map.size / 2.0)
 	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
-	_goal_armed = map.preview_goal == p and not map.preview.is_empty()
+	_goal_use = String(_goal_neighbour(p).get("id", ""))
+	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
+
+## The object on the goal tile `p` when it stands next to the hero and the
+## player can see it, or {}.
+func _goal_neighbour(p: Vector2i) -> Dictionary:
+	var hero := Game.hero_pos()
+	if hero == p or absi(p.x - hero.x) > 1 or absi(p.y - hero.y) > 1 or not Game.is_explored(p):
+		return {}
+	return Game.object_at(p)
+
+## Once the objective changes, the hint line drops advice that names the old
+## one, and Goal plans again. A tap on an object next to the hero skips the
+## walk that would renew the hint line, so the sidebar checks on each refresh.
+func _forget_old_goal() -> void:
+	var now: String = Game.objective()["text"]
+	if now == _objective_was:
+		return
+	if _objective_was != "":
+		_goal_armed = false
+		_goal_use = ""
+		if _info.text.contains(_objective_was):
+			_info.text = HINT
+	_objective_was = now
+
+## The objective and the hint line hide while a lantern scene or the ending
+## plays. The save moves on to the next objective before the scene that
+## reaches it ends, so the bars would name a goal the player has not seen yet.
+func _hide_bars_in_scenes() -> void:
+	var pending := String(Game.state.get("pending_story", ""))
+	var hide := pending.begins_with("lantern") or pending == "ending" or _lantern_moment_open()
+	if _top.visible == hide:
+		_top.visible = not hide
+		_bottom.visible = not hide
+
+## True while the lighting of a lantern covers the map.
+func _lantern_moment_open() -> bool:
+	if map.lantern_moment_playing():
+		return true
+	var host := get_parent()
+	if host == null:
+		return false
+	for c in host.get_children():
+		if c.has_meta("lantern_moment") and not c.is_queued_for_deletion():
+			return true
+	return false
 
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
@@ -700,7 +765,7 @@ func _goal_hint(p: Vector2i) -> String:
 	if hero == p:
 		return "You are there. Look at the people and places nearby."
 	if not obj.is_empty() and absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
-		return "It is next to you. Tap it."
+		return "It is next to you. Tap it, or tap Goal again."
 	if map.walking or _busy:
 		return ""
 	var plan: Dictionary = map.preview_to(p)

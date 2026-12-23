@@ -5,6 +5,7 @@ extends "res://tests/test_case.gd"
 
 const Adventure := preload("res://ui/adventure.gd")
 const DayChange := preload("res://ui/day_change.gd")
+const UnitTile := preload("res://ui/unit_tile.gd")
 
 var tree: SceneTree
 var holder: Control
@@ -2294,6 +2295,21 @@ func test_morning_report_says_where_troops_wait_and_what_a_building_gives() -> v
 		check(values.has("+%d a day" % int(Town.BUILDINGS["hall"]["income"])), "width=%d: the Town Hall gives its gold: %s" % [width, values])
 		check(values.has("+%d a week" % int(Town.BUILDINGS["briar"]["growth"])), "width=%d: the Briar Range gives its archers: %s" % [width, values])
 		check(dc._report.find_children("Coins", "TextureRect", true, false).size() == 1, "width=%d: the Town Hall shows its coins" % width)
+		# The new dwelling shows its unit once: the tile of its first recruits
+		# beside it, with both numbers.
+		var texts := func(n: Node) -> Array: return n.find_children("*", "Label", true, false).map(func(l): return l.text)
+		var briar: Control = null
+		for g in dc._report.find_children("*", "VBoxContainer", true, false):
+			var cap: Label = g.get_child(0) as Label
+			if cap != null and cap.text == "Hester built" and texts.call(g).has("Briar Range"):
+				briar = g
+		check(briar != null, "width=%d: the Briar Range has its group" % width)
+		if briar != null:
+			var tiles: Array = briar.find_children("*", "", true, false).filter(func(n): return n is UnitTile)
+			eq(tiles.size(), 1, "width=%d: one Briar Scout tile beside the Briar Range" % width)
+			if tiles.size() == 1:
+				eq(tiles[0].band_text, "+6", "width=%d: the tile counts the first recruits" % width)
+			check(texts.call(briar).has("+%d a week" % int(Town.BUILDINGS["briar"]["growth"])), "width=%d: the row keeps the weekly growth" % width)
 		var screen: Rect2 = holder.get_global_rect()
 		for c in dc._report.find_children("*", "Control", true, false):
 			if (c as Control).is_visible_in_tree():

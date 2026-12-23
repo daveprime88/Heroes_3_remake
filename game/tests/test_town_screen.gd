@@ -3341,3 +3341,34 @@ func test_the_joined_line_stays_on_one_line() -> void:
 			eq(note.text, want, "%d: the line after a send of %d kinds" % [w, garrison.size()])
 			eq(note.get_line_count(), 1, "%d: one line: %s" % [w, note.text])
 			_close()
+
+## After the plan's next building is built, the list keeps its order, so the
+## plan's new next building stays where it was. Its card then glows and its
+## picture carries the plan's tag, so the player can find it without the list
+## moving.
+func test_the_new_next_building_glows_in_place() -> void:
+	for w in [1280, 1600]:
+		_fresh(9000)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var first: String = Town.next_building(game.state["town"])["key"]
+		ts._build(first)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var nb: Dictionary = Town.next_building(game.state["town"])
+		check(not nb.is_empty(), "%d: the plan has a next building" % w)
+		if nb.is_empty():
+			_close()
+			continue
+		var card: Control = ts._cards[nb["key"]]
+		check(card.get_meta("next", false), "%d: %s glows as the plan's next building" % [w, nb["key"]])
+		eq(card.find_child("Picture_" + nb["key"], true, false).tag, ts._next_tag(game.state["town"]), "%d: its picture carries the tag" % w)
+		var glowing := []
+		for k in ts._cards:
+			if ts._cards[k].get_meta("next", false):
+				glowing.append(k)
+		eq(glowing, [nb["key"]], "%d: one card glows" % w)
+		check(not ts._cards[first].get_meta("next", false), "%d: the built card no longer glows" % w)
+		_close()

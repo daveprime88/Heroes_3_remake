@@ -1002,7 +1002,7 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
 			"caption": v.add_child(_caption(row[1]))
 			"built": _fill_built(v, row[1])
-			"wide": _add_card(v, row[1], _wide_card(row[1], town, false))
+			"wide": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
 			"pairs":
 				var grid := _grid(2)
 				for k in row[1]:
@@ -1078,10 +1078,13 @@ func _next_tag(town: Dictionary) -> String:
 func _building_card(key: String, town: Dictionary) -> PanelContainer:
 	var w := _card_width()
 	var look := Info.state(town, key, int(Game.state["gold"]))
+	# After a build the cards keep their places, so the plan's new next
+	# building can be a card in a group. It glows there.
+	var is_next: bool = Town.next_building(town).get("key", "") == key
 	var col := UI.vbox(6)
-	col.add_child(_card_picture(key, look, w - 20.0, false))
-	_card_text(col, key, town, look, false)
-	return _card_panel(key, col, w, false)
+	col.add_child(_card_picture(key, look, w - 20.0, is_next))
+	_card_text(col, key, town, look, is_next)
+	return _card_panel(key, col, w, is_next)
 
 ## A card as wide as the list: the picture on the left, the words and the
 ## Build button on the right. `is_next` marks the plan's next building.

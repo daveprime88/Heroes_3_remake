@@ -409,7 +409,9 @@ func test_either_traveller_shows_both_companions() -> void:
 				return
 			check(card.find_child("Route", true, false) != null, "%s's route" % name)
 			var big: int = want[comp]["defence"] if comp == "bram" else want[comp]["tiles"]
-			eq(card.find_child("Figure", true, false).text, "+%d" % big, "%s's figure" % name)
+			var fig: Label = card.find_child("Figure", true, false)
+			eq(fig.text, "+%d" % big, "%s's figure" % name)
+			eq(fig.get_theme_font("font"), UpgradeCard.figure_font(), "%s's figure uses the clear figure typeface" % name)
 			eq(card.find_child("Morale", true, false).find_child("Count", true, false).text, "+%d Morale" % want[comp]["morale"], "%s's morale" % name)
 			var choose: Button = card.find_child("Choose" + name, true, false)
 			check(choose != null and choose.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s's Choose waits before it takes a tap" % name)

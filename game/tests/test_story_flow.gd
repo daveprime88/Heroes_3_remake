@@ -2117,3 +2117,60 @@ func test_a_tap_during_a_slow_first_frame_skips_no_page() -> void:
 	await _frames()
 	eq(d.index, 1, "a tap after the page shows turns it")
 	_kill()
+
+## The tester tapped Tap to continue on a memory, then the same spot again.
+## For every candle and both heroes, a second tap 0.3 s, 1 s and 4 s later
+## declines and pays no hearth.
+func test_late_taps_after_any_memory_decline_no_hearth() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		for o in World.OBJECTS.filter(func(x): return x["type"] == "candle"):
+			_new_save(cls, 78)
+			game.state["gold"] = 2040
+			game.glimmer_candle(o["id"])
+			game.save()
+			await _continue_game()
+			main.story(o["memory"])
+			await _frames(3)
+			var d := _dialogue()
+			check(d != null and d.pages[-1].has("choices"), "%s %s: the memory ends on the offer" % [cls, o["id"]])
+			if d == null:
+				continue
+			var picked := ["<none>"]
+			d.finished.connect(func(e): picked[0] = e)
+			var spots: Array = [d._hint.get_global_rect().get_center(), d._box.get_global_rect().get_center(), Vector2(840, 650)]
+			# Tap to continue until the offer shows.
+			while not d.pages[d.index].has("choices"):
+				await _wait(0.3)
+				_tap(spots[0])
+				await _frames()
+			for gap in [0.3, 0.7, 3.0]:
+				await _wait(gap)
+				for s in spots:
+					_tap(s)
+					await _frames()
+			eq(picked[0], "<none>", "%s %s: late taps pick nothing" % [cls, o["id"]])
+			eq(int(game.state["gold"]), 2040, "%s %s: no gold spent" % [cls, o["id"]])
+			check(not game.state.get("homes", {}).get(o["id"], false), "%s %s: no hearth lit" % [cls, o["id"]])
+			_kill()
+
+## The map says once that a declined hearth waits at its candle. A second
+## Not now, at the same candle or another, says nothing more.
+func test_the_hearth_waits_line_shows_once() -> void:
+	_new_save("guardian", 79)
+	game.state["gold"] = 2040
+	game.glimmer_candle("candle_morrow")
+	game.glimmer_candle("candle_quill")
+	game.save()
+	await _continue_game()
+	for id in ["candle_morrow", "candle_quill"]:
+		main.adventure._toast.text = ""
+		main.story(World.object_by_id(id)["memory"])
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null, "%s: the memory shows" % id)
+		if d == null:
+			return
+		await _finish(d, "")
+		await _frames(2)
+		eq(main.adventure._toast.text, main.HEARTH_LATER if id == "candle_morrow" else "", "%s: the line after Not now" % id)
+	_kill()

@@ -555,8 +555,12 @@ func story(key: String, after: Callable = Callable()) -> void:
 	_pages(pages, func(effect):
 		Game.state["pending_story"] = "ending" if effect.begins_with("ending_") else ""
 		if effect == "":
+			# The first Not now to a hearth says once that its candle offers again.
+			var later := _offers_a_hearth(pages) and not Game.hint_shown("hearth_later")
+			if later:
+				Game.mark_hint("hearth_later")
 			Game.save()
-			if _offers_a_hearth(pages) and is_instance_valid(adventure):
+			if later and is_instance_valid(adventure):
 				adventure.toast(HEARTH_LATER)
 		else:
 			var before := int(Game.state["gold"])

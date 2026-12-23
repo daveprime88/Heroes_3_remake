@@ -513,6 +513,30 @@ func test_the_map_sheet_has_no_saved_level_up() -> void:
 	check(sheet.find_child("SavedLevelUp", true, false) == null, "no saved level-up on the map")
 	_kill()
 
+## The saved level-up's cards open on a plain dim, not over the sheet's text.
+## The sheet comes back when the cards close with Choose later or Back.
+func test_saved_level_up_cards_hide_the_sheet() -> void:
+	_new_save("guardian", 58)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.save()
+	await _continue_game()
+	_control("View hero").pressed.emit()
+	var sheet: Control = main.get_child(-1)
+	check(sheet.has_meta("hero_sheet"), "View hero opens the sheet")
+	for close in ["Choose later", "Back"]:
+		_control("Choose now").pressed.emit()
+		check(_levelup_open() and not sheet.visible, "the sheet hides under the cards, before %s" % close)
+		if close == "Back":
+			main._on_back()
+		else:
+			_control(close).pressed.emit()
+		await _frames()
+		check(not _levelup_open() and sheet.visible, "%s shows the sheet again" % close)
+	eq(Progression.pending_levels(_saved()), 2, "nothing chosen")
+	_kill()
+
 var HeroSheet: Script = load("res://ui/hero_sheet.gd")
 
 func _button_in(node: Node, prefix: String) -> Button:

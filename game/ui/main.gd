@@ -853,8 +853,21 @@ func show_ending() -> void:
 	Sound.music(Game.state["ending"])
 
 ## The hero sheet over the ending, with any saved level-up and its Choose now.
+## The sheet hides while the level-up cards are open, so their words stand on
+## a plain dim and not on the sheet's text. It shows again when the cards
+## close without a pick. A pick rebuilds the ending and opens a new sheet.
 func _ending_hero() -> void:
-	add_child(HeroSheet.build(-1, show_levelup))
+	# Lambdas capture a local by value when they are made, so they read the
+	# sheet through this dictionary, which is filled in afterwards.
+	var h := {}
+	h["sheet"] = HeroSheet.build(-1, func():
+		var sheet: Control = h["sheet"]
+		show_levelup()
+		sheet.hide()
+		get_child(-1).tree_exited.connect(func():
+			if is_instance_valid(sheet) and not sheet.is_queued_for_deletion():
+				sheet.show()))
+	add_child(h["sheet"])
 
 func _centered(text: String, px: int, color: Color) -> Label:
 	var l := UI.prose(text, px, color)

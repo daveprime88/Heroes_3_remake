@@ -828,8 +828,9 @@ func _goal_neighbour(p: Vector2i) -> Dictionary:
 	return Game.object_at(p)
 
 ## Once the objective changes, the hint line drops advice that names the old
-## one, and Goal plans again. A tap on an object next to the hero skips the
-## walk that would renew the hint line, so the sidebar checks on each refresh.
+## one, or that offers a way the map no longer shows, and Goal plans again. A
+## tap on an object next to the hero skips the walk that would renew the hint
+## line and clears the way, so the sidebar checks on each refresh.
 func _forget_old_goal() -> void:
 	var now: String = Game.objective()["text"]
 	if now == _objective_was:
@@ -837,7 +838,9 @@ func _forget_old_goal() -> void:
 	if _objective_was != "":
 		_goal_armed = false
 		_goal_use = ""
-		if _info.text.contains(_objective_was):
+		var old_way: bool = map.preview.is_empty() and journey.is_empty() \
+			and _info.text.contains("Tap it again to") and not _info.text.begins_with(HINT)
+		if _info.text.contains(_objective_was) or old_way:
 			_info.text = HINT
 	_objective_was = now
 

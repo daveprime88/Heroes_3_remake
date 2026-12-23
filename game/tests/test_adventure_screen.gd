@@ -903,6 +903,20 @@ func test_a_new_objective_clears_the_old_goal_advice() -> void:
 	eq(adv._info.text, adv.HINT, "the old advice is gone")
 	check(adv._objective.text.contains(game.objective()["text"]), "the bar names the new objective")
 
+## A tap on an object next to the hero clears the way that the map showed.
+## When that tap moves the objective on, the hint line drops the old way's
+## "Tap it again" too.
+func test_a_new_objective_clears_an_old_way() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	_tap_cell(Vector2i(9, 9))
+	await _frames(1)
+	check(adv._info.text.contains("Tap it again"), "the hint line offers the way: " + adv._info.text)
+	_tap_cell(Vector2i(6, 7))
+	await _frames(1)
+	eq(reached_log, ["@candle:candle_steps"], "the tap uses the candle")
+	check(adv.map.preview.is_empty(), "the map shows no way")
+	eq(adv._info.text, adv.HINT, "the old way's advice is gone")
+
 ## The objective bar and the hint line hide while a lantern scene, the
 ## lighting of a lantern or the ending plays. The save already names the next
 ## objective then, such as the market, before the player has seen the

@@ -457,16 +457,21 @@ func _confirm_guard(o: Dictionary, after_scene := false) -> void:
 	col.add_child(gate)
 	var content: Control = UI.panel(col)
 	if after_scene:
-		var lift := UI.vbox(0)
-		lift.add_child(content)
-		var pad := Control.new()
-		pad.custom_minimum_size.y = SCENE_LIFT
-		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lift.add_child(pad)
-		content = lift
+		content = _lifted(content)
 	h["ov"] = UI.overlay(content)
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## `content` with SCENE_LIFT of empty space under it, so that an overlay
+## shows it higher, clear of the story box.
+static func _lifted(content: Control) -> Control:
+	var lift := UI.vbox(0)
+	lift.add_child(content)
+	var pad := Control.new()
+	pad.custom_minimum_size.y = SCENE_LIFT
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lift.add_child(pad)
+	return lift
 
 ## Every kind of creature in `army`, such as "reed drakes, coal sprites and
 ## dusk moths", so the size word covers the whole army and not the first kind.
@@ -687,7 +692,9 @@ func show_levelup() -> void:
 		_add_mana_line(card, _levelup_mana(key))
 		row.add_child(card)
 	col.add_child(row)
-	h["ov"] = UI.overlay(col, LEVELUP_DIM_RECAP if home else LEVELUP_DIM)
+	# On the map the page often opens as a scene ends, while the player still
+	# taps where the story box was. Lifted, its Choose buttons sit above that.
+	h["ov"] = UI.overlay(col if home else _lifted(col), LEVELUP_DIM_RECAP if home else LEVELUP_DIM)
 	h["ov"].set_meta("levelup", true)
 	if home:
 		h["ov"].set_meta("closable", true)

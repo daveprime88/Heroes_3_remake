@@ -1969,3 +1969,68 @@ func test_level_up_cards_say_what_mana_they_give() -> void:
 			if gap < 0:
 				check(shown == 10, "from empty every card gives 10 mana")
 			_kill()
+
+## A level-up that opens when a scene ends keeps its Choose buttons clear of
+## the story box, so a late tap where the player tapped to continue picks no
+## lesson. The playtest tapped about every 2.5 s near (840, 560) on the box.
+## Every level and offer of both heroes fits above the box on each screen.
+func test_a_late_tap_after_a_scene_picks_no_level_up() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("guardian", 76)
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		await _frames()
+		main.story("moth")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null, "width=%d: the scene shows" % width)
+		if d == null:
+			return
+		var box: Rect2 = d._box.get_global_rect()
+		game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+		while _dialogue() != null:
+			await _wait(0.3)
+			_tap(box.get_center())
+			await _frames()
+		await _frames(3)
+		check(_levelup_open(), "width=%d: the level-up opens after the scene" % width)
+		await _wait(2.5)
+		var spots: Array = [Vector2(840, 530), Vector2(840, 560), Vector2(840, 650)]
+		for fy in [0.1, 0.2, 0.3, 0.4, 0.5, 0.85]:
+			for fx in [0.1, 0.35, 0.5, 0.65, 0.9]:
+				spots.append(box.position + box.size * Vector2(fx, fy))
+		for spot in spots:
+			_tap(spot)
+			await _frames()
+		eq(game.state["hero"]["picks"].size(), 0, "width=%d: late taps on the box pick no lesson" % width)
+		check(_levelup_open(), "width=%d: the level-up stays open" % width)
+		_kill()
+	var box_top: float = 720.0 - 16.0 - Dialogue.BOX_MIN_HEIGHT
+	for cls in ["guardian", "spellcaster"]:
+		for lvl in range(2, 7):
+			for width in [1600, 1560, 1280]:
+				_new_save(cls, 77)
+				game.state["hero"]["xp"] = Progression.LEVEL_XP[lvl - 1]
+				for i in lvl - 2:
+					Progression.choose(game.state, Progression.offers(game.state, i + 2)[i % 2])
+				game.save()
+				await _continue_game()
+				main.size = Vector2(width, 720)
+				await _frames(3)
+				var ov: Control = null
+				for c in main.get_children():
+					if c.has_meta("levelup") and not c.is_queued_for_deletion():
+						ov = c
+				check(ov != null, "%s level %d width=%d: the level-up opens" % [cls, lvl, width])
+				if ov == null:
+					continue
+				var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+				for b in ov.find_children("*", "Button", true, false):
+					var r: Rect2 = (b as Control).get_global_rect()
+					check(r.end.y <= box_top, "%s level %d width=%d: %s ends at %d, above the box at %d" % [cls, lvl, width, b.text, int(r.end.y), int(box_top)])
+					check(r.size.y >= UI.TOUCH, "%s level %d width=%d: %s is tall enough" % [cls, lvl, width, b.text])
+				for c in ov.find_children("*", "Control", true, false):
+					if c is Label or c is Button:
+						check(screen.encloses((c as Control).get_global_rect()), "%s level %d width=%d: %s shows whole at %s" % [cls, lvl, width, c.name, (c as Control).get_global_rect()])
+				_kill()

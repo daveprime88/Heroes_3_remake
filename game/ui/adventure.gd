@@ -1059,6 +1059,9 @@ func _end_day() -> void:
 		_refresh()
 		return
 	_end_day_armed = false
+	# A way that Goal drew stays on the map through the night, but Goal itself
+	# starts each day unarmed, so its first tap shows the way and never walks.
+	_goal_armed = false
 	var summary := _rest()
 	var tail := ""
 	# Walk on shows only while the map draws the journey's way or no way.

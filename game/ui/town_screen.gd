@@ -36,7 +36,7 @@ const MARGIN := 16.0
 const BUILD_REPEAT_MS := 600
 ## A purchase takes two taps. The first arms its button, and the button then
 ## disarms by itself after ARM_MS.
-const ARM_MS := 4000
+const ARM_MS := 8000
 ## A second tap this soon after the arming tap is the same tap bouncing, so
 ## the button stays armed and buys nothing.
 const ARM_BOUNCE_MS := 400

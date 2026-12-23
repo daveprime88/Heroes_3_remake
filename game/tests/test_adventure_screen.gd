@@ -2835,3 +2835,26 @@ func test_back_disarms_rest_anyway() -> void:
 		eq(adv._end_day_btn.text, "End day", "%s: the button reads End day" % how)
 		adv._end_day()
 		eq(int(game.state["day"]), 1, "%s: the next End day tap ends no day" % how)
+
+# --- Goal after a night (retest N01) -------------------------------------------
+
+## A way that Goal drew yesterday stays on the map through the night. The
+## first Goal tap of the new day shows the goal again and does not walk, so
+## that a walk always follows two taps made on the same day.
+func test_goal_after_a_night_shows_the_way_before_it_walks() -> void:
+	await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 0)
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv._goal_armed, "the first Goal tap arms Goal")
+	adv._end_day()
+	while adv.day_changing():
+		adv._day_change.finish()
+		await _frames(1)
+	eq(int(game.state["day"]), 2, "a new day")
+	adv.look_at_goal()
+	await _frames(1)
+	eq(walks_log.size(), 0, "the first Goal tap of the day does not walk")
+	check(adv._info.text.contains("Tap it again"), "it shows the way: " + adv._info.text)
+	adv.look_at_goal()
+	await _frames(1)
+	eq(walks_log.size(), 1, "the second Goal tap walks")

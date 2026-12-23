@@ -594,9 +594,20 @@ func _home_result(candle_id: String) -> void:
 func _pages(pages: Array, cb: Callable) -> void:
 	var d := Dialogue.new()
 	d.setup(pages)
-	d.finished.connect(cb)
+	d.finished.connect(func(effect):
+		_hold_map_taps()
+		cb.call(effect))
 	d.page_shown.connect(func(i: int): _on_page_shown(pages[i]))
 	add_child(d)
+
+## How long the map ignores taps after a scene or a level-up closes. A
+## player who taps quickly through the pages taps on a few times after the
+## last one, and those taps must not plan or start a walk.
+const AFTER_SCENE_MS := 1000
+
+func _hold_map_taps() -> void:
+	if adventure != null and is_instance_valid(adventure):
+		adventure.map.taps_ignored_until = maxi(adventure.map.taps_ignored_until, Time.get_ticks_msec() + AFTER_SCENE_MS)
 
 ## A page that says the candles turn gold turns them gold on the map.
 func _on_page_shown(page: Dictionary) -> void:
@@ -658,6 +669,7 @@ func show_levelup() -> void:
 			Game.save()
 			Game.changed.emit()
 			h["ov"].queue_free()
+			_hold_map_taps()
 			if home:
 				# The sheet opens again on the new numbers and any level-up
 				# that is still saved.

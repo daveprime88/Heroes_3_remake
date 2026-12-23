@@ -1866,3 +1866,44 @@ func test_begin_says_setting_out_while_the_map_is_built() -> void:
 	eq(game.state["hero"]["class"], "guardian", "Wren begins")
 	_kill()
 
+
+## Taps that go on after the last page of a scene do not plan or start a
+## walk. A tap on the map a moment later plans the walk as usual.
+func test_taps_after_a_scene_do_not_walk() -> void:
+	_new_save("guardian", 41)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	var hero: Vector2i = game.hero_pos()
+	var goal := Vector2i(-1, -1)
+	for step in [Vector2i(3, 0), Vector2i(0, 3), Vector2i(-3, 0), Vector2i(0, -3), Vector2i(3, 3)]:
+		var cell: Vector2i = hero + step
+		if not game.find_path(hero, cell, true)["path"].is_empty() and game.object_at(cell).is_empty():
+			goal = cell
+			break
+	check(goal.x >= 0, "a free cell near the hero")
+	var spot: Vector2 = adv.map.get_global_transform_with_canvas() * (adv.map._center(goal) - adv.map.cam)
+	main.story("intro")
+	await _frames(3)
+	var d := _dialogue()
+	check(d != null, "the intro opens")
+	if d == null:
+		return
+	while _dialogue() != null:
+		await _wait(0.25)
+		_tap(spot)
+		await _frames()
+	for i in 3:
+		await _wait(0.25)
+		_tap(spot)
+		await _frames()
+	check(adv.map.preview.is_empty(), "the taps after the scene plan no walk")
+	eq(game.hero_pos(), hero, "the hero stays put")
+	check(adv.journey.is_empty(), "no journey is set")
+	await _wait(0.5)
+	_tap(spot)
+	await _frames()
+	check(not adv.map.preview.is_empty(), "a tap a moment later plans the walk")
+	eq(game.hero_pos(), hero, "one tap only plans it")
+	_kill()

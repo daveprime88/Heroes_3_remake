@@ -411,8 +411,10 @@ func _control(title: String) -> Button:
 			return node
 	return null
 
-## A new level cannot hide the homecoming. Both upgrades are still available
-## after a restart and each tap spends exactly one pending choice.
+## A new level cannot hide the homecoming. The ending shows no upgrade
+## button. The saved level-ups wait in the hero sheet, which View hero opens
+## and a gold dot marks. Both are still there after a restart, and each tap
+## spends exactly one saved choice.
 func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 	_new_save("spellcaster", 56)
 	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
@@ -424,15 +426,24 @@ func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 	await _finish(_dialogue())
 	check(main.screen.has_meta("ending") and not _levelup_open(), "the painting comes first")
 	eq(Progression.pending_levels(_saved()), 2, "two upgrades saved")
-	_control("Choose upgrade").pressed.emit()
-	check(_levelup_open() and _control("Decide later") != null, "the reward is optional")
+	check(_control("Choose upgrade") == null, "the ending offers no upgrade of its own")
+	check(main.screen.find_child("SavedDot", true, false) != null, "a gold dot on View hero")
+	_control("View hero").pressed.emit()
+	var sheet: Node = main.get_child(-1)
+	check(sheet.has_meta("hero_sheet"), "View hero opens the sheet")
+	var row: Node = sheet.find_child("SavedLevelUp", true, false)
+	check(row != null, "the sheet holds the saved level-ups")
+	eq(_labels_with("2 saved level-ups"), 1, "the sheet counts them")
+	_control("Choose now").pressed.emit()
+	check(_levelup_open() and _control("Choose later") != null, "the reward is optional")
 	main._on_back()
 	await _frames()
-	check(not _levelup_open(), "Back saves both choices for later")
+	check(not _levelup_open() and main.get_child(-1).has_meta("hero_sheet"), "Back saves both choices and shows the sheet")
 	await _continue_game()
 	check(not _levelup_open(), "Continue shows the same homecoming")
 	for remaining in [1, 0]:
-		_control("Choose upgrade").pressed.emit()
+		_control("View hero").pressed.emit()
+		_control("Choose now").pressed.emit()
 		for label in main.get_child(-1).find_children("*", "Label", true, false):
 			check(not label.text.contains("in town"), "no visit to a closed town promised")
 		var choose := _control("Choose")
@@ -441,16 +452,35 @@ func test_final_rewards_can_wait_until_after_the_homecoming() -> void:
 		await _frames()
 		eq(Progression.pending_levels(_saved()), remaining, "only one upgrade per choice")
 		check(main.screen.has_meta("ending") and not _levelup_open(), "return to the painting after every pick")
+		check(main.get_child(-1).has_meta("hero_sheet"), "the sheet opens again on the new numbers")
+		eq(_control("Choose now") != null, remaining > 0, "Choose now while a level-up is saved")
+		main._on_back()
+		await _frames()
 	await _continue_game()
-	check(_control("Choose upgrade") == null, "no empty reward panel")
+	check(main.screen.find_child("SavedDot", true, false) == null, "no dot once every level-up is chosen")
 	_control("View hero").pressed.emit()
 	check(main.get_child(-1).has_meta("hero_sheet"), "inspect the final army")
+	check(main.get_child(-1).find_child("SavedLevelUp", true, false) == null, "no empty reward row")
 	_control("Spellbook").pressed.emit()
 	check(main.get_child(-1).find_child("Spellbook", true, false) != null, "review learned spells after the ending")
 	for step in 2:
 		main._on_back()
 		await _frames()
 	check(main.get_child(-1).has_meta("ending"), "Back returns to the finished campaign")
+
+## The hero sheet on the map shows no saved level-up, because play goes on and
+## each level-up opens at once.
+func test_the_map_sheet_has_no_saved_level_up() -> void:
+	_new_save("guardian", 57)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.save()
+	await _continue_game()
+	var sheet: Control = HeroSheet.build()
+	main.add_child(sheet)
+	check(sheet.find_child("SavedLevelUp", true, false) == null, "no saved level-up on the map")
+	_kill()
+
+var HeroSheet: Script = load("res://ui/hero_sheet.gd")
 
 func _button_in(node: Node, prefix: String) -> Button:
 	if node == null:

@@ -564,7 +564,7 @@ func show_levelup() -> void:
 	col.add_child(UI.heading("%s reaches level %d" % [Game.state["hero"]["name"], lvl], 32, true))
 	var hint := "Choose one. You can swap it later in town, for free."
 	if home:
-		hint = "Choose a lesson to keep, or decide later. This adventure is complete."
+		hint = "This adventure is complete. Choose a lesson to keep, or choose later."
 	col.add_child(UI.label(hint, 18, UI.DIM))
 	var row := UI.hbox(16)
 	# Lambdas capture a local by value when they are made, so they read the
@@ -580,7 +580,10 @@ func show_levelup() -> void:
 			Game.changed.emit()
 			h["ov"].queue_free()
 			if home:
+				# The sheet opens again on the new numbers and any level-up
+				# that is still saved.
 				show_ending()
+				_ending_hero()
 			else:
 				_check_level.call_deferred()))
 	col.add_child(row)
@@ -588,7 +591,7 @@ func show_levelup() -> void:
 	h["ov"].set_meta("levelup", true)
 	if home:
 		h["ov"].set_meta("closable", true)
-		col.add_child(UI.button("Decide later", h["ov"].queue_free))
+		col.add_child(UI.button("Choose later", h["ov"].queue_free))
 	# The cards can open under the finger that closed a scene. Their buttons
 	# take a tap only after the same delay as a story choice.
 	var buttons := col.find_children("*", "Button", true, false)
@@ -784,18 +787,32 @@ func show_ending() -> void:
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(stats)
 	col.add_child(EndingRecap.build(Game.state))
-	var review := UI.hbox(10)
-	var hero := UI.button("View hero", func(): add_child(HeroSheet.build()))
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	review.add_child(hero)
+	# A level-up that the last battle saved waits inside the hero sheet. A gold
+	# dot on View hero says that one is there.
+	var hero := UI.button("View hero", _ending_hero)
 	if Progression.pending_levels(Game.state) > 0:
-		var learn := UI.button("Choose upgrade", show_levelup)
-		learn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		review.add_child(learn)
-	col.add_child(review)
+		var dot := Control.new()
+		dot.name = "SavedDot"
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		dot.offset_left = -22
+		dot.offset_right = -4
+		dot.offset_top = 4
+		dot.offset_bottom = 22
+		dot.draw.connect(func():
+			var c := dot.size / 2.0
+			dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
+			dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
+			dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
+		hero.add_child(dot)
+	col.add_child(hero)
 	col.add_child(UI.large_button("Back to the title", show_title, true))
 	_set_screen(root)
 	Sound.music(Game.state["ending"])
+
+## The hero sheet over the ending, with any saved level-up and its Choose now.
+func _ending_hero() -> void:
+	add_child(HeroSheet.build(-1, show_levelup))
 
 func _centered(text: String, px: int, color: Color) -> Label:
 	var l := UI.prose(text, px, color)

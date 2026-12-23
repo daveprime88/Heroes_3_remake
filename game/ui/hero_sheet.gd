@@ -1,7 +1,9 @@
 extends RefCounted
 ## The hero and army sheet. It opens from the sidebar portrait, the army strip,
-## the companions and the hero on the map. It only shows information, so it
-## cannot change the game. Close and Android Back both close it.
+## the companions and the hero on the map, and from the ending. It only shows
+## information, so it cannot change the game. After the ending it also holds
+## the level-ups that the last battle saved, with a button that asks for the
+## choice. Close and Android Back both close it.
 
 const Spellbook := preload("res://ui/spellbook.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
@@ -25,8 +27,9 @@ const COMPANIONS := {
 const SKILLS := ["leadership", "fortune", "archery", "logistics"]
 
 ## Builds the sheet as a full-screen overlay. `focus` is the index of an army
-## stack to highlight, or -1 to start with the hero.
-static func build(focus: int = -1) -> Control:
+## stack to highlight, or -1 to start with the hero. `on_saved` opens the
+## choice of a saved level-up. Without it, the sheet shows no saved level-up.
+static func build(focus: int = -1, on_saved: Callable = Callable()) -> Control:
 	var h: Dictionary = Game.state["hero"]
 	var st := Game.stats()
 	var outer := UI.vbox(10)
@@ -37,7 +40,12 @@ static func build(focus: int = -1) -> Control:
 	outer.add_child(head)
 
 	var cols := UI.hbox(16)
-	cols.add_child(_scroll(_hero_column(h, st), Vector2(470, 0)))
+	var hero_col := _hero_column(h, st)
+	var saved := Progression.pending_levels(Game.state)
+	if on_saved.is_valid() and saved > 0:
+		hero_col.add_child(_saved_row(saved, on_saved))
+		hero_col.move_child(hero_col.get_child(-1), 1)
+	cols.add_child(_scroll(hero_col, Vector2(470, 0)))
 	var army := _army_column(focus)
 	var army_scroll := _scroll(army["box"], Vector2(560, 0))
 	cols.add_child(army_scroll)
@@ -127,6 +135,22 @@ static func _hero_column(h: Dictionary, st: Dictionary) -> VBoxContainer:
 			row.add_child(UI.label(COMPANIONS[c], 17, UI.INK, true))
 			col.add_child(row)
 	return col
+
+## The level-ups that wait after the ending: a gold mark, how many, and a
+## button that opens the choice.
+static func _saved_row(count: int, on_saved: Callable) -> PanelContainer:
+	var row := UI.hbox(12)
+	var mark := UI.label("✦", 30, UI.GOLD)
+	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(mark)
+	var what := UI.label("Saved level-up" if count == 1 else "%d saved level-ups" % count, 20, UI.GOLD)
+	what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	what.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(what)
+	row.add_child(UI.button("Choose now", on_saved, 160))
+	var p := UI.panel(row, Color(0.26, 0.2, 0.1, 0.96))
+	p.name = "SavedLevelUp"
+	return p
 
 static func _stat_row(name: String, value: int, text: String) -> HBoxContainer:
 	var row := UI.hbox(10)

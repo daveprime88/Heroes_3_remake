@@ -130,6 +130,43 @@ func test_spell_deaths_wait_for_the_spell() -> void:
 	check(not bs._killed_by_next_spell(2), "a stack the spell missed is not held")
 	_close(bs)
 
+## Previews, prompts, the Quick combat question and the moths' first line only
+## read the rules. A breakwater battle played through the screen with all of
+## them gives the same events as a replay of its saved setup and orders.
+func test_screen_leaves_the_rules_events_unchanged() -> void:
+	game.new_game("guardian", 77)
+	var b: Battle = game.begin_battle("lantern_breakwater")
+	var bs: Control = BattleScreen.new()
+	bs.setup(b, "lantern_breakwater")
+	bs.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	for turn in 12:
+		if b.outcome != "" or not bs._can_act():
+			break
+		for e in b.enemies_of(b.active()):
+			_tap(bs, bs._px(e["pos"]))
+			bs.handle_back()
+		bs._quick()
+		bs.handle_back()
+		bs._refresh_hud()
+		var cmd := {"t": "wait"} if turn % 3 == 0 and not b.waited_this_round.has(b.active_id) else {"t": "defend"}
+		if turn == 4:
+			cmd = {"t": "spell", "spell": "ward", "target": b.active_id}
+		bs._command(cmd)
+		_finish(bs)
+	bs._quick()
+	bs._quick()
+	_finish(bs)
+	check(b.outcome != "", "the battle ends")
+	var again := Battle.replay(game.state["battle"]["setup"], game.state["battle"]["commands"])
+	eq(b.commands, again.commands, "orders")
+	eq(JSON.stringify(b.events), JSON.stringify(again.events), "events of the screen's battle and of the replay")
+	eq(b.log_lines, again.log_lines, "log lines")
+	_close(bs)
+	game.new_game("guardian", 5)
+
 func test_screen_plays_a_battle_to_the_end() -> void:
 	var data := _data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}, {"type": "hillrunner", "count": 4}],
 		[{"type": "fog_wisp", "count": 8}, {"type": "coal_sprite", "count": 4}])

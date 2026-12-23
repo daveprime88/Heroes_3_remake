@@ -856,6 +856,8 @@ func test_hero_card_shows_the_hero_as_pictures_and_numbers() -> void:
 			"mana": "%d / %d" % [int(game.state["hero"]["mana"]), int(s["max_mana"])]}, "%s: four strengths" % cls)
 		var first: Control = ts._scroll.find_child("FirstPick", true, false)
 		check(first != null and _all_text(first).contains("First choice at level 2"), "%s: one quiet card before the first level-up" % cls)
+		check(first != null and not _all_text(first).contains("XP"), "%s: the quiet card leaves the experience to the hero card: %s" % [cls, _all_text(first)])
+		eq(_all_text(ts._scroll).count("XP"), 1, "%s: the page says the experience once" % cls)
 		check(ts._scroll.find_child("Picks", true, false) == null, "%s: no choice cards at level 1" % cls)
 		await _tap_on(card.find_child("Portrait", true, false))
 		check(ts._dialog != null and ts._dialog.get_meta("look", "") == "HeroLook", "%s: a tap on the face opens the closer look" % cls)

@@ -199,8 +199,9 @@ static func words(text: String, px: int, color: Color, min_w := 100) -> Label:
 	return l
 
 ## Before the first level-up: one quiet card with the two kinds of choice,
-## an army upgrade or magic, and the experience still needed.
-static func first_pick_card(state: Dictionary, w: float) -> PanelContainer:
+## an army upgrade or magic. The hero card above it shows the experience
+## still needed.
+static func first_pick_card(_state: Dictionary, w: float) -> PanelContainer:
 	var row := UI.hbox(12)
 	for k in ["attack", "power"]:
 		var pic := UpgradeCard.picture(k, 52)
@@ -214,8 +215,7 @@ static func first_pick_card(state: Dictionary, w: float) -> PanelContainer:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.add_child(words("First choice at level 2", 20, UI.INK, 120))
-	var xp := int(state["hero"]["xp"])
-	col.add_child(words("%d XP to go" % Progression.xp_to_next(xp), 16, UI.DIM, 120))
+	col.add_child(words("An army upgrade or magic.", 16, UI.DIM, 120))
 	row.add_child(col)
 	var card := card_panel(row, w)
 	card.name = "FirstPick"

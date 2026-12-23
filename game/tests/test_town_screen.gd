@@ -2613,9 +2613,14 @@ func test_steward_next_building_shows_its_benefit() -> void:
 					check(row.find_child("Spell_" + sp, true, false) != null, "%s: the picture of %s" % [c[0], sp])
 			_:
 				eq(row.get_node("Value").text, info["value"], "%s: the number" % c[0])
-		if info["kind"] == "unit":
-			row.get_node("Unit").tapped.emit(info["unit"])
-			eq(_look(ts), "UnitLook", "%s: the recruit shows its strengths" % c[0])
+		# The small pictures in the row are not touch targets of their own: a
+		# tap on one opens the building's closer look, as a tap anywhere on
+		# the card does.
+		for i in range(3):
+			await game.get_tree().process_frame
+		var pic: Control = row.get_child(0)
+		await _tap_on(pic)
+		eq(_look(ts), "CloserLook", "%s: a tap on the small picture opens the building" % c[0])
 		_close()
 
 ## At both phones and the desktop, in every state, the steward page stays in

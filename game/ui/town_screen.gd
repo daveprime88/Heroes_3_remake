@@ -529,7 +529,11 @@ func _next_building_card(key: String, tag: String, manual := false) -> PanelCont
 	# What it gives, and the note beside it when both fit on one line.
 	var gives := UI.hbox(14)
 	gives.name = "Gives"
-	gives.add_child(_benefit(key, false, Callable(), Steward.BENEFIT_PX))
+	# Its small pictures are too small to tap on their own, so a tap on them
+	# opens the closer look, where they are large.
+	var benefit := Info.benefit_row(key, false, Steward.BENEFIT_PX)
+	Steward.ignore_mouse(benefit)
+	gives.add_child(benefit)
 	col.add_child(gives)
 	if note != null:
 		note.name = "Note"
@@ -1182,8 +1186,8 @@ func _card_box(key: String, focused: bool, is_next := false) -> StyleBoxFlat:
 
 ## The benefit row. A creature in it shows its strengths when tapped. `back`
 ## runs when the player leaves the creature's look.
-func _benefit(key: String, big := false, back := Callable(), small := 0.0) -> Control:
-	var row := Info.benefit_row(key, big, small)
+func _benefit(key: String, big := false, back := Callable()) -> Control:
+	var row := Info.benefit_row(key, big)
 	var unit := row.get_node_or_null("Unit")
 	if unit != null:
 		unit.tapped.connect(func(t): open_unit(t, -1, back))

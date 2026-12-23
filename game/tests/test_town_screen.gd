@@ -706,7 +706,7 @@ func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	_exact(ts, "Auto-send: Off").pressed.emit()
 	eq(game.state["town"]["auto_send"], true, "Auto-send on")
 	var text := _all_text(ts)
-	check(text.contains("On: they join at each visit and after a lost battle."), text)
+	check(text.contains("On: they join as you pass Saltmere or a post, and after a defeat."), text)
 	game.state["town"]["pool"] = {"quay_guard": 8}
 	var army := int(game.state["army"][0]["count"])
 	_exact(ts, "None").pressed.emit()
@@ -714,8 +714,41 @@ func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	ts.set_picker_count(1)
 	_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
-	check(_all_text(ts).contains("Auto-send takes them on the next visit."), "the note mentions Auto-send")
+	check(_all_text(ts).contains("Auto-send takes them as you pass Saltmere or a post."), "the note mentions Auto-send")
 	_close()
+
+## Auto-send collects troops as the hero passes Saltmere or a signal post, so
+## no line about it asks the player to visit. The steward help says the same.
+## Each line under the send card fits on one line at every landscape size.
+func test_auto_send_lines_say_the_troops_join_on_the_way() -> void:
+	var Steward: Script = load("res://ui/town_steward.gd")
+	eq(Steward.job_text("auto_send", true), "Hester sends spare troops as you pass Saltmere or a signal post, and after a defeat.", "the steward help")
+	for line in [TownScreen.auto_send_text(true), Steward.job_text("auto_send", true)]:
+		check(not line.contains("visit"), "no visit is needed: " + line)
+		check(line.contains("pass Saltmere"), "the line names the walk past Saltmere: " + line)
+	for w in [1600, 1560, 1280]:
+		_fresh(1500)
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "none"
+		game.state["town"]["garrison"] = {"quay_guard": 4}
+		var ts := _screen(true, false, w)
+		ts.show_page("troops")
+		for i in range(2):
+			await game.get_tree().process_frame
+		var note: Label = ts._scroll.find_child("Note", true, false)
+		eq(note.text if note != null else "", TownScreen.auto_send_text(true), "%d: the note says what Auto-send does" % w)
+		if note != null:
+			eq(note.get_line_count(), 1, "%d: '%s' fits one line" % [w, note.text])
+		_hire_button(ts, "quay_guard").pressed.emit()
+		ts.set_picker_count(1)
+		_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
+		for i in range(2):
+			await game.get_tree().process_frame
+		note = ts._scroll.find_child("Note", true, false)
+		eq(note.text if note != null else "", "Auto-send takes them as you pass Saltmere or a post.", "%d: the note after a hire" % w)
+		if note != null:
+			eq(note.get_line_count(), 1, "%d: '%s' fits one line" % [w, note.text])
+		_close()
 
 ## When Keep in town holds every hired troop, the send card comes first. Its
 ## line names Keep in town as the reason the send button is off, the share's

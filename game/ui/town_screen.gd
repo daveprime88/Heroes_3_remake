@@ -1864,7 +1864,7 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 		return "Keep in town holds them here."
 	if not _last_hire.is_empty():
 		if town.get("auto_send", false):
-			return "Auto-send takes them on the next visit."
+			return "Auto-send takes them as you pass Saltmere or a post."
 		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
 	return auto_send_text(town.get("auto_send", false))
 
@@ -1874,7 +1874,7 @@ static func _cap_first(s: String) -> String:
 ## What Auto-send does, for the setting it has now.
 static func auto_send_text(on: bool) -> String:
 	if on:
-		return "On: they join at each visit and after a lost battle."
+		return "On: they join as you pass Saltmere or a post, and after a defeat."
 	return "Off: troops wait here until you send them."
 
 ## Who joins the army if the player sends troops now, who stays, and the

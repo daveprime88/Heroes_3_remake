@@ -1438,7 +1438,13 @@ func _fill_hero(v: VBoxContainer) -> void:
 	var hint := _text(HeroCards.FREE_HINT if free else HeroCards.HINT, 16, UI.GOLD if free else UI.DIM)
 	hint.name = "Hint"
 	v.add_child(hint)
-	v.add_child(_caption("Spells"))
+	var head := UI.hbox(10)
+	var cap := _caption("Spells")
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(cap)
+	head.add_child(UI.button("Spellbook", _open_spellbook, 150))
+	v.add_child(head)
 	v.add_child(_spell_row())
 	v.add_child(_caption("Level-up choices · swaps are free"))
 	var picks: Array = h["picks"]
@@ -1540,8 +1546,8 @@ func _companion_row(comps: Array) -> Control:
 	return flow
 
 ## The hero's spells as pictures with their names and mana costs. A tap on
-## one opens the spellbook at that spell. The Spellbook button opens it as
-## it is, with the spells she can still learn.
+## one opens the spellbook at that spell. The Spellbook button above the row
+## opens it as it is, with the spells she can still learn.
 func _spell_row() -> Control:
 	var flow := HFlowContainer.new()
 	flow.name = "Spells"
@@ -1560,9 +1566,6 @@ func _spell_row() -> Control:
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cell.add_child(n)
 		flow.add_child(cell)
-	var book := UI.button("Spellbook", _open_spellbook, 150)
-	book.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	flow.add_child(book)
 	return flow
 
 ## A level-up choice: its picture with the level, its name, what it gives as

@@ -887,6 +887,42 @@ func test_the_unit_look_shows_a_large_picture() -> void:
 			check(pic.get_parent().get_child(1).find_child("Stats", true, false) != null, "%d: the strengths beside the picture" % w)
 		_close()
 
+## After Hire all, the send card takes the place of the hire card, so the
+## second tap of a double tap lands on a picture of the hero's army. That tap
+## opens nothing, and Keep in town ignores a tap that soon too. After the
+## short wait the same picture opens its look.
+func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("troops")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var hire := _exact(ts, "Hire all · 480")
+		var at := hire.get_global_rect().get_center()
+		hire.pressed.emit()
+		for i in range(3):
+			await game.get_tree().process_frame
+		var under: Control = null
+		for tile in _tiles(ts._scroll.find_child("Army", true, false)):
+			if tile.get_global_rect().has_point(at):
+				under = tile
+		check(under != null, "%d: a picture of the army lies under the finger" % w)
+		_push(at, true)
+		_push(at, false)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "none", "%d: the second tap opens nothing" % w)
+		_exact(ts, "Half").pressed.emit()
+		eq(game.state["town"]["keep"], "none", "%d: Keep in town ignores a tap that soon" % w)
+		await game.get_tree().create_timer(0.7).timeout
+		_push(at, true)
+		_push(at, false)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "UnitLook", "%d: after the wait the picture opens its look" % w)
+		_close()
+
 ## The first enabled Build button inside the visible part of the list.
 func _build_button_in_view(ts: Control) -> Button:
 	var view: Rect2 = ts._scroll.get_global_rect()

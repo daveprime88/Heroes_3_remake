@@ -1099,12 +1099,13 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if look != "locked":
 		pic.ribbon = "%d ready" % waiting
-	pic.tapped.connect(func(k): open_unit(k))
+	var look_closer := _troops_tap(func(): open_unit(t))
+	pic.tapped.connect(func(_k): look_closer.call())
 	col.add_child(pic)
 	var n := UI.label(info["name"], 20, UI.GOLD if look in ["ready", "reserve"] else UI.INK)
 	UI.make_wrapping(n, 100)
 	n.name = "Name"
-	_tappable(n, func(): open_unit(t))
+	_tappable(n, look_closer)
 	col.add_child(n)
 	col.add_child(_troop_facts(t, town))
 	col.add_child(_text(TroopsInfo.line(t), 16, UI.DIM, 100))
@@ -1130,7 +1131,7 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	card.set_meta("troop", t)
 	if dw != "":
 		card.set_meta("building", dw)
-		_tappable(card, func(): _set_focus(dw))
+		_tappable(card, _troops_tap(func(): _set_focus(dw)))
 	return card
 
 ## "Needs" with the dwelling's small picture and name, as tall as a button.
@@ -1141,12 +1142,13 @@ func _troops_needs_chip(dw: String) -> Control:
 	row.custom_minimum_size.y = UI.TOUCH
 	var pic := Info.picture(dw, "plain", 54, 36)
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pic.tapped.connect(func(_k): open_building(dw))
+	var open := _troops_tap(func(): open_building(dw))
+	pic.tapped.connect(func(_k): open.call())
 	row.add_child(pic)
 	var l := _text("Needs %s" % Town.BUILDINGS[dw]["name"], 16, UI.INK, 90)
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)
-	_tappable(row, func(): open_building(dw))
+	_tappable(row, open)
 	return row
 
 ## The price of one and the recruits each week, as icons with numbers.
@@ -1160,13 +1162,22 @@ func _troop_facts(t: String, town: Dictionary) -> Control:
 	facts.add_child(_icon_fact("growth", "+%d a week" % g, UI.GREEN if g > 0 else UI.DIM))
 	return facts
 
+## True just after a hire or a send. The list was built again under the
+## finger, so a tap now is the second tap of a double tap and does nothing.
+func _troops_soon() -> bool:
+	return Time.get_ticks_msec() - _troops_at < BUILD_REPEAT_MS
+
+## Runs `cb` for a tap on the troops list, unless the tap comes just after a
+## hire or a send.
+func _troops_tap(cb: Callable) -> Callable:
+	return func():
+		if not _troops_soon():
+			cb.call()
+
 ## A button with a coin after its price, such as "Hire 8 · 480". It ignores
 ## a tap that comes just after a hire or a send.
 func _troops_button(text: String, cb: Callable) -> Button:
-	var b := UI.button(text, func():
-		if Time.get_ticks_msec() - _troops_at < BUILD_REPEAT_MS:
-			return
-		cb.call())
+	var b := UI.button(text, _troops_tap(cb))
 	b.icon = TownIcon.coin_texture(24)
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1276,7 +1287,8 @@ func _troops_tiles(counts: Dictionary, px: float, badges := {}) -> HFlowContaine
 			tile.band_text = "new"
 		if badges.has(t):
 			tile.badge = "+%d" % int(badges[t])
-		tile.tapped.connect(func(k): open_unit(k, n if n > 0 else -1))
+		var look_closer := _troops_tap(func(): open_unit(t, n if n > 0 else -1))
+		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	return flow
 
@@ -1347,7 +1359,8 @@ func _troops_army_row(moved: Dictionary) -> Control:
 		if moved.has(t) and not shown.has(t):
 			tile.badge = "+%d" % int(moved[t])
 		shown[t] = true
-		tile.tapped.connect(func(_k): open_unit(t, n))
+		var look_closer := _troops_tap(func(): open_unit(t, n))
+		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	for t in moved:
 		if shown.has(t):
@@ -1355,7 +1368,8 @@ func _troops_army_row(moved: Dictionary) -> Control:
 		var tile := UnitTile.new(t, 0, 64)
 		tile.band_text = "new"
 		tile.badge = "+%d" % int(moved[t])
-		tile.tapped.connect(func(k): open_unit(k))
+		var look_closer := _troops_tap(func(): open_unit(t))
+		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	if flow.get_child_count() == 0:
 		box.add_child(_text("Nobody", 17, UI.DIM))
@@ -1376,7 +1390,7 @@ func _troops_keep_row(town: Dictionary) -> Control:
 	chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for k in KEEP_NAMES:
 		var key: String = k
-		var b := UI.button(KEEP_NAMES[k], func(): _troops_change("keep", key))
+		var b := UI.button(KEEP_NAMES[k], _troops_tap(func(): _troops_change("keep", key)))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 18)
 		_select(b, town["keep"] == key)
@@ -1387,7 +1401,7 @@ func _troops_keep_row(town: Dictionary) -> Control:
 ## The Auto-send switch. It shares its setting with the steward page.
 func _troops_auto_switch() -> Button:
 	var on: bool = Game.state["town"].get("auto_send", false)
-	var b := UI.button("Auto-send: %s" % ("On" if on else "Off"), func(): _troops_change("auto_send", not on), 174)
+	var b := UI.button("Auto-send: %s" % ("On" if on else "Off"), _troops_tap(func(): _troops_change("auto_send", not on)), 174)
 	b.add_theme_font_size_override("font_size", 18)
 	_select(b, on)
 	return b
@@ -1449,10 +1463,7 @@ func _send_preview() -> Dictionary:
 ## Send troops to the hero. It waits a moment when it appears just after a
 ## hire, so the second tap of a double tap cannot send.
 func _troops_send_button(moved: Dictionary) -> Button:
-	var b := UI.button("Send troops to the hero", func():
-		if Time.get_ticks_msec() - _troops_at < BUILD_REPEAT_MS:
-			return
-		call_troops())
+	var b := UI.button("Send troops to the hero", _troops_tap(call_troops))
 	b.name = "Send"
 	b.disabled = moved.is_empty() or not (at_town or at_post)
 	var left := BUILD_REPEAT_MS - (Time.get_ticks_msec() - _troops_at)

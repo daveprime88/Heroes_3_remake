@@ -13,12 +13,12 @@ at the turns. Orchestra: flute, oboe, clarinet, bassoon; horns; timpani,
 suspended cymbal, triangle, glockenspiel, harp; first and second violins,
 violas, cellos and basses, arco, pizzicato and tremolo.
 
-Bars 1-4    Walking pulse: pizzicato bass, harp, bassoon, a soft viola fifth.
-Bars 5-12   Quiet statement: the road tune on clarinet over pizzicato and
-            soft strings, the flute echoing the flutter.
-Bars 13-20  The tune passes to the first violins, with a new cello
-            counter-line and the second violins and violas filling in.
-Bars 21-28  Fog: E minor, oboe over tremolo strings and a horn counter-line.
+Bars 1-4    The second violins rise over two cello pulses per bar.
+Bars 5-12   The first violins play the road tune. The clarinet joins the
+            second phrase and the flute echoes the flutter.
+Bars 13-20  The cellos answer the first violins. The second violins and
+            violas sustain the chords.
+Bars 21-28  The violas play the E minor fog tune an octave below the oboe.
             The flute doubles the oboe as the fog lifts, and a soft timpani
             roll and cymbal swell lead into bar 29.
 Bars 29-36  The fullest part: the tune on violins and clarinet, flute
@@ -85,15 +85,15 @@ def build() -> Piece:
     beat = lambda bar: (bar - 1) * B  # noqa: E731
 
     # --- Woodwinds ---------------------------------------------------------
-    clar = clarinet(dyn=[(0, .46), (beat(12) + 2, .46), (beat(13), .3), (beat(29), .4), (beat(37), .35),
+    clar = clarinet(dyn=[(beat(9), .27), (beat(12), .3), (beat(29), .32), (beat(37), .29),
                          (beat(45), .32), (beat(49), .28)])
-    clar.add(at(ROAD_1, 5, B))
+    clar.add(at(bars(ROAD_1, 5, 8), 9, B, vel=65))
     # Bars 29-36: the clarinet doubles the violins' tune, for a warmer unison.
     clar.add(at(ROAD_1, 29, B, vel=60))
     clar.add(at("G4:1 D5:.5 E5:1.5 | D5:.5 C#5:.5 D5:.5 B4:1.5 | r:3 | r:3", 45, B, vel=65))
 
-    flt = flute(dyn=[(0, .35), (beat(25), .32), (beat(28), .4), (beat(29), .35), (beat(37), .38),
-                     (beat(41), .36), (beat(44), .32)])
+    flt = flute(lp=7000, dyn=[(0, .3), (beat(25), .25), (beat(28), .3), (beat(29), .27), (beat(37), .28),
+                              (beat(41), .26), (beat(44), .22)])
     # Echoes of the flutter at the ends of the phrases.
     flt.add(at("r:1.5 D6:.25 C#6:.25 D6:.25 B5:.75", 8, B, vel=70))
     flt.add(at("r:1.5 A5:.25 G#5:.25 A5:.25 F#5:.75", 12, B, vel=70))
@@ -106,12 +106,12 @@ def build() -> Piece:
                "D6:1.5 B5:1.5 | C6:1.5 B5:1.5", 29, B))
     flt.add(at(ROAD_2, 37, B, transpose=12, vel=55))
 
-    ob = oboe(dyn=[(beat(21), .42), (beat(25), .5), (beat(27), .48), (beat(29), .38), (beat(37), .4)])
+    ob = oboe(dyn=[(beat(21), .32), (beat(25), .37), (beat(27), .34), (beat(29), .28), (beat(37), .29)])
     ob.add(at(FOG, 21, B))
     # Bars 37-40: the oboe joins the first violins for half a phrase.
     ob.add(at(bars(ROAD_2, 1, 4), 37, B, vel=55))
 
-    bsn = bassoon(dyn=[(0, .35), (beat(29), .42), (beat(41), .36)])
+    bsn = bassoon(dyn=[(0, .25), (beat(29), .34), (beat(41), .36)])
     bsn.add(at("G2:3 | A2:3 | G2:3 | A2:3", 1, B, vel=70))
     bsn.add(walking_bass(a2, pitch("G2"), pitch("D3") + 5))
     bsn.add(at("G2:3 | A2:3 | C3:3 | D3:3", 45, B, vel=70))
@@ -127,29 +127,46 @@ def build() -> Piece:
     hn.add(at("B3+E4:3 | C4+A4:1.5 C4+F#4:1.5", 47, B, vel=45))
 
     # --- Strings -----------------------------------------------------------
-    pz = pizz(dyn=[(0, .45), (beat(5), .5), (beat(13), .42), (beat(21), .3), (beat(29), .48), (beat(45), .45)])
+    pz = pizz(gain_db=14, dyn=[(0, .45), (beat(5), .5), (beat(13), .42), (beat(21), .3),
+                               (beat(29), .48), (beat(45), .45)])
     pz.add(walking_bass(intro + a1, pitch("E2"), pitch("D3") + 5))
     pz.add(walking_bass(a2 + outro, pitch("E2"), pitch("D3") + 5))
 
-    vln = violins(dyn=[(beat(13), .42), (beat(17), .48), (beat(20), .42), (beat(29), .48), (beat(33), .54),
+    vln = violins(lp=6500, swell=.14,
+                  dyn=[(beat(5), .4), (beat(7), .46), (beat(8), .38), (beat(10), .48), (beat(12), .38),
+                       (beat(13), .44), (beat(17), .5), (beat(20), .38), (beat(29), .5), (beat(33), .56),
                        (beat(37), .58), (beat(41), .52), (beat(44), .42), (beat(45), .3)])
+    vln.add(at(ROAD_1, 5, B))
     vln.add(at(ROAD_2, 13, B))
     vln.add(at(ROAD_1, 29, B)).add(at(ROAD_2, 37, B))
 
-    vln2 = violins2(dyn=[(0, .22), (beat(13), .28), (beat(17), .34), (beat(21), .24),
+    vln2 = violins2(lp=5500,
+                    dyn=[(0, .35), (beat(3), .4), (beat(5), .24), (beat(13), .28), (beat(17), .34), (beat(21), .24),
                          (beat(29), .38), (beat(37), .42), (beat(41), .36), (beat(45), .24)])
+    vln2.add(at("B4:1.5 D5:1.5 | C#5:3 | B4:1.5 D5:1.5 | E5:1.5 C#5:1.5", 1, B))
+    vln2.add(at("D4:1.5 E4:1.5 | E4:1.5 D4:1.5 | E4:3 | F#4:3 | D4:1.5 E4:1.5 | "
+                "E4:1.5 D4:1.5 | F#4:1.5 G4:1.5 | F#4:1.5 D4:1.5", 5, B))
     vln2.add(pad(r2, pitch("D4"), pitch("B4"), 2))
     vln2.add(pad(a2, pitch("D4"), pitch("B4"), 2))
 
-    vla = violas(dyn=[(0, .24), (beat(5), .26), (beat(13), .3), (beat(21), .3), (beat(29), .34),
-                      (beat(37), .38), (beat(41), .32), (beat(45), .26)])
+    vla = violas(lp=5500, dyn=[(0, .32), (beat(5), .28), (beat(13), .3), (beat(21), .4),
+                               (beat(25), .47), (beat(28), .38), (beat(29), .34),
+                               (beat(37), .38), (beat(41), .32), (beat(45), .26)])
     vla.add(at("G3+D4:3 | A3+E4:3 | G3+D4:3 | A3+E4:3", 1, B, vel=60))
-    vla.add(pad(r1, pitch("B3"), pitch("G4"), 2))
+    vla.add(at("B3:1.5 C4:1.5 | C#4:1.5 B3:1.5 | C4:3 | A3:3 | B3:1.5 C4:1.5 | "
+               "C#4:1.5 B3:1.5 | D4:1.5 B3:1.5 | C4:1.5 B3:1.5", 5, B))
     vla.add(pad(r2, pitch("G3"), pitch("D4"), 1))
+    vla.add(at(FOG, 21, B, transpose=-12))
+    vla.add(at(ROAD_1, 29, B, transpose=-12))
     vla.add(pad(s2 + outro, pitch("G3"), pitch("D4"), 2))
 
-    vc = cellos(dyn=[(beat(13), .26), (beat(17), .28), (beat(20), .26), (beat(21), .35), (beat(29), .38),
+    vc = cellos(dyn=[(0, .36), (beat(4), .31), (beat(5), .34), (beat(9), .38), (beat(13), .38),
+                     (beat(17), .42), (beat(20), .32), (beat(21), .28), (beat(29), .35),
                      (beat(41), .36), (beat(45), .3)])
+    # The cellos mark both pulses while the plucked bass returns to G each bar.
+    vc.add(at("G3:1 D3:.5 B2:1.5 | A2:1 E3:.5 A3:1.5 | G3:1 D3:.5 B2:1.5 | A2:1 E3:.5 A3:1.5", 1, B))
+    vc.add(at("G3:1.5 E3:1.5 | A3:1.5 G3:1.5 | E3:1.5 A2:1.5 | D3:1.5 F#3:1.5 | "
+              "G3:1.5 E3:1.5 | A3:1.5 G3:1.5 | B2:1.5 E3:1.5 | D3:1.5 G3:1.5", 5, B))
     vc.add(at(CELLO_COUNTER, 13, B))
     vc.add(pad(fog, pitch("E3"), pitch("B3"), 1))
     vc.add(at("G3:1.5 C4:1.5 | A3:1.5 B3:1.5 | C4:1.5 A3:1.5 | D4:1.5 F#3:1.5 | G3:1.5 E3:1.5 | "
@@ -163,14 +180,14 @@ def build() -> Piece:
     trem.add(pad(fog, pitch("G4"), pitch("E5"), 3))
 
     # --- Harp and percussion -----------------------------------------------
-    hp = harp(dyn=[(0, .45), (beat(21), .4), (beat(29), .5), (beat(45), .45)])
+    hp = harp(gain_db=5, dyn=[(0, .32), (beat(21), .28), (beat(29), .38), (beat(45), .32)])
     hp.add(arpeggio(intro + a1, [0, 2, 4, 5, 4, 2], 0.5, pitch("G2"), pitch("D5")))
     hp.add(arpeggio(fog, [0, 2, 4, 5], 0.75, pitch("E2"), pitch("E5")))
     # D F# A: the Dsus4 and D under the sweep, and the D that resolves to G.
     hp.add(gliss(beat(28) + 1.5, 1.5, pitch("D3"), pitch("D6"), {2, 6, 9}))
     hp.add(arpeggio(a2 + outro, [0, 2, 4, 5, 4, 2], 0.5, pitch("G2"), pitch("D5")))
 
-    gl = glock(dyn=[(0, .4)])
+    gl = glock(gain_db=10, dyn=[(0, .3)])
     for bar in (30, 34, 42):
         gl.add(at("r:1.5 D6:.25 C#6:.25 D6:.25 B5:.75", bar, B))
     gl.add(at("r:1.5 B5:1.5", 24, B, vel=60))
@@ -188,5 +205,5 @@ def build() -> Piece:
         kt.add([Note(beat(bar) + 1.5, 1.0, 81, v=45)])
 
     parts = [clar, flt, ob, bsn, hn, pz, vln, vln2, vla, vc, cb, trem, hp, gl, tp, kt]
-    return Piece("map", bpm=99, beats=48 * B, parts=orchestra(parts), rt60=2.2, wet=0.3, lufs=-18.5,
+    return Piece("map", bpm=99, beats=48 * B, parts=orchestra(parts), rt60=2.4, wet=0.32, lufs=-18.5,
                  chords=allc, tempo=breathe(99, B, [4, 20, 28, 44, 48], 0.05, span=1.5))

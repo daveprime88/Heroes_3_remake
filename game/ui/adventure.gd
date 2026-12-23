@@ -402,12 +402,7 @@ func _build_sidebar() -> void:
 			_town_dot.offset_top = 4
 			_town_dot.offset_bottom = 22
 			_town_dot.visible = false
-			_town_dot.draw.connect(func():
-				var c := _town_dot.size / 2.0
-				_town_dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
-				_town_dot.draw_circle(c, 7.5, FRAME_DARK, true, -1.0, true)
-				_town_dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
-				_town_dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
+			_town_dot.draw.connect(_draw_town_dot)
 			b.add_child(_town_dot)
 	_end_day_btn = UI.button("End day", _end_day)
 	_end_day_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -665,7 +660,7 @@ func _refresh() -> void:
 	_refresh_companions()
 	_end_day_btn.text = "Rest anyway" if _end_day_armed else "End day"
 	_update_action()
-	_town_dot.visible = Game.town_can_spend()
+	_show_town_dot()
 	_tracker.queue_redraw()
 	minimap.queue_redraw()
 	_route_marks.queue_redraw()
@@ -680,6 +675,26 @@ func _refresh_companions() -> void:
 		for c in comps:
 			_comp_faces.add_child(UI.portrait(c, 34))
 		_ignore_mouse(_hero_card)
+
+## The Town button's mark: a gold dot while Saltmere can buy something and
+## keep its whole reserve, a gold ring while every purchase would spend part
+## of the reserve, and nothing while it can buy nothing.
+func _show_town_dot() -> void:
+	var kind := Game.town_spend()
+	_town_dot.visible = kind != ""
+	if _town_dot.get_meta("kind", "") != kind:
+		_town_dot.set_meta("kind", kind)
+		_town_dot.queue_redraw()
+
+func _draw_town_dot() -> void:
+	var c := _town_dot.size / 2.0
+	_town_dot.draw_circle(c + Vector2(0.5, 1.5), 7.5, Color(0, 0, 0, 0.5), true, -1.0, true)
+	_town_dot.draw_circle(c, 7.5, FRAME_DARK, true, -1.0, true)
+	if _town_dot.get_meta("kind", "") == "reserve":
+		_town_dot.draw_arc(c, 5.0, 0, TAU, 24, UI.GOLD, 2.2, true)
+		return
+	_town_dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
+	_town_dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true)
 
 static func _thousands(n: int) -> String:
 	var s := str(absi(n))

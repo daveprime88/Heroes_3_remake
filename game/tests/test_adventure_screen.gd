@@ -1743,6 +1743,30 @@ func test_town_dot_shows_when_the_town_can_spend() -> void:
 	var r: Rect2 = adv._town_dot.get_global_rect()
 	check(adv._town_btn.get_global_rect().encloses(r), "the dot sits on the Town button")
 
+## The Town button's mark has three states. A full gold dot shows while a
+## building or a waiting troop costs no more than the gold above the reserve.
+## A gold ring shows while every such purchase would spend part of the
+## reserve. Nothing shows while the treasury pays for none.
+func test_town_dot_is_a_ring_when_every_purchase_uses_the_reserve() -> void:
+	await _make("guardian", World.START)
+	var town: Dictionary = game.state["town"]
+	var cheapest := 1 << 30
+	for k in Town.BUILDINGS:
+		if Town.can_build(town, k):
+			cheapest = mini(cheapest, int(Town.BUILDINGS[k]["cost"]))
+	for t in town["pool"]:
+		if int(town["pool"][t]) > 0:
+			cheapest = mini(cheapest, int(Creatures.t(t)["cost"]))
+	var reserve := int(town["reserve"])
+	check(reserve > 0, "a new game keeps a reserve")
+	for st in [[reserve + cheapest, "spare"], [reserve + cheapest - 1, "reserve"], [cheapest, "reserve"], [cheapest - 1, ""]]:
+		game.state["gold"] = st[0]
+		game.changed.emit()
+		eq(game.town_spend(), st[1], "%d gold" % st[0])
+		eq(adv._town_dot.visible, st[1] != "", "%d gold: the mark shows" % st[0])
+		eq(adv._town_dot.get_meta("kind", ""), st[1], "%d gold: the mark's kind" % st[0])
+		eq(game.town_can_spend(), st[1] != "", "%d gold: the town hint's test" % st[0])
+
 # --- Gold to the counter ---------------------------------------------------------------
 
 func _gold_shown() -> int:

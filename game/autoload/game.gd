@@ -475,15 +475,29 @@ func mark_hint(key: String) -> void:
 ## True if Saltmere can pay for a building, or for one troop waiting to be hired.
 ## A purchase in town may spend the reserve, so the whole treasury counts.
 func town_can_spend() -> bool:
+	return town_spend() != ""
+
+## What Saltmere can buy now: "spare" if a building or one waiting troop costs
+## no more than the gold above the reserve, "reserve" if every such purchase
+## would spend part of the reserve, and "" if the treasury pays for none.
+func town_spend() -> String:
 	var town: Dictionary = state["town"]
 	var gold := int(state["gold"])
+	var spare := Town.spendable(state)
+	var costs: Array[int] = []
 	for k in Town.BUILDINGS:
-		if Town.can_build(town, k) and int(Town.BUILDINGS[k]["cost"]) <= gold:
-			return true
+		if Town.can_build(town, k):
+			costs.append(int(Town.BUILDINGS[k]["cost"]))
 	for t in town["pool"]:
-		if int(town["pool"][t]) > 0 and int(Creatures.t(t)["cost"]) <= gold:
-			return true
-	return false
+		if int(town["pool"][t]) > 0:
+			costs.append(int(Creatures.t(t)["cost"]))
+	var kind := ""
+	for cost in costs:
+		if cost <= spare:
+			return "spare"
+		if cost <= gold:
+			kind = "reserve"
+	return kind
 
 ## True if the hero cannot pay for a step onto any open tile next to them.
 ## A hero with no open tile around them is not out of moves.

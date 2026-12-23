@@ -219,7 +219,7 @@ static func figure_box(f: Dictionary) -> Control:
 	var box := UI.vbox(0)
 	box.name = "Figure"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var big := UI.heading(figure_text(f), 28)
+	var big := UpgradeCard.figure_label(figure_text(f), 32)
 	big.autowrap_mode = TextServer.AUTOWRAP_OFF
 	big.name = "Value"
 	box.add_child(big)

@@ -923,6 +923,41 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 	eq(star.find_child("Value", true, false).text, str(Creatures.spell_amount("starfall", int(game.stats()["power"]))), "the Starfall figure")
 	_close()
 
+## The large figures on the Hero page and on the level-up card use one
+## typeface with lining figures, in which a one has a flag and never reads as
+## a capital I. The display typeface draws a one like an I, so no figure uses
+## it.
+func test_large_figures_use_a_typeface_with_a_clear_one() -> void:
+	var Card: Script = load("res://ui/upgrade_card.gd")
+	var font: FontVariation = Card.figure_font()
+	var ts := TextServerManager.get_primary_interface()
+	eq(font.base_font, UI.STORY, "the story typeface")
+	eq(int(font.opentype_features.get(ts.name_to_tag("lnum"), 0)), 1, "lining figures")
+	_thea_high()
+	var screen := _screen()
+	screen.show_page("hero")
+	var shown := 0
+	for fig in screen._scroll.find_children("Figure", "Control", true, false):
+		var value: Label = fig.find_child("Value", true, false)
+		eq(value.get_theme_font("font"), font, "the Hero page figure '%s'" % value.text)
+		shown += 1
+	check(shown >= 7, "%d figures on the Hero page" % shown)
+	_close()
+	_fresh()
+	var card: Control = Card.build(game.state, "archery", func(): pass)
+	var big: Label = card.find_child("Figure", true, false)
+	eq(big.text, "0 → 1", "the Archery figure")
+	eq(big.get_theme_font("font"), font, "the level-up card figure")
+	card.free()
+	# "+1 Attack": the number in the figure typeface, the word in the display one.
+	card = Card.build(game.state, "attack", func(): pass)
+	var title: Control = card.find_child("Title", true, false)
+	check(title != null, "the heading has its number apart")
+	if title != null:
+		eq([title.get_child(0).text, title.get_child(1).text], ["+1", "Attack"], "the heading's parts")
+		eq(title.get_child(0).get_theme_font("font"), font, "the heading's number")
+	card.free()
+
 ## Swap asks first: it opens both choices and changes nothing. The swap
 ## button waits a moment after the look opens, so the second tap of a double
 ## tap does nothing. Keep and Back close the look and change nothing.

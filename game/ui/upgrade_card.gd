@@ -23,6 +23,44 @@ const SPELL_EFFECTS := {"haste": "speed", "ward": "less damage"}
 const HASTE_SPEED := 3
 const EFFECT_ROUNDS := 2
 
+static var _figures: Font
+
+## The typeface of the large figures on a level-up card and on the town's
+## Hero page: the story typeface, bold, with lining figures. In it a one has a
+## flag and a foot, so "0 → 1" and "11" never read as a capital I.
+static func figure_font() -> Font:
+	if _figures == null:
+		var ts := TextServerManager.get_primary_interface()
+		var f := FontVariation.new()
+		f.base_font = UI.STORY
+		f.variation_opentype = {ts.name_to_tag("wght"): 700}
+		f.opentype_features = {ts.name_to_tag("lnum"): 1}
+		_figures = f
+	return _figures
+
+## A large gold figure such as "2 → 3", in `figure_font`.
+static func figure_label(text: String, px: int) -> Label:
+	var l := UI.heading(text, px)
+	l.add_theme_font_override("font", figure_font())
+	return l
+
+## The card's heading, such as "Archery" or "+1 Attack". A number at its start
+## is in `figure_font`, so "+1" never reads as "+I". The rest keeps the
+## display typeface.
+static func title(text: String, px: int) -> Control:
+	var cut := text.find(" ")
+	if cut <= 0 or not text.substr(0, cut).trim_prefix("+").is_valid_int():
+		return UI.heading(text, px)
+	var row := UI.hbox(6)
+	row.name = "Title"
+	var n := figure_label(text.substr(0, cut), px + 2)
+	n.size_flags_vertical = Control.SIZE_SHRINK_END
+	row.add_child(n)
+	var rest := UI.heading(text.substr(cut + 1), px)
+	rest.size_flags_vertical = Control.SIZE_SHRINK_END
+	row.add_child(rest)
+	return row
+
 ## The picture for upgrade `key`, `px` tall, or null for an unknown key.
 static func picture(key: String, px: float) -> Control:
 	if key.begins_with("spell:"):
@@ -97,7 +135,7 @@ static func build(state: Dictionary, key: String, on_choose: Callable, button_te
 	var card := UI.vbox(8)
 	card.custom_minimum_size = Vector2(380, 0)
 	card.add_child(UI.label(Progression.lane_label(key), 17, UI.BLUE))
-	card.add_child(UI.heading(up["name"], 24))
+	card.add_child(title(up["name"], 24))
 	var row := UI.hbox(16)
 	row.custom_minimum_size.y = 92
 	var art := picture(key, 84)
@@ -108,7 +146,7 @@ static func build(state: Dictionary, key: String, on_choose: Callable, button_te
 	var f := figure(state, key)
 	var nums := UI.vbox(0)
 	nums.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var big := UI.heading(f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], 44)
+	var big := figure_label(f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], 48)
 	big.name = "Figure"
 	nums.add_child(big)
 	nums.add_child(UI.label(f["unit"], 18, UI.DIM))

@@ -215,6 +215,11 @@ func _run() -> void:
 		print("town shots done")
 		Sound.release_and_quit()
 		return
+	if only == "digits":
+		await _digits_shot()
+		print("town shots done")
+		Sound.release_and_quit()
+		return
 
 	await _open(false, false, _start)
 	await shot("01_start_steward", 2.0)
@@ -303,6 +308,26 @@ func _run() -> void:
 	await _troops_shots()
 	print("town shots done")
 	Sound.release_and_quit()
+
+## Level-up cards as the level-up panel shows them, so a reviewer can read
+## every digit of the figure typeface: Archery "0 → 1", Knowledge "10 → 20",
+## and a third card whose figure is set to the ten digits.
+func _digits_shot() -> void:
+	const Card := preload("res://ui/upgrade_card.gd")
+	game.new_game("guardian", 1234)
+	game.state["pending_story"] = ""
+	var row := UI.hbox(16)
+	row.add_child(Card.build(game.state, "archery", func(): pass))
+	row.add_child(Card.build(game.state, "knowledge", func(): pass))
+	var all := Card.build(game.state, "attack", func(): pass)
+	all.find_child("Figure", true, false).text = "0 1 2 3 4 5 6 7 8 9"
+	row.add_child(all)
+	var c := CenterContainer.new()
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	c.add_child(row)
+	holder.add_child(c)
+	await shot("digits", 1.0)
+	c.queue_free()
 
 ## The steward page in the states a player meets: day one with enough gold
 ## and with little, each job on, a busy town and a finished one. The help

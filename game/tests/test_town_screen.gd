@@ -2590,6 +2590,34 @@ func test_auto_send_has_its_own_icon() -> void:
 	check("send" in kinds.call(ts._dialog) and not "speed" in kinds.call(ts._dialog), "the help panel")
 	_close()
 
+## Knowledge has its own icon, an open book, on the hero's closer look and on
+## the level-up card. Mana keeps the water drop.
+func test_knowledge_has_its_own_icon() -> void:
+	var TownIconScript: Script = load("res://ui/town_icon.gd")
+	var UpgradeCardScript: Script = load("res://ui/upgrade_card.gd")
+	check("book" in TownIconScript.KINDS, "the book is a town icon")
+	var art: Control = UpgradeCardScript.picture("knowledge", 40)
+	check(art.get_script() == TownIconScript and art.kind == "book", "the level-up card draws a book")
+	art.free()
+	_thea_high()
+	var ts := _screen()
+	ts.show_page("hero")
+	var pick: Control = ts._scroll.find_child("Pick_2", true, false).find_child("PickPicture", true, false)
+	eq(pick.key, "knowledge", "the third choice is Knowledge")
+	var pick_art: Control = pick.find_child("Art", true, false)
+	check(pick_art.get_script() == TownIconScript and pick_art.kind == "book", "the choice card draws a book")
+	ts.open_hero()
+	var icons := {}
+	for cell in ts._dialog.find_children("*", "HBoxContainer", true, false):
+		if cell.has_meta("stat"):
+			for n in cell.find_children("*", "Control", true, false):
+				if n.get("kind") != null:
+					icons[cell.get_meta("stat")] = n.kind
+					break
+	eq(icons.get("knowledge", ""), "book", "Knowledge in the look")
+	eq(icons.get("mana", ""), "mana", "Mana in the look")
+	_close()
+
 ## The building list has no half-empty rows and stays about as short as the
 ## list in version 0.3.1. The building that the plan suggests is the first
 ## card, in view with its Build button when the page opens, and it is marked

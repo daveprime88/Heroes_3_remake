@@ -20,7 +20,7 @@ const STATS := {
 	"attack": {"icon": "attack", "word": "Attack", "text": "Each point: every stack deals about 5% more damage."},
 	"defense": {"icon": "defence", "word": "Defence", "text": "Each point: every stack takes about 3% less damage."},
 	"power": {"icon": "power", "word": "Power", "text": "Makes Ember Bolt, Mend and Starfall stronger."},
-	"knowledge": {"icon": "mana", "word": "Knowledge", "text": "10 mana for each point."},
+	"knowledge": {"icon": "book", "word": "Knowledge", "text": "10 mana for each point."},
 	"mana": {"icon": "mana", "word": "Mana", "text": "Spells cost mana. Half of it returns each morning."},
 	"morale": {"icon": "morale", "word": "Morale", "text": "Each point: 8% chance that a stack acts twice."},
 	"luck": {"icon": "luck", "word": "Luck", "text": "Each point: 8% chance that an attack deals double damage."},

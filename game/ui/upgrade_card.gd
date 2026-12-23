@@ -10,7 +10,7 @@ const SpellPicture := preload("res://ui/spell_picture.gd")
 const ICONS := {
 	"attack": ["town", "attack"], "defense": ["town", "defence"],
 	"leadership": ["town", "morale"], "archery": ["town", "shots"],
-	"power": ["reward", "power"], "knowledge": ["reward", "mana"],
+	"power": ["reward", "power"], "knowledge": ["town", "book"],
 	"fortune": ["reward", "luck"], "logistics": ["reward", "movement"],
 }
 

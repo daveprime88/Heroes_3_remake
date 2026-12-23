@@ -4,7 +4,7 @@ extends Control
 ## Each icon fills the control's square, so one script serves every size.
 
 const KINDS := ["coin", "health", "attack", "defence", "damage", "speed", "shots", "melee",
-	"morale", "sight", "growth", "lock", "hammer", "house", "send", "done"]
+	"morale", "sight", "growth", "lock", "hammer", "house", "send", "done", "book"]
 
 const GOLD := Color(1.0, 0.8, 0.36)
 const GOLD_DARK := Color(0.62, 0.42, 0.12)
@@ -35,7 +35,7 @@ func _init(k: String = "coin", px: float = 28.0) -> void:
 const DRAW := {"coin": "_coin", "health": "_heart", "attack": "_sword", "melee": "_crossed",
 	"defence": "_shield", "damage": "_burst", "speed": "_chevrons", "shots": "_arrow",
 	"morale": "_banner", "sight": "_eye", "growth": "_sheaf", "lock": "_lock",
-	"hammer": "_hammer", "house": "_house", "send": "_send", "done": "_done"}
+	"hammer": "_hammer", "house": "_house", "send": "_send", "done": "_done", "book": "_book"}
 
 func _draw() -> void:
 	var s := minf(size.x, size.y)
@@ -189,6 +189,24 @@ func _done(o: Vector2, s: float) -> void:
 	draw_circle(c, s * 0.44, OUTLINE, false, maxf(1.5, s * 0.05), true)
 	draw_polyline(PackedVector2Array([_p(o, s, 0.27, 0.52), _p(o, s, 0.44, 0.69), _p(o, s, 0.74, 0.33)]),
 		Color(0.96, 1.0, 0.94), maxf(2.0, s * 0.11), true)
+
+## Knowledge: an open book in a blue cover with lines of writing, and a small
+## blue spark over its spine for the mana it brings.
+func _book(o: Vector2, s: float) -> void:
+	var cover := Color(0.2, 0.36, 0.72)
+	var page := Color(0.97, 0.93, 0.82)
+	_poly(o, s, [Vector2(0.04, 0.38), Vector2(0.5, 0.48), Vector2(0.96, 0.38), Vector2(0.96, 0.9),
+		Vector2(0.5, 0.98), Vector2(0.04, 0.9)], cover)
+	_poly(o, s, [Vector2(0.1, 0.32), Vector2(0.5, 0.42), Vector2(0.5, 0.9), Vector2(0.1, 0.82)], page)
+	_poly(o, s, [Vector2(0.5, 0.42), Vector2(0.9, 0.32), Vector2(0.9, 0.82), Vector2(0.5, 0.9)], page)
+	var w := maxf(1.0, s * 0.035)
+	for k in range(3):
+		var y := 0.5 + k * 0.1
+		draw_line(_p(o, s, 0.17, y - 0.01), _p(o, s, 0.43, y + 0.05), STEEL_DARK, w, true)
+		draw_line(_p(o, s, 0.57, y + 0.05), _p(o, s, 0.83, y - 0.01), STEEL_DARK, w, true)
+	draw_line(_p(o, s, 0.5, 0.42), _p(o, s, 0.5, 0.9), OUTLINE, maxf(1.0, s * 0.04), true)
+	_poly(o, s, [Vector2(0.5, 0.02), Vector2(0.56, 0.16), Vector2(0.68, 0.2), Vector2(0.56, 0.24),
+		Vector2(0.5, 0.36), Vector2(0.44, 0.24), Vector2(0.32, 0.2), Vector2(0.44, 0.16)], Color(0.55, 0.8, 1.0))
 
 ## A coin as a texture, for a button's icon. One texture for each size.
 static func coin_texture(px: int = 26) -> Texture2D:

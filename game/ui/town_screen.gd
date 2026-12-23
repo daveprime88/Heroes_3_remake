@@ -2060,7 +2060,7 @@ func _troops_change(key: String, value) -> void:
 ## was just hired, or else what Auto-send does.
 func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 	if not _last_sent.is_empty():
-		return "Joined the army: %s." % _troop_list(_last_sent["moved"])
+		return joined_text(_last_sent["moved"])
 	var waiting := _troops_present(town["garrison"])
 	var spare := Town.reinforcements(town)
 	if not waiting.is_empty() and not can_send:
@@ -2074,6 +2074,21 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 			return "Auto-send takes them as you pass Saltmere or a signal post."
 		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
 	return auto_send_text(town.get("auto_send", false))
+
+## The green line after a send. It names up to two kinds, in the order of the
+## army's pictures above it. More kinds get a head count, so the line stays
+## on one line, and the pictures carry each kind's "+N".
+func joined_text(moved: Dictionary) -> String:
+	if moved.size() > 2:
+		return "Joined the army: %d troops." % _troops_total(moved)
+	var ordered := {}
+	for g in Game.state["army"]:
+		if moved.has(g["type"]):
+			ordered[g["type"]] = moved[g["type"]]
+	for t in moved:
+		if not ordered.has(t):
+			ordered[t] = moved[t]
+	return "Joined the army: %s." % _troop_list(ordered)
 
 ## The two lines under the send card when the hero is away: where she must
 ## stand to send the troops, and that they wait. With Auto-send off, the

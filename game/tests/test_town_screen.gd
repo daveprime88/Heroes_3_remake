@@ -3318,3 +3318,26 @@ func test_the_unit_look_says_each_ability_once() -> void:
 			check(not all.contains(info["blurb"]), "%s: the blurb repeats a trait line: %s" % [t, all])
 		eq(all.count("Strikes back after every melee attack"), 1 if Creatures.has_trait(t, "steadfast") else 0, "%s: lines about striking back" % t)
 		_close()
+
+# --- Review of the playtest fixes -------------------------------------------
+
+## The green line after a send stays on one line at every width. It names up
+## to two kinds, in the order of the army's pictures above it, and gives a
+## head count for more kinds, because the pictures carry each "+N".
+func test_the_joined_line_stays_on_one_line() -> void:
+	for w in [1280, 1560, 1600]:
+		for garrison in [{"bell_warden": 2, "hillrunner": 4, "briar_scout": 8, "quay_guard": 12}, {"briar_scout": 6, "quay_guard": 4}]:
+			_fresh(1500)
+			game.state["town"]["pool"] = {}
+			game.state["town"]["garrison"] = garrison.duplicate()
+			var ts := _screen(false, true, w, 720)
+			for i in range(4):
+				await game.get_tree().process_frame
+			_exact(ts._scroll.find_child("SendCard", true, false), "Send troops to the hero").pressed.emit()
+			for i in range(4):
+				await game.get_tree().process_frame
+			var note: Label = ts._scroll.find_child("SendCard", true, false).find_child("Note", true, false)
+			var want := "Joined the army: 26 troops." if garrison.size() > 2 else "Joined the army: 4 Quay Guards, 6 Briar Scouts."
+			eq(note.text, want, "%d: the line after a send of %d kinds" % [w, garrison.size()])
+			eq(note.get_line_count(), 1, "%d: one line: %s" % [w, note.text])
+			_close()

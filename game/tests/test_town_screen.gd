@@ -282,6 +282,28 @@ func test_the_send_card_shows_who_stays() -> void:
 	eq(marks.call(), {"quay_guard": [8, 0], "briar_scout": [3, 0]}, "none: nobody stays")
 	_close()
 
+## Just after a hire, a picture in Saltmere can carry both the green "+3" of
+## the hire and the house of Keep in town. On the send card's small pictures
+## the house sits in the count band, so it never covers the green note or the
+## troop, and the count still fits beside it.
+func test_the_house_and_the_hire_note_never_overlap() -> void:
+	var Tile: Script = load("res://ui/unit_tile.gd")
+	for c in [[1, 1, "+1"], [8, 2, "+3"], [12, 6, "+12"], [24, 12, "+24"], [40, 20, "+8"]]:
+		var tile: Control = Tile.new("quay_guard", c[0], 56)
+		tile.badge = c[2]
+		tile.keep = c[1]
+		tile.size = Vector2(56, 56)
+		var font := tile.get_theme_default_font()
+		var house: Rect2 = tile.keep_rect()
+		var note: Rect2 = tile.badge_rect()
+		check(not house.intersects(note), "%s: the house %s and the note %s do not overlap" % [str(c), str(house), str(note)])
+		check(house.position.y >= 56 - 1 - Tile.BAND - 0.5, "%s: the house sits in the count band: %s" % [str(c), str(house)])
+		var count: Rect2 = tile.count_rect()
+		check(not house.intersects(count), "%s: the count %s is beside the house %s" % [str(c), str(count), str(house)])
+		var w := font.get_string_size(str(c[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, tile.band_fit()[1]).x
+		check(w <= count.size.x, "%s: the count fits beside the house" % str(c))
+		tile.free()
+
 ## When troops wait in Saltmere, the send card comes first but stays short:
 ## at both phones and the desktop, the top half of the first row of recruit
 ## pictures is in view when the tab opens, even with four kinds in Saltmere

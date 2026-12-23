@@ -9,8 +9,8 @@ extends Node
 ##     -- --out=/tmp/town_shots
 ## Add --still to render with reduced motion. Add --inset=left,top,right,bottom
 ## to shrink the screen the way Android safe margins do. Add --only=steward,
-## --only=hero or --only=digits to take only those pictures. It never writes a
-## save.
+## --only=troops, --only=hero or --only=digits to take only those pictures.
+## It never writes a save.
 ##
 ## A run that waits more than WATCHDOG seconds for one picture asks the
 ## renderer to draw once more. If that frame does not come within WATCHDOG
@@ -202,6 +202,8 @@ func _troops_shots() -> void:
 		game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 5})
 	ts.show_page("troops")
 	await shot("16_troops_keep_quarter", 0.8)
+	ts._hire_some("briar_scout", 3, true)
+	await shot("16a_troops_keep_after_hire", 0.8)
 
 func _run() -> void:
 	holder = Control.new()
@@ -219,6 +221,11 @@ func _run() -> void:
 
 	if only == "steward":
 		await _steward_shots()
+		print("town shots done")
+		Sound.release_and_quit()
+		return
+	if only == "troops":
+		await _troops_shots()
 		print("town shots done")
 		Sound.release_and_quit()
 		return

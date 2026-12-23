@@ -859,6 +859,15 @@ func test_goal_next_to_the_hero_needs_the_same_view_and_goal() -> void:
 	eq(reached_log, [], "Goal after a tap on the lanterns only shows the goal")
 	Sound.reduced_motion = was
 
+## A tap on the lanterns never uses the goal, and the next Goal tap only shows
+## it, so the hint line after the lanterns does not promise a Goal tap.
+func test_lanterns_next_to_the_goal_say_tap_it() -> void:
+	await _make("guardian", Vector2i(6, 8))
+	_tracker_tap(true)
+	await _frames(1)
+	check(adv._info.text.ends_with("It is next to you. Tap it."), "the lanterns say tap it: " + adv._info.text)
+	check(not adv._info.text.contains("Goal again"), "the lanterns promise no Goal tap: " + adv._info.text)
+
 ## A tap on the goal itself skips the walk that would renew the hint line.
 ## The advice about the old objective still goes once the objective changes.
 func test_a_new_objective_clears_the_old_goal_advice() -> void:

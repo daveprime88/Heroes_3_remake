@@ -887,13 +887,18 @@ func _lantern_moment_open() -> bool:
 			return true
 	return false
 
+## The hint for a goal next to the hero. A tap on Goal adds GOAL_AGAIN, as
+## the next Goal tap uses the goal. A tap on the lanterns does not add it.
+const NEXT_TO_YOU := "It is next to you. Tap it"
+const GOAL_AGAIN := ", or tap Goal again"
+
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
 	var obj: Dictionary = Game.object_at(p) if Game.is_explored(p) else {}
 	if hero == p:
 		return "You are there. Look at the people and places nearby."
 	if not obj.is_empty() and absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
-		return "It is next to you. Tap it, or tap Goal again."
+		return NEXT_TO_YOU + GOAL_AGAIN + "."
 	if map.walking or _busy:
 		return ""
 	var plan: Dictionary = map.preview_to(p)
@@ -1736,7 +1741,8 @@ func show_goal() -> void:
 	_goal_armed = false
 	look_at_goal()
 	_goal_armed = false
-	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), _info.text]
+	var said := _info.text.replace(NEXT_TO_YOU + GOAL_AGAIN + ".", NEXT_TO_YOU + ".")
+	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), said]
 
 ## Shows the nearest candle on explored land whose memory is unseen and marks
 ## it for a moment. It only moves the view: the hero, the planned way and the

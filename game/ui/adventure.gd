@@ -178,6 +178,8 @@ var _gold_flash := 0.0
 ## True from the start of a night until the change of day shows, so the
 ## night's gold waits for morning.
 var _night := false
+## The last night's news as one line for the hint line, or "".
+var _night_news := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -987,6 +989,9 @@ func _end_day() -> void:
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
 	_info.text = (tail + "\n" if tail != "" else "") + summary
+	# Without a change of day on screen, the morning is now.
+	if not day_changing():
+		_morning_troops()
 	_refresh()
 
 ## Ends the day once and shows the change of day. A night on a journey is
@@ -1009,8 +1014,9 @@ func _rest(short: bool = false) -> String:
 		_gold_from = _screen_at(World.TOWN)
 	var news := Game.end_day()
 	day_ended.emit(news)
+	_night_news = Journey.news_summary(news, int(Game.state["day"]))
 	_show_day_change(news, growth, short, gold_before)
-	return Journey.news_summary(news, int(Game.state["day"]))
+	return _night_news
 
 # --- Change of day -------------------------------------------------------------
 
@@ -1076,6 +1082,9 @@ func _on_day_changed() -> void:
 		_moves_fill.kill()
 	_moves_shown = -1.0
 	_day_change = null
+	# A rest on a journey walks on at once, and the walk takes the troops.
+	if not _busy:
+		_morning_troops()
 	if Game.state.has(REPORT_KEY):
 		Game.state.erase(REPORT_KEY)
 		Game.save()
@@ -1126,6 +1135,19 @@ func _replay_morning() -> void:
 	dc.finished.connect(_on_day_changed)
 	_day_change = dc
 	add_child(dc)
+
+## With Auto-send on, the troops that came overnight to the station beside
+## the camp join at dawn, after the morning report, as on a walk past it: by
+## the Keep in town rule, with the card and the hint line. The night's news
+## keeps the second line.
+func _morning_troops() -> void:
+	_passing_text = ""
+	_collect_in_passing()
+	if _passing_text == "":
+		return
+	if _night_news != "":
+		_say(_night_news, _passing_text)
+	Game.save()
 
 ## Returns once the change of day has ended, or at once when none shows.
 func _day_changed() -> void:
@@ -1286,6 +1308,12 @@ func walk_on() -> void:
 	_relabel()
 	var r := Journey.reassess(Game, journey)
 	var label: String = journey["label"]
+	# After a night with no walk to follow, the morning's troops join here.
+	# A walk takes them as it starts.
+	var took := false
+	if summary != "" and r["verdict"] != "go":
+		_morning_troops()
+		took = _passing_text != ""
 	match r["verdict"]:
 		"arrived":
 			var tid: String = journey.get("target_id", "")
@@ -1294,7 +1322,9 @@ func walk_on() -> void:
 			_busy = false
 			_say(summary, "You are at %s." % label)
 			if tid != "":
+				_after_passing = took
 				_use_object(World.object_by_id(tid))
+				_after_passing = false
 			return
 		"gone":
 			journey = {}

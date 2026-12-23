@@ -2568,3 +2568,110 @@ func test_the_joined_badge_goes_when_the_day_changes() -> void:
 	adv.walk_step_time = 0.0
 	adv._rest(true)
 	eq(adv._joined, {}, "a night on a journey clears the badge")
+
+# --- Auto-send at dawn (playtest F14) -------------------------------------------
+
+## The hero camps beside the signal post with Auto-send on, and troops wait
+## in town. In the morning they join as on a walk past the post: the card
+## shows them, the hint line names them over the night's news, and no call
+## is offered. While the morning report shows, the army is unchanged, so the
+## card never shows under the report.
+func test_auto_send_takes_the_troops_at_dawn_beside_a_post() -> void:
+	for scale in [0.0, 1.0]:
+		await _make("guardian", Vector2i(10, 10), func():
+			game.state["town"]["auto_send"] = true
+			game.state["town"]["garrison"] = {"hillrunner": 1}
+			game.state["hero"]["mp"] = 0)
+		eq(game.station_near(), "waypoint", "scale=%s: the hero camps beside the post" % scale)
+		var runners := _count("hillrunner")
+		adv.day_change_scale = scale
+		adv._end_day()
+		if scale > 0.0:
+			check(adv.day_changing(), "scale=%s: the morning report shows" % scale)
+			eq(_count("hillrunner"), runners, "scale=%s: nobody joins under the report" % scale)
+			check(adv.joined_card() == null, "scale=%s: no card under the report" % scale)
+			adv._day_change.finish()
+		await _frames(1)
+		eq(_count("hillrunner"), runners + 1, "scale=%s: the Hillrunner joined at dawn" % scale)
+		eq(int(game.state["town"]["garrison"].get("hillrunner", 0)), 0, "scale=%s: nobody waits in town" % scale)
+		eq(_card_tiles(), {"hillrunner": [runners + 1, "+1"]}, "scale=%s: the card shows the Hillrunner" % scale)
+		eq(adv._joined, {"hillrunner": 1}, "scale=%s: the army strip marks it" % scale)
+		check(adv._info.text.begins_with("Joined the army at the signal post: 1 Hillrunner.\nDay 2"),
+			"scale=%s: the hint names who joined over the news: %s" % [scale, adv._info.text])
+		check(not adv._action.visible, "scale=%s: no call is offered" % scale)
+
+## At dawn, Keep in town holds its share back, as on the road. With Auto-send
+## off, the troops wait and the sidebar offers the call, as before.
+func test_dawn_keeps_the_garrison_share_and_needs_auto_send() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "half"
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	var guards := _count("quay_guard")
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards + 4, "half the guards joined")
+	check(adv._info.text.contains("Keep in town holds some back."), "the hint says why some stay: " + adv._info.text)
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards, "with Auto-send off the army is unchanged")
+	check(adv.joined_card() == null, "and no card shows")
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "the sidebar offers the call")
+	# Away from any station, nobody joins at dawn.
+	await _make("guardian", Vector2i(13, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 0)
+	adv._end_day()
+	await _frames(1)
+	eq(_count("quay_guard"), guards, "away from a station the army is unchanged")
+	check(adv.joined_card() == null, "no card away from a station")
+
+## After a stop during the morning report, the report shows again on
+## Continue, and the troops join after it.
+func test_dawn_troops_join_after_the_replayed_report() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"hillrunner": 2}
+		game.state["hero"]["mp"] = 0)
+	var runners := _count("hillrunner")
+	adv.day_change_scale = 1.0
+	adv._end_day()
+	var saved: String = game.snapshot()
+	for c in holder.get_children():
+		c.free()
+	game.restore_snapshot(saved)
+	adv = Adventure.new()
+	adv.day_change_scale = 1.0
+	holder.add_child(adv)
+	await _frames(3)
+	check(adv.day_changing(), "the report shows again")
+	eq(_count("hillrunner"), runners, "nobody joins under the report")
+	if adv.day_changing():
+		adv._day_change.finish()
+	await _frames(1)
+	eq(_count("hillrunner"), runners + 2, "the Hillrunners joined after the report")
+	check(adv.joined_card() != null, "the card shows them")
+
+## Camp and walk on to the signal post, when the hero already stands beside
+## it: the journey arrives without a walk, so the troops join at dawn, and
+## the post makes no second, empty call.
+func test_dawn_troops_join_when_a_journey_arrives_without_a_walk() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 5}
+		game.state["hero"]["mp"] = 0)
+	var post: Dictionary = World.object_by_id("post_road")
+	check(_adjacent(game.hero_pos(), post["pos"]), "the hero stands beside the post")
+	var guards := _count("quay_guard")
+	adv.journey = {"goal": post["pos"], "target_id": "post_road", "label": "the signal post", "expected": 1 << 30}
+	await adv.walk_on()
+	await _frames(1)
+	eq(int(game.state["day"]), 2, "the hero camped")
+	eq(_count("quay_guard"), guards + 5, "the guards joined at dawn")
+	eq(_card_tiles(), {"quay_guard": [guards + 5, "+5"]}, "the card shows them")
+	check(not adv._info.text.contains("No spare troops"), "no empty second call: " + adv._info.text)

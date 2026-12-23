@@ -29,19 +29,29 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ### Work in progress
 
-Version 0.5.0 is in progress since 23 December. Every branch below starts from `5c8c350` and lives in its own worktree. None is merged yet. The coordinator merges them into `agent/three-lanterns-build`, runs `game/tests/run.sh`, builds and tests on the emulator.
+Version 0.5.0 is in progress since 23 December. Each branch below lives in its own worktree. Only `agent/astra-score` is merged so far. The coordinator merges them into `agent/three-lanterns-build`, runs `game/tests/run.sh`, builds and tests on the emulator.
 
 | Branch | Owner | Work |
 | --- | --- | --- |
 | `agent/no-reach`, then `agent/no-reach-fix` | Claude Opus agents | Remove the green dotted reach outline and the red guard-zone patch from the map. The route preview and the Moves bar stay. |
 | `agent/music-shuffle`, then `-fix` | Claude Opus agents | Pick the town, map and battle track at random, never the same track twice in a row. The map track changes when the hero crosses the river or the cliffs. |
 | `agent/tab-steward`, `agent/tab-troops`, `agent/tab-hero`, each then `-fix` | Claude Opus agents | Rebuild the Steward, Troops and Hero tabs of the town as picture cards with short text, on the model of the Buildings tab. The three branches share `game/ui/town_screen.gd`, so expect small merge conflicts. |
-| `agent/astra-score` | Astra 6.3 (`gpt-6.3-astra` on the `codex` provider) | Assess all 12 music tracks and rework `map` and `town` to be more orchestral. The report goes to `build/review/astra-score/assessment.md`. |
-| none, read-only | Astra 6.3 | Play 0.4.0 on the emulator and rank changes for fun and polish. The report goes to `build/review/astra-assessment/report.md`. This agent owns the emulator until it finishes. |
+| `agent/astra-score` | Astra 6.3 (`gpt-6.3-astra` on the `codex` provider) | Done and merged as `b85fdba`. Astra reworked `map` and `town` so that the strings lead, and raised the quiet openings of `battle_3` and `town_2`. The assessment of all 12 tracks is `build/review/astra-score/assessment.md`, with before and after audio beside it. |
+| none, read-only | Astra 6.3 | Done. Astra played 0.4.0 on the emulator to the beacon ending and ranked 18 changes in `build/review/astra-assessment/report.md`. The emulator is free again. |
+| `agent/astra-battle`, then `-fix` | Claude Opus agents, from `b85fdba` | Astra's items 3, 6, 10 and 15: a turn prompt that teaches Wait, a clear job and mark for the Lantern Moths with correct defeat advice, the cost of Quick combat, and a damage range when an attack kills nobody. |
+| `agent/astra-story`, then `-fix` | Claude Opus agents, from `b85fdba` | Astra's items 2, 4, 16, 17 and the help text of 18: both companions side by side before the choice, Fight and Not yet after a restart, fewer repeated story pages, the last level-up inside the hero view, and a correct help text. |
 
-The Opus agents run in the workflow `wf_1fb04156-3c9`. Its script and its results are under `~/.claude/projects/-Users-davidprime-github-Heroes-3-remake/5f7b5227-e94c-4d38-9032-a9cd349bf6b3/`. Each implementer is followed by a reviewer that fixes what it confirms on a `-fix` branch, so merge the `-fix` branch of each pair.
+The first five Opus pairs run in the workflow `wf_1fb04156-3c9` and the two Astra pairs in `wf_6c4624fb-026`. Its script and its results are under `~/.claude/projects/-Users-davidprime-github-Heroes-3-remake/5f7b5227-e94c-4d38-9032-a9cd349bf6b3/`. Each implementer is followed by a reviewer that fixes what it confirms on a `-fix` branch, so merge the `-fix` branch of each pair.
 
-After the merge, the coordinator chooses from Astra's ranked list, builds those changes, updates `build/feedback/Music-0.4.html` for the shuffle, and releases 0.5.0 to `build/release/`.
+The coordinator accepted all 18 of Astra's gameplay items. Still to start, after `agent/no-reach` merges, because they change `adventure.gd`, `map_view.gd` and `day_change.gd`:
+
+- Item 1, which Astra ranks first: with Auto-send on, troops join the army when the hero passes a signal post, not only when the player taps the post. Compare the balance simulation before and after.
+- Items 7, 8, 12 and 13: a reliable Goal button at the last step, a candle row that points to the nearest unseen candle, travel messages that do not contradict each other, and larger touch areas for the small map symbols.
+- Items 5, 9, 11 and the Town dot of 18: warm windows at paid hearths and a visible difference between the two endings, a glint on the first unused chest and scholar, clearer labels in the morning report, and an outlined Town dot when every purchase would use the reserve.
+
+Astra's music advice, also accepted: the market and mill lantern battles play `battle_3`, and the breakwater keeps `battle`. Other battles shuffle. The coordinator adds this after `agent/music-shuffle` merges. Astra found no town-entry sting in the code, so David's "dun" is still not identified.
+
+After the merges, the coordinator updates `build/feedback/Music-0.4.html` for the shuffle and the reworked tracks, and releases 0.5.0 to `build/release/`.
 
 Before this round, every `agent/*` branch was merged or cherry-picked onto the build branch.
 

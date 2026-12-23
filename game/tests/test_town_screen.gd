@@ -2246,6 +2246,13 @@ func test_steward_next_purchase_follows_the_jobs() -> void:
 	check(done != null and ts._panel.find_child("NextBuilding", true, false) == null, "the finished plan")
 	var pic: Control = done.find_children("Picture_*", "Control", true, false)[0]
 	eq(pic.state, "built", "the Built ribbon")
+	# The count of the plan's buildings carries a tick, not the hammer that
+	# means "you can build this" on a building's picture.
+	var marks := []
+	for n in done.find_children("*", "Control", true, false):
+		if n.get_script() == load("res://ui/town_icon.gd"):
+			marks.append(n.kind)
+	eq(marks, ["done"], "the finished plan is marked done")
 	_close()
 
 ## The next building's card shows what the building gives as a picture and a

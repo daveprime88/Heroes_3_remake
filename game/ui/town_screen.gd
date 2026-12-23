@@ -563,7 +563,7 @@ func _plan_done_card(town: Dictionary) -> PanelContainer:
 	n.autowrap_mode = TextServer.AUTOWRAP_OFF
 	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(n)
-	row.add_child(_steward_fact("hammer", "%d of %d" % [order.size(), order.size()], UI.INK))
+	row.add_child(_steward_fact("done", "%d of %d" % [order.size(), order.size()], UI.INK))
 	col.add_child(row)
 	var card := PanelContainer.new()
 	card.name = "PlanComplete"

@@ -175,7 +175,7 @@ const STORY := {
 		{"who": "bram", "text": "Right! The bridge east of town first. Then we fight through the drakes, and I'll keep your shields in good repair."},
 	],
 	"odile": [
-		{"who": "odile", "text": "Good. My marsh path starts north of the river. Wet boots, no fight, and your army walks farther each day."},
+		{"who": "odile", "text": "Good. My marsh path starts north of the bridge. Wet boots, no fight, and your army walks farther each day."},
 	],
 	"bridge_broken": [
 		{"who": "narrator", "unless": "companion", "text": "The bridge has lost its middle planks. The river runs fast below. A millwright could mend it."},

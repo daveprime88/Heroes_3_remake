@@ -619,3 +619,17 @@ func test_the_mill_scene_says_where_the_tide_road_is() -> void:
 		for x in World.WIDTH:
 			if World.tile(Vector2i(x, y)) == "w":
 				check(y > mill.y, "the tide road at %d,%d lies south of the mill" % [x, y])
+
+## Odile's line after she joins says where her marsh path starts, and the map
+## agrees: every marsh tile lies north of the broken bridge.
+func test_odile_points_to_the_marsh_on_the_map() -> void:
+	var line := String(World.STORY["odile"][0]["text"])
+	check(line.contains("north of the bridge"), "Odile names the bridge: " + line)
+	var bridge: Vector2i = World.object_by_id("bridge")["pos"]
+	var marsh := 0
+	for y in World.HEIGHT:
+		for x in World.WIDTH:
+			if World.tile(Vector2i(x, y)) == "m":
+				marsh += 1
+				check(y < bridge.y, "the marsh at %d,%d lies north of the bridge" % [x, y])
+	check(marsh > 0, "the map has a marsh")

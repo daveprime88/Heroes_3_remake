@@ -2675,3 +2675,49 @@ func test_dawn_troops_join_when_a_journey_arrives_without_a_walk() -> void:
 	eq(_count("quay_guard"), guards + 5, "the guards joined at dawn")
 	eq(_card_tiles(), {"quay_guard": [guards + 5, "+5"]}, "the card shows them")
 	check(not adv._info.text.contains("No spare troops"), "no empty second call: " + adv._info.text)
+
+# --- Rest anyway (playtest F15) ----------------------------------------------
+
+## Arms End day with moves left, as a first tap does.
+func _arm_end_day() -> void:
+	game.state["hero"]["mp"] = 36
+	adv._end_day()
+	check(adv._end_day_armed and adv._end_day_btn.text == "Rest anyway", "End day is armed")
+
+## A first tap on End day with moves left arms Rest anyway. Any other action
+## disarms it: the troop call, the other sidebar buttons and pictures, and a
+## press anywhere on the screen. The warning leaves the hint line, and the
+## next End day tap only arms it again.
+func test_rest_anyway_disarms_on_any_other_action() -> void:
+	var actions := {
+		"Call them to the army": func(): adv._on_action(),
+		"Town": func(): _button("Town").pressed.emit(),
+		"Journal": func(): _button("Journal").pressed.emit(),
+		"Menu": func(): _button("Menu").pressed.emit(),
+		"Hero": func(): adv.look_at_hero(),
+		"Goal": func(): adv.look_at_goal(),
+		"the hero card": func(): adv.open_sheet(-1),
+		"the lanterns": func(): _tracker_tap(true),
+		"a press on the map": func(): _press_at(_screen_of(Vector2i(4, 12)), true),
+	}
+	for name in actions:
+		await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"hillrunner": 1}, 1280)
+		_arm_end_day()
+		actions[name].call()
+		await _frames(1)
+		check(not adv._end_day_armed, "%s disarms Rest anyway" % name)
+		eq(adv._end_day_btn.text, "End day", "%s: the button reads End day" % name)
+		check(not adv._info.text.contains("Tap Rest anyway"), "%s: the warning goes: %s" % [name, adv._info.text])
+		for c in holder.get_children():
+			if c.has_meta("hero_sheet"):
+				c.free()
+		adv._end_day()
+		eq(int(game.state["day"]), 1, "%s: the next End day tap ends no day" % name)
+	# A press on End day itself keeps it armed, so the second tap rests.
+	await _make("guardian", Vector2i(10, 10), func(): pass, 1280)
+	_arm_end_day()
+	_press_at(tree.root.get_final_transform() * adv._end_day_btn.get_global_rect().get_center(), true)
+	await _frames(1)
+	check(adv._end_day_armed, "a press on Rest anyway keeps it armed")
+	adv._end_day()
+	eq(int(game.state["day"]), 2, "the second tap rests")

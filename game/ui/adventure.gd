@@ -25,6 +25,8 @@ const UnitTile := preload("res://ui/unit_tile.gd")
 const PANEL_MIN := 300.0
 const PANEL_MAX := 344.0
 const HINT := "Tap a place to see the way. Tap it again to go."
+## The start of the hint line while End day waits for a second tap.
+const REST_WARNING := "You still have "
 ## Short hints for a beginner. Each shows once, and the save records it.
 ## HINT is the first hint of all. The end_day and town hints show on the hint
 ## line after a walk, once no scene covers the map. The guard hint shows in
@@ -409,7 +411,15 @@ func _build_sidebar() -> void:
 	buttons.columns = 2
 	buttons.add_theme_constant_override("h_separation", 6)
 	buttons.add_theme_constant_override("v_separation", 6)
-	for pair in [["Town", func(): open_town.emit()], ["Journal", func(): open_journal.emit()], ["Menu", func(): open_menu.emit()]]:
+	for pair in [["Town", func():
+				_disarm_end_day()
+				open_town.emit()],
+			["Journal", func():
+				_disarm_end_day()
+				open_journal.emit()],
+			["Menu", func():
+				_disarm_end_day()
+				open_menu.emit()]]:
 		var b := UI.button(pair[0], pair[1])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		buttons.add_child(b)
@@ -784,6 +794,7 @@ func _army_input(event: InputEvent) -> void:
 ## Opens the hero and army sheet over the whole screen. Main's Android Back
 ## handler closes it, because it is a closable child of main.
 func open_sheet(focus: int) -> Control:
+	_disarm_end_day()
 	var ov := HeroSheet.build(focus)
 	var host: Node = get_parent() if get_parent() != null else self
 	host.add_child(ov)
@@ -795,6 +806,7 @@ func open_sheet(focus: int) -> Control:
 ## A look elsewhere disarms Goal.
 func look_at_world(px: Vector2, smooth: bool = true) -> void:
 	_goal_armed = false
+	_disarm_end_day()
 	var target: Vector2 = map.clamp_cam(px - map.size / 2.0)
 	if not smooth or Sound.reduced_motion or not is_inside_tree():
 		map.cam = target
@@ -977,7 +989,7 @@ func _end_day() -> void:
 	# Ending a day with moves left needs a second tap, so a mis-tap cannot waste a day.
 	if int(Game.state["hero"]["mp"]) > 6 and not _end_day_armed:
 		_end_day_armed = true
-		_info.text = "You still have %d moves. Tap Rest anyway to end the day." % int(Game.state["hero"]["mp"])
+		_info.text = REST_WARNING + "%d moves. Tap Rest anyway to end the day." % int(Game.state["hero"]["mp"])
 		_refresh()
 		return
 	_end_day_armed = false
@@ -993,6 +1005,25 @@ func _end_day() -> void:
 	if not day_changing():
 		_morning_troops()
 	_refresh()
+
+## "Rest anyway" stays armed only until the next action. Any press on the
+## screen other than on End day disarms it, as does each sidebar action, so
+## a later tap on End day never ends the day by surprise. The warning on the
+## hint line goes with it.
+func _disarm_end_day() -> void:
+	if not _end_day_armed:
+		return
+	_end_day_armed = false
+	if _info.text.begins_with(REST_WARNING):
+		_info.text = HINT
+	_refresh()
+
+func _input(event: InputEvent) -> void:
+	if not _end_day_armed or not is_visible_in_tree():
+		return
+	var press: bool = (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed
+	if press and not _end_day_btn.get_global_rect().has_point(event.position):
+		_disarm_end_day()
 
 ## Ends the day once and shows the change of day. A night on a journey is
 ## `short`. Returns the news as one line.
@@ -1279,6 +1310,7 @@ func _reinforce_place() -> String:
 	return {"town": "Saltmere", "waypoint": "the signal post"}.get(nearby_station(), "")
 
 func _on_action() -> void:
+	_disarm_end_day()
 	if _action_btn.get_meta("kind", "") == "call":
 		_call_troops(_reinforce_place())
 	else:
@@ -1287,6 +1319,7 @@ func _on_action() -> void:
 func cancel_journey() -> void:
 	if map.walking:
 		return
+	_disarm_end_day()
 	var label: String = journey.get("label", "")
 	journey = {}
 	_detour = false
@@ -1559,7 +1592,7 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 ## Uses `obj` and returns what `Game.interact()` returned. An empty result
 ## means that nothing opened and the hint line kept its text.
 func _use_object(obj: Dictionary) -> String:
-	_end_day_armed = false
+	_disarm_end_day()
 	if obj.get("type", "") == "gold":
 		_gold_from = _screen_at(obj["pos"])
 	var r := Game.interact(obj)
@@ -1939,6 +1972,7 @@ func _tracker_input(event: InputEvent) -> void:
 		return
 	_tracker_press = Vector2(-1, -1)
 	Sound.sfx("tap")
+	_disarm_end_day()
 	if event.position.x < _tracker.size.x * TRACKER_SPLIT:
 		show_goal()
 	else:

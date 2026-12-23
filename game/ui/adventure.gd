@@ -167,6 +167,7 @@ func _ready() -> void:
 	_route_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_route_marks.clip_contents = true
 	_route_marks.draw.connect(_draw_route_marks)
+	_route_marks.draw.connect(_draw_candle_mark)
 	add_child(_route_marks)
 
 	_top = UI.panel(null, Color(0.06, 0.08, 0.14, 0.88))
@@ -503,6 +504,7 @@ func _process(delta: float) -> void:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_advance_coins(delta)
+	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
 	# checks the treasury itself.
 	if not Game.state.is_empty() and _gold_last >= 0 and int(Game.state["gold"]) != _gold_last and not day_changing():
@@ -1583,8 +1585,8 @@ func _draw_candle_icon(c: Vector2, h: float, seen: bool) -> void:
 
 var _tracker_press := Vector2(-1, -1)
 
-## A tap on the lanterns shows the goal. A tap on the candles counts the
-## memories seen. Neither tap ever walks.
+## A tap on the lanterns shows the goal. A tap on the candles shows a candle
+## with a memory left. Neither tap ever walks.
 func _tracker_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		return
@@ -1598,8 +1600,7 @@ func _tracker_input(event: InputEvent) -> void:
 	if event.position.x < _tracker.size.x * TRACKER_SPLIT:
 		show_goal()
 	else:
-		var mem := memories_seen()
-		_info.text = "Candle memories seen: %d of %d. Tap a blue candle on the map to see one." % [mem.x, mem.y]
+		show_candle()
 
 ## Shows the goal and its way, as Goal does, but a second tap here never walks.
 func show_goal() -> void:
@@ -1607,6 +1608,97 @@ func show_goal() -> void:
 	look_at_goal()
 	_goal_armed = false
 	_info.text = "%d of 3 lanterns lit. %s" % [int(Game.state["lanterns"]), _info.text]
+
+## Shows the nearest candle on explored land whose memory is unseen and marks
+## it for a moment. It only moves the view: the hero, the planned way and the
+## journey stay as they were. With no such candle in sight, the hint line says
+## where to look. Once every memory is seen, it counts the hearths lit too.
+func show_candle() -> void:
+	var mem := memories_seen()
+	var count := "Candle memories seen: %d of %d." % [mem.x, mem.y]
+	if mem.x >= mem.y:
+		_info.text = "%s Hearths lit: %d of %d." % [count, hearths_lit(), World.FAMILIES.size()]
+		return
+	var id := nearest_unseen_candle()
+	if id == "":
+		# The ledger names the families, and its light raises the tide road
+		# to their houses.
+		var clue := "Look beside the houses across the tide road." if Game.flag("lantern2") \
+			else "Look for blue candles on the steps of empty houses."
+		_info.text = "%s %s" % [count, clue]
+		return
+	var p: Vector2i = World.object_by_id(id)["pos"]
+	look_at_world(map.cell_center(p))
+	_mark_candle(p)
+	var house: String = World.FAMILIES.get(id, {}).get("house", "")
+	var where := (" on the %s steps" % house) if house != "" else ""
+	_info.text = "%s A blue candle burns%s. Tap it to see the way there." % [count, where]
+
+## The id of the candle with an unseen memory that stands on explored land
+## nearest the hero, or "".
+func nearest_unseen_candle() -> String:
+	var hero := Game.hero_pos()
+	var best := ""
+	var best_d := INF
+	for o in Game.visible_objects():
+		if o["type"] != "candle" or Game.flag("memory_" + o["id"]) or not Game.is_explored(o["pos"]):
+			continue
+		var d := Vector2(o["pos"] - hero).length()
+		if d < best_d:
+			best_d = d
+			best = o["id"]
+	return best
+
+## The family hearths that Hester has lit.
+func hearths_lit() -> int:
+	var n := 0
+	var homes = Game.state.get("homes", {})
+	if not homes is Dictionary:
+		return 0
+	for id in World.FAMILIES:
+		if homes.get(id, false):
+			n += 1
+	return n
+
+## Seconds that the mark on a shown candle lasts.
+const CANDLE_MARK_TIME := 1.8
+## The candle that the mark rings, and the seconds left.
+var _mark_cell := Vector2i(-1, -1)
+var _mark_t := 0.0
+
+func _mark_candle(cell: Vector2i) -> void:
+	_mark_cell = cell
+	_mark_t = CANDLE_MARK_TIME
+	_route_marks.queue_redraw()
+
+func _advance_candle_mark(delta: float) -> void:
+	if _mark_t <= 0.0:
+		return
+	_mark_t = maxf(0.0, _mark_t - delta)
+	_route_marks.queue_redraw()
+
+## Two gold rings grow out of the shown candle and fade. With reduced motion
+## one ring holds still and fades out at the end.
+func _draw_candle_mark() -> void:
+	if _mark_t <= 0.0 or _mark_cell.x < 0:
+		return
+	var c: Vector2 = map._center(_mark_cell) - map.cam + Vector2(0, -6)
+	var fade := clampf(_mark_t / 0.3, 0.0, 1.0)
+	if Sound.reduced_motion:
+		_route_marks.draw_arc(c, 34.0, 0, TAU, 40, Color(0, 0, 0, 0.5 * fade), 6.0, true)
+		_route_marks.draw_arc(c, 34.0, 0, TAU, 40, Color(UI.GOLD, fade), 3.0, true)
+		return
+	var gone := CANDLE_MARK_TIME - _mark_t
+	for k in 2:
+		var phase := fmod(gone / 0.9 + k * 0.5, 1.0)
+		var r := 14.0 + 34.0 * phase
+		var a := (1.0 - phase) * fade
+		_route_marks.draw_arc(c, r, 0, TAU, 40, Color(0, 0, 0, 0.45 * a), 5.0, true)
+		_route_marks.draw_arc(c, r, 0, TAU, 40, Color(UI.GOLD, a), 2.5, true)
+
+## True while the mark on a shown candle lasts.
+func candle_marked() -> bool:
+	return _mark_t > 0.0
 
 # --- Gold to the counter ---------------------------------------------------------
 

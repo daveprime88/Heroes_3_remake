@@ -1597,6 +1597,62 @@ func test_lanterns_and_candles_in_the_sidebar() -> void:
 		_tracker_tap(false)
 		check(adv._info.text.begins_with("Candle memories seen: 1 of 4."), "the candles count the memories: " + adv._info.text)
 
+## A tap on the candles shows the nearest candle on explored land whose
+## memory is unseen and rings it for a moment, also with reduced motion. It
+## only moves the view: the hero, the planned way, the journey and the fog
+## stay as they were.
+func test_candle_tap_shows_the_nearest_unseen_candle() -> void:
+	var was: bool = Sound.reduced_motion
+	for reduced in [false, true]:
+		Sound.reduced_motion = reduced
+		await _harbour(Vector2i(31, 5))
+		game._reveal_around(Vector2i(29, 9))
+		game._reveal_around(Vector2i(29, 12))
+		_tap_cell(Vector2i(31, 7))
+		var planned: Vector2i = adv.map.preview_goal
+		adv.journey = {"goal": Vector2i(31, 13), "target_id": "", "label": "the quay", "expected": 0}
+		var explored: String = game.state["explored"]
+		eq(adv.nearest_unseen_candle(), "candle_morrow", "the Morrow candle is the nearest with a memory left")
+		_tracker_tap(false)
+		await _frames(1)
+		check(adv._info.text.begins_with("Candle memories seen: 1 of 4. A blue candle burns on the Morrow steps."), "the hint line names it: " + adv._info.text)
+		check(adv.candle_marked(), "reduced %s: the candle is marked" % reduced)
+		await tree.create_timer(0.4).timeout
+		var want: Vector2 = adv.map._clamp_cam(adv.map._center(Vector2i(29, 9)) - adv.map.size / 2.0)
+		check(adv.map.cam.distance_to(want) < 1.0, "reduced %s: the view shows the candle" % reduced)
+		eq(adv.map.preview_goal, planned, "the planned way stays")
+		eq(adv.journey.get("goal"), Vector2i(31, 13), "the journey stays")
+		eq(game.state["explored"], explored, "no fog lifts")
+		eq(game.hero_pos(), Vector2i(31, 5), "the hero stays")
+		eq(walks_log.size(), 0, "no walk")
+		await tree.create_timer(adv.CANDLE_MARK_TIME).timeout
+		check(not adv.candle_marked(), "reduced %s: the mark goes" % reduced)
+	Sound.reduced_motion = was
+
+## With no candle in sight, the candles say where to look: across the tide
+## road once the ledger has named the families. Once every memory is seen,
+## they count the hearths lit too.
+func test_candle_tap_gives_a_clue_and_counts_hearths() -> void:
+	for lit in [1, 2]:
+		await _make("spellcaster", Vector2i(10, 16), func():
+			game.set_flag("moth")
+			game.state["lanterns"] = lit
+			if lit >= 2:
+				game.set_flag("lantern2")
+			game.set_flag("memory_candle_steps"))
+		eq(adv.nearest_unseen_candle(), "", "%d lit: no candle with a memory left is in sight" % lit)
+		_tracker_tap(false)
+		var clue := "Look beside the houses across the tide road." if lit >= 2 else "Look for blue candles on the steps of empty houses."
+		eq(adv._info.text, "Candle memories seen: 1 of 4. " + clue, "%d lit: the clue" % lit)
+		check(not adv.candle_marked(), "%d lit: nothing is marked" % lit)
+	await _make("spellcaster", Vector2i(10, 16), func():
+		game.set_flag("moth")
+		for id in World.FAMILIES:
+			game.set_flag("memory_" + id)
+		game.state["homes"] = {"candle_pell": true, "candle_quill": true})
+	_tracker_tap(false)
+	eq(adv._info.text, "Candle memories seen: 4 of 4. Hearths lit: 2 of 4.", "every memory seen")
+
 ## A gold dot on the Town button shows while the player can pay for a
 ## building or for a waiting recruit. It goes when neither is true.
 func test_town_dot_shows_when_the_town_can_spend() -> void:

@@ -6,6 +6,8 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 **23 December 2026, Brisbane.** Version 0.4.0 (Android version code 5) is on `agent/three-lanterns-build`. The release files were built from `aae224f`. The backup branch `backup/11-version-0.4.0` preserves that game with this handoff. `backup/08-orchestral-score-and-fixes` preserves version 0.3.1. Claude took over coordination from Codex on 22 December. Version 0.4.0 answers David's feedback of 22 December: pictures in the town, a change of day, unit thumbnails, a reach outline on the map, a three-page opening and nine music tracks where there were three. The next milestone is David's playtest of 0.4.0 on a real phone and his verdict on the six new tracks.
 
+**23 December, second round.** David saw 0.4.0 and gave new decisions, listed under "Decisions from David". Work on version 0.5.0 started from `5c8c350` and is listed under "Work in progress". The build branch and all backup branches are pushed to `origin`.
+
 1. Run `git status -sb` and `git log -6 --oneline --decorate`. Preserve anyone else's uncommitted work.
 2. Check which work below still has an active owner before editing.
 3. Run the available game tests and play the last working build before adding features.
@@ -27,7 +29,21 @@ The Three Lanterns is an original, offline fantasy adventure for Christmas 2026.
 
 ### Work in progress
 
-Nobody owns uncommitted work. Every `agent/*` branch is merged or cherry-picked onto the build branch, and no worktree remains.
+Version 0.5.0 is in progress since 23 December. Every branch below starts from `5c8c350` and lives in its own worktree. None is merged yet. The coordinator merges them into `agent/three-lanterns-build`, runs `game/tests/run.sh`, builds and tests on the emulator.
+
+| Branch | Owner | Work |
+| --- | --- | --- |
+| `agent/no-reach`, then `agent/no-reach-fix` | Claude Opus agents | Remove the green dotted reach outline and the red guard-zone patch from the map. The route preview and the Moves bar stay. |
+| `agent/music-shuffle`, then `-fix` | Claude Opus agents | Pick the town, map and battle track at random, never the same track twice in a row. The map track changes when the hero crosses the river or the cliffs. |
+| `agent/tab-steward`, `agent/tab-troops`, `agent/tab-hero`, each then `-fix` | Claude Opus agents | Rebuild the Steward, Troops and Hero tabs of the town as picture cards with short text, on the model of the Buildings tab. The three branches share `game/ui/town_screen.gd`, so expect small merge conflicts. |
+| `agent/astra-score` | Astra 6.3 (`gpt-6.3-astra` on the `codex` provider) | Assess all 12 music tracks and rework `map` and `town` to be more orchestral. The report goes to `build/review/astra-score/assessment.md`. |
+| none, read-only | Astra 6.3 | Play 0.4.0 on the emulator and rank changes for fun and polish. The report goes to `build/review/astra-assessment/report.md`. This agent owns the emulator until it finishes. |
+
+The Opus agents run in the workflow `wf_1fb04156-3c9`. Its script and its results are under `~/.claude/projects/-Users-davidprime-github-Heroes-3-remake/5f7b5227-e94c-4d38-9032-a9cd349bf6b3/`. Each implementer is followed by a reviewer that fixes what it confirms on a `-fix` branch, so merge the `-fix` branch of each pair.
+
+After the merge, the coordinator chooses from Astra's ranked list, builds those changes, updates `build/feedback/Music-0.4.html` for the shuffle, and releases 0.5.0 to `build/release/`.
+
+Before this round, every `agent/*` branch was merged or cherry-picked onto the build branch.
 
 Open defects and limits:
 
@@ -37,8 +53,8 @@ Open defects and limits:
 - On the emulator, the map appears 4 to 6 seconds after Continue on a battle result. The button reads "Returning to the map…" at once. The emulator renders in software, so time this on a phone before changing code.
 - Tap and footstep now sit about 21 dB under the music in a capture from the emulator. They may be inaudible on a phone speaker while the music is loud. The Effects slider raises them.
 - A battle saved mid-fight by version 0.3.0 replays under the older Glimmer rule in 0.3.1. Version 0.3.0 ran only on the emulator.
-- The reach outline tells little when the hero has many moves, because most of the edge lies outside the view. Two fixes are possible: tint the tiles beyond reach, or draw the reach on the minimap. Ask David which he prefers.
-- The Steward tab of the town is still mostly text. The Buildings tab is the one that changed.
+- The reach outline is still in the 0.4.0 build. David asked on 23 December to remove it. `agent/no-reach` does that.
+- The Steward, Troops and Hero tabs of the town are still mostly text in the 0.4.0 build. The three `agent/tab-*` branches rebuild them.
 - Several building pictures are crops that no longer match the place in the town panorama. The forge picture is the shipyard with a glow, because no painting shows an anvil.
 - The goal line names the market while the first lantern moment still plays. Lantern Moths have no ally frame in battle. The third lantern has no lantern sound.
 - The gold dot on the Town button shows when a building is affordable, even when the purchase would go below the gold reserve.
@@ -59,9 +75,9 @@ Decisions that David has not seen yet:
 
 ### Local recovery
 
-Nothing is pushed yet. David approved the push to his public repository on 23 December. The remote `origin` is `git@github-personal:daveprime88/Heroes_3_remake.git`. The alias `github-personal` in `~/.ssh/config` selects David's personal key, `~/.ssh/id_ed25519_personal`. On 23 December `ssh -o BatchMode=yes -T git@github-personal` still answered "Permission denied (publickey)". The only SSH agent on the Mac held the work key and not the personal key, whose fingerprint starts `SHA256:vNqQ1nwl`. The personal key has a passphrase. David loads it with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_personal`. Do not ask for the passphrase. The plain host `github.com` signs in as the work account, which has no write access.
+The build branch `agent/three-lanterns-build` and the branches `backup/01` to `backup/11` are on `origin` since 23 December. The remote `origin` is `git@github-personal:daveprime88/Heroes_3_remake.git`, a public repository on David's personal account. The alias `github-personal` in `~/.ssh/config` selects David's personal key, `~/.ssh/id_ed25519_personal`. Push with `git push origin agent/three-lanterns-build 'refs/heads/backup/*:refs/heads/backup/*'`. Do not push the `agent/*` work branches.
 
-When `ssh-add -l` lists the personal key, push with `git push -u origin agent/three-lanterns-build 'refs/heads/backup/*:refs/heads/backup/*'`. The commits carry the agent address `david.prime+llm@o8t.com`. Until the push works, keep signed local commits and backup branches. Run `git branch --list 'backup/*' -vv` to see the checkpoints. Keep working on the development branch.
+If a push answers "Permission denied (publickey)", the SSH agent has lost the personal key, whose fingerprint starts `SHA256:vNqQ1nwl`. Check with `ssh-add -l`. David loads the key with `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_personal`. Do not ask for the passphrase. The plain host `github.com` signs in as the work account, which has no write access. The commits carry the agent address `david.prime+llm@o8t.com`. Keep signed commits and a backup branch for each milestone. Keep working on the development branch.
 
 The toolchain lives outside the repository under `~/.local/share/three-lanterns-toolchain/`. The Godot executable is `Godot.app/Contents/MacOS/Godot` there. David accepted Google's Android SDK terms and authorised local SDK and emulator setup. The dedicated Android 36 test device is `LanternPixel6a` on `emulator-5580`. Preserve the existing release key and password folder at `~/.local/share/three-lanterns-signing/`. Never commit that folder.
 
@@ -79,7 +95,14 @@ The toolchain lives outside the repository under `~/.local/share/three-lanterns-
 - David pushes to a public repository and accepts that (23 December).
 - Prefer pictures to text. David wants a thumbnail for each unit in the town and in the hero's army, a picture for each building, and more weight on what each building does.
 - The opening gives at most three pages of story before the player controls the hero. Teach the rest with small hints during play.
-- Mark the end of each day with a transition. Show the hero's reach for the day as a thin green dotted outline.
+- Mark the end of each day with a transition. David is "really happy" with the one in 0.4.0.
+- No reach outline on the map. David asked for a thin green dotted outline on 22 December, saw it in 0.4.0 and asked on 23 December to remove it: "I think it just adds clutter", and "it's always going to be blocky" on a square-tile map. "People will figure out what their limitations are." Do not add overlay lines to the map.
+- Rebuild "most or all tabs" of the town in the style of the Buildings tab, "with pictures and shorter descriptions". David likes the building picture cards. He wants unit thumbnails organised the same way. The journal may stay text.
+- Shuffle the music: "shuffled each time you enter a town or go into an area, and it will just play a different song". David heard the six new tracks and is "pretty happy" with them: similar in style to the earlier tracks is "the right balance".
+- Rework the earlier `map` and `town` tracks "to be a little more orchestral", together with Astra 6.3.
+- "Astra" always means an Astra 6.3 sub-agent. David wants Astra 6.3 to assess the music and the gameplay and to help make the game more fun and more polished. The coordinator may use its own judgment or defer to Astra's.
+- Update this handoff after every prompt from David, not only at a milestone.
+- David likes the level-up cards and the ending recap of 0.4.0.
 - David likes the lanterns and calls the combat excellent. Do not rework either without a reason.
 - Play each working version. Record which choices were fun, what slowed play, and what changed after a replay. David wants the team to act on useful improvements and maintain an ideas list.
 
@@ -204,7 +227,7 @@ The viewer passed a local Chrome test on macOS with all 19 video bookmarks, all 
 
 ## Coordination
 
-Use Claude Opus 5.5 for implementation, review and playtests. Claude Fable 5.2 coordinates and makes design decisions. OpenAI models were out of quota on 22 December. Give each agent the relevant capture times and the latest decisions. Review the results against the actual media. The full-resolution battle opening resolves a thumbnail miscount and the audio confirms the importance of morale and luck.
+Use Claude Opus 5.5 for implementation, review and playtests. Claude Fable 5.2 coordinates and makes design decisions. Use Astra 6.3 for music work and for a second opinion on fun and polish. Start it with the T3 Code tool `delegate_task`, provider `codex`, model `gpt-6.3-astra`. OpenAI models were out of quota on 22 December and worked again on 23 December. Give each agent the relevant capture times and the latest decisions. Review the results against the actual media. The full-resolution battle opening resolves a thumbnail miscount and the audio confirms the importance of morale and luck.
 
 Use short signed commits on a dedicated branch. Read the user's agent identity instructions before committing. Verify each signature and create local backup branches while remote access is unavailable. Keep source recordings, private keys and local transcripts out of Git.
 

@@ -303,6 +303,39 @@ func test_the_send_card_leaves_the_recruits_in_view() -> void:
 			check(first.get_global_rect().size.x <= view.size.x, "%d %s: the card fits the list" % [w, c[0]])
 			_close()
 
+## An army can hold two groups of one kind. The green note marks each group
+## with what the rules would really add to it, and a send then gives each
+## group exactly that, so the card and the rule agree on the screen.
+func test_the_send_card_marks_the_groups_that_gain() -> void:
+	_fresh()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "quay_guard", "count": 4}]
+	game.state["town"]["garrison"] = {"quay_guard": 6, "hillrunner": 2}
+	var sim: Dictionary = game.state.duplicate(true)
+	Town.call_reinforcements(sim)
+	var want := []
+	for i in range(sim["army"].size()):
+		var before := int(game.state["army"][i]["count"]) if i < game.state["army"].size() else 0
+		var gain := int(sim["army"][i]["count"]) - before
+		want.append([sim["army"][i]["type"], before, "+%d" % gain if gain > 0 else ""])
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var seen := []
+	for tile in _tiles(ts._scroll.find_child("Army", true, false)):
+		seen.append([tile.type_key, tile.count, tile.badge])
+	eq(seen, want, "each group carries what the rules add to it")
+	check(["hillrunner", 0, "+2"] in seen, "a new group is a new picture with its number")
+	await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 50)
+	_exact(ts, "Send troops to the hero").pressed.emit()
+	var got := []
+	for g in game.state["army"]:
+		got.append([g["type"], int(g["count"])])
+	var expect := []
+	for g in sim["army"]:
+		expect.append([g["type"], int(g["count"])])
+	eq(got, expect, "the send gives each group what its note said")
+	_close()
+
 ## The hero page says what a swap would change before the player commits:
 ## Swap on a choice card opens both choices of that level, and the look says
 ## what the swap changes. The swap is free and immediate.

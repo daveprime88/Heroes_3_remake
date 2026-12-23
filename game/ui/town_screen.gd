@@ -1704,18 +1704,16 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var col := UI.vbox(10)
 	var rows := UI.hbox(8)
 	var waiting := _troops_present(town["garrison"])
-	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, _send_preview()["stays"])
-	var army := (Game.state["army"] as Array).size()
-	for t in moved:
-		if not Game.state["army"].any(func(a): return a["type"] == t):
-			army += 1
-	here.custom_minimum_size.x = _troops_split(waiting.size(), army, here.get_combined_minimum_size().x)
+	var preview := _send_preview()
+	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, preview["stays"])
+	var army: Array = preview["army"]
+	here.custom_minimum_size.x = _troops_split(waiting.size(), army.size(), here.get_combined_minimum_size().x)
 	rows.add_child(here)
 	var arrow := TownIcon.new("send", 30)
 	arrow.name = "Arrow"
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rows.add_child(arrow)
-	var there := _troops_army_row(moved)
+	var there := _troops_army_row(army)
 	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(there)
 	col.add_child(rows)
@@ -1772,33 +1770,29 @@ func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges
 		box.add_child(row)
 	return box
 
-## The hero's army as pictures with counts, in the order of its groups. The
-## troops that would join carry a green note with their number.
-func _troops_army_row(moved: Dictionary) -> Control:
+## The hero's army as pictures with counts, in the order of its groups. Each
+## group that the troops would join carries a green note with the number it
+## gains, and a group that the troops would start is a new picture at the
+## end. `after` is the army after a send, from the rules, so the notes mark
+## the groups that really gain troops.
+func _troops_army_row(after: Array) -> Control:
 	var box := UI.vbox(4)
 	box.add_child(_caption("With %s" % Game.state["hero"]["name"]))
 	var flow := HFlowContainer.new()
 	flow.name = "Army"
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
-	var shown := {}
-	for a in Game.state["army"]:
-		var t: String = a["type"]
-		var n := int(a["count"])
+	var now: Array = Game.state["army"]
+	for i in range(maxi(now.size(), after.size())):
+		var t: String = (now[i] if i < now.size() else after[i])["type"]
+		var n := int(now[i]["count"]) if i < now.size() else 0
+		var gain := (int(after[i]["count"]) if i < after.size() else n) - n
 		var tile := UnitTile.new(t, n, SEND_TILE)
-		if moved.has(t) and not shown.has(t):
-			tile.badge = "+%d" % int(moved[t])
-		shown[t] = true
-		var look_closer := _troops_tap(func(): open_unit(t, n))
-		tile.tapped.connect(func(_k): look_closer.call())
-		flow.add_child(tile)
-	for t in moved:
-		if shown.has(t):
-			continue
-		var tile := UnitTile.new(t, 0, SEND_TILE)
-		tile.band_text = "new"
-		tile.badge = "+%d" % int(moved[t])
-		var look_closer := _troops_tap(func(): open_unit(t))
+		if n == 0:
+			tile.band_text = "new"
+		if gain > 0:
+			tile.badge = "+%d" % gain
+		var look_closer := _troops_tap(func(): open_unit(t, n if n > 0 else -1))
 		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	if flow.get_child_count() == 0:
@@ -1877,8 +1871,9 @@ static func auto_send_text(on: bool) -> String:
 		return "On: they join at each visit and after a lost battle."
 	return "Off: troops wait here until you send them."
 
-## Who joins the army if the player sends troops now, and who stays.
-## Returns {moved: {type: count}, stays: {type: count}}.
+## Who joins the army if the player sends troops now, who stays, and the
+## army afterwards, from the rules on a copy of the save.
+## Returns {moved: {type: count}, stays: {type: count}, army: [group, ...]}.
 func _send_preview() -> Dictionary:
 	var town: Dictionary = Game.state["town"]
 	var sim: Dictionary = Game.state.duplicate(true)
@@ -1888,7 +1883,7 @@ func _send_preview() -> Dictionary:
 		var n := int(town["garrison"][t]) - int(moved.get(t, 0))
 		if n > 0:
 			stays[t] = n
-	return {"moved": moved, "stays": stays}
+	return {"moved": moved, "stays": stays, "army": sim["army"]}
 
 ## Send troops to the hero. It waits a moment when it appears just after a
 ## hire, so the second tap of a double tap cannot send.

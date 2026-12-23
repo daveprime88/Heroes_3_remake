@@ -1182,6 +1182,60 @@ func test_two_levels_at_once_name_the_level_reached() -> void:
 	eq(_find(row, "Label", "2 levels up!") != null, true, "the mark says 2 levels up!")
 	row.free()
 
+## The first tap on Quick combat says what it costs: the hero may spend mana,
+## and losses stay after a win. The mana sentence comes only when the fight
+## on its own would cast. The question changes nothing in the battle.
+func test_quick_combat_asks_with_its_costs() -> void:
+	var data := _data([{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 9}], [{"type": "fog_wisp", "count": 8}])
+	var bs := _screen(data)
+	var events: int = bs.battle.events.size()
+	bs._quick()
+	eq(bs._info.text, "Fight automatically? Your hero may spend mana. Losses stay after a win. Tap again.", "the question with spells")
+	eq(bs.battle.events.size(), events, "events after the question")
+	eq(bs.battle.commands.size(), 0, "orders after the question")
+	eq(int(bs.battle.hero["mana"]), 30, "mana after the question")
+	check(not bs.battle.auto_player, "the army waits for the second tap")
+	bs._quick()
+	check(bs.battle.auto_player, "the second tap starts Quick combat")
+	_close(bs)
+	data["hero"]["spells"] = []
+	bs = _screen(data)
+	bs._quick()
+	eq(bs._info.text, "Fight automatically? Losses stay after a win. Tap again.", "the question without spells")
+	_close(bs)
+
+## A win that spent mana shows a blue drop with the mana before and after.
+## A win that spent none, and a defeat, which gives the mana back, show none.
+func test_result_shows_the_mana_a_win_spent() -> void:
+	var bs := _won_screen("glade_wisps", 0, -1, 0)
+	check(bs._result_panel.find_child("Mana", true, false) == null, "no mana row when no mana was spent")
+	_close(bs)
+	game.new_game("guardian", 5)
+	game.state["hero"]["mana"] = 10
+	var b: Battle = game.begin_battle("glade_wisps")
+	b.apply({"t": "auto"})
+	eq(b.outcome, "win", "Quick combat wins the glade")
+	check(int(b.hero["mana"]) < 10, "Quick combat spent mana: %d left" % int(b.hero["mana"]))
+	bs = BattleScreen.new()
+	bs.setup(b, "glade_wisps")
+	bs.size = Vector2(1280, 720)
+	game.get_tree().root.add_child(bs)
+	bs._layout()
+	_finish(bs)
+	bs._show_result()
+	var row: Node = bs._result_panel.find_child("Mana", true, false)
+	check(row != null, "the result has a mana row")
+	if row != null:
+		check(row.get_child(0).get("kind") == "mana", "the row starts with a mana drop")
+		eq((row.get_child(1) as Label).text, "Mana: 10 → %d" % int(b.hero["mana"]), "mana before and after")
+	eq(int(game.state["hero"]["mana"]), int(b.hero["mana"]), "the hero keeps the mana that is left")
+	_close(bs)
+	bs = _lost_screen(func(s): s["gold"] = 520)
+	bs.battle.hero["mana"] = 0
+	bs._build_result()
+	check(bs._result_panel.find_child("Mana", true, false) == null, "no mana row after a defeat")
+	_close(bs)
+
 ## A lantern battle shows the lantern, lit after a win.
 func test_lantern_battle_result_shows_the_lantern() -> void:
 	var bs := _won_screen("lantern_market", 0, -1, 0)

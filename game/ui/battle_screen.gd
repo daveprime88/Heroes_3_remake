@@ -998,7 +998,8 @@ func _quick() -> void:
 		return
 	if not _auto_armed:
 		_auto_armed = true
-		_info.text = "Tap Quick combat again: the army fights the rest of the battle on its own."
+		var spends := "Your hero may spend mana. " if _quick_spends_mana() else ""
+		_info.text = "Fight automatically? %sLosses stay after a win. Tap again." % spends
 		return
 	_auto_armed = false
 	# Quick combat speeds up this fight. Only the speed button changes
@@ -1006,6 +1007,13 @@ func _quick() -> void:
 	_fast = true
 	_update_speed_label()
 	_command({"t": "auto"})
+
+## True if Quick combat would cast a spell. A copy of the battle plays the
+## rest on its own from the same seed and orders, so the answer is exact and
+## the battle on screen does not change.
+func _quick_spends_mana() -> bool:
+	var trial := Battle.replay(battle.setup_data, battle.commands + [{"t": "auto"}])
+	return int(trial.hero["mana"]) < int(battle.hero["mana"])
 
 func _clear_selection() -> void:
 	sel_cell = Vector2i(-1, -1)
@@ -1992,6 +2000,10 @@ func _build_result() -> void:
 	col.add_child(UI.label("Enemy losses: %s" % _losses_text(res["killed"]), 20))
 	if win:
 		col.add_child(Pictures.xp_row(int(res["xp"]), _xp_before, _xp_before + int(res["xp"])))
+		# A win keeps the mana that is left. A defeat gives it all back.
+		var mana_before := int(battle.setup_data.get("hero", {}).get("mana", 0))
+		if int(battle.hero["mana"]) != mana_before:
+			col.add_child(Pictures.mana_row(mana_before, int(battle.hero["mana"])))
 	else:
 		var hint_pages: Array = World.STORY.get(res["story"], [])
 		if object_id == "lantern_breakwater":

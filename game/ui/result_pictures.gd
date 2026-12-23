@@ -1,7 +1,7 @@
 extends RefCounted
 ## The pictures on the battle result: a tile for each stack with the number
-## it lost, the experience as a bar toward the next level, and the lantern
-## after a lantern battle.
+## it lost, the experience as a bar toward the next level, the mana that the
+## battle spent, and the lantern after a lantern battle.
 
 const ResultTile := preload("res://ui/result_tile.gd")
 const XpBar := preload("res://ui/xp_bar.gd")
@@ -44,6 +44,16 @@ static func xp_row(gained: int, before: int, after: int) -> HBoxContainer:
 			if is_instance_valid(mark):
 				mark.modulate.a = 1.0)
 		row.add_child(mark)
+	return row
+
+## A blue drop with the hero's mana before and after the battle.
+static func mana_row(before: int, after: int) -> HBoxContainer:
+	var row := UI.hbox(10)
+	row.name = "Mana"
+	row.add_child(RewardIcon.new("mana", 30.0))
+	var text := UI.label("Mana: %d → %d" % [before, after], 20, UI.BLUE)
+	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(text)
 	return row
 
 ## The lantern of a lantern battle: lit after a win, dark after a loss.

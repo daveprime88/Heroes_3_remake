@@ -2174,3 +2174,16 @@ func test_the_hearth_waits_line_shows_once() -> void:
 		await _frames(2)
 		eq(main.adventure._toast.text, main.HEARTH_LATER if id == "candle_morrow" else "", "%s: the line after Not now" % id)
 	_kill()
+
+## The recap counts the memories under a gold candle, as the families page
+## shows them after the boats come home.
+func test_the_recap_shows_a_gold_candle() -> void:
+	_new_save("spellcaster", 80)
+	game.state["lanterns"] = 3
+	game.state["ending"] = "flotilla"
+	var recap: Control = EndingRecap.build(game.state)
+	var kinds: Array = recap.find_children("*", "Control", true, false).map(func(c): return c.get("kind"))
+	check("candle_gold" in kinds, "the recap has a gold candle")
+	check(not "candle" in kinds, "the recap has no blue candle")
+	recap.free()
+	_kill()

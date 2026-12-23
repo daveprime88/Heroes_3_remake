@@ -101,6 +101,9 @@ const OBJECTS := [
 		"bonus": {"atk": 1, "def": 1}, "obstacles": 3},
 ]
 
+## The two travellers in the market. The player takes one of them to the mill.
+const COMPANIONS := ["bram", "odile"]
+
 const PEOPLE := {
 	"hester": {"name": "Hester, the steward", "color": Color(0.85, 0.62, 0.42)},
 	"mote": {"name": "Mote", "color": Color(0.62, 0.84, 1.0)},
@@ -122,6 +125,8 @@ const PEOPLE := {
 ## list of cold hearths after Callum's story, and the chest's choices.
 ## "candle" is the question at an unseen candle. The candle code answers its
 ## "glimmer" choice itself, so Game.apply_effect() never sees it.
+## "bram" and "odile" are each companion's line after the player chooses them
+## on the companion cards in `ui/companion_choice.gd`.
 ## A clue that a later scene or choice needs sits in a scene that every player
 ## sees first: the intro, Mote's scene or a lantern scene, never a memory.
 const STORY := {
@@ -167,20 +172,10 @@ const STORY := {
 		{"who": "hester", "text": "The market is open again: +300 gold a day for Saltmere! Two travellers came in with the traders. Both say they can get you to the mill."},
 	],
 	"bram": [
-		{"who": "bram", "text": "Bram, millwright. The bridge east of town lost its middle planks in the last storm. Give me an afternoon and I'll mend it."},
-		{"who": "bram", "text": "There are drakes past the bridge, mind. You'll have to fight through. I'll keep the army's shields in good repair while you do."},
-		{"who": "narrator", "text": "Choose a companion for the road to the mill. The other traveller stays in town.", "choices": [
-			{"text": "Travel with Bram (mend the bridge, fight the sentries, +1 defence)", "effect": "recruit_bram"},
-			{"text": "Not yet", "effect": ""},
-		]},
+		{"who": "bram", "text": "Right! The bridge east of town first. Then we fight through the drakes, and I'll keep your shields in good repair."},
 	],
 	"odile": [
-		{"who": "odile", "text": "Odile. I grew up in the marsh north of the river. There's a path the drakes don't watch. Wet boots, no fight."},
-		{"who": "odile", "text": "I know the short ways, too. With me, your army walks farther each day."},
-		{"who": "narrator", "text": "Choose a companion for the road to the mill. The other traveller stays in town.", "choices": [
-			{"text": "Travel with Odile (cross the marsh, skip the sentries, +8 movement: 4 more road tiles a day)", "effect": "recruit_odile"},
-			{"text": "Not yet", "effect": ""},
-		]},
+		{"who": "odile", "text": "Good. My marsh path starts north of the river. Wet boots, no fight, and your army walks farther each day."},
 	],
 	"bridge_broken": [
 		{"who": "narrator", "unless": "companion", "text": "The bridge has lost its middle planks. The river runs fast below. A millwright could mend it."},

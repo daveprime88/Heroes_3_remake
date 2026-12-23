@@ -145,7 +145,10 @@ func _run() -> void:
 	await _scene("spellcaster", func():
 		game.set_flag("moth")
 		game.set_flag("lantern1"))
-	await _story_page("odile", "Choose a companion", "companion_choice")
+	main._meet_travellers()
+	await shot("companion_choice")
+	main.get_child(-1).queue_free()
+	await get_tree().process_frame
 	await _scene("spellcaster", func():
 		game.state["companion"] = "odile"
 		game.state["lanterns"] = 2)

@@ -12,6 +12,7 @@ const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
 const UpgradeCard := preload("res://ui/upgrade_card.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
+const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
 
 var screen: Control
@@ -105,7 +106,7 @@ func _on_back() -> void:
 	if top.has_meta("town"):
 		top.closed.emit()
 		return
-	if top is Dialogue or top.has_meta("levelup"):
+	if top is Dialogue or top.has_meta("levelup") or top.has_meta("companions"):
 		return
 	if screen == adventure and adventure != null:
 		show_menu()
@@ -195,6 +196,15 @@ func _continue() -> void:
 	# All three lanterns are lit, but no ending was chosen: ask again.
 	if pending == "" and int(Game.state["lanterns"]) >= 3:
 		pending = "lantern3_after"
+	# A traveller's key is pending while the companion cards are open, and
+	# while the chosen companion speaks. A save from before the cards had the
+	# traveller's whole scene open. Both ask again until a companion is chosen.
+	if pending in World.COMPANIONS:
+		if Game.state["companion"] == "":
+			_meet_travellers()
+			return
+		if Game.state["companion"] != pending:
+			pending = ""
 	if pending != "":
 		story(pending, _follow_up(pending))
 
@@ -340,6 +350,9 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		_candle(r.substr(8))
 	elif r.begins_with("@scholar:"):
 		_scholar(obj)
+	elif r in World.COMPANIONS:
+		if Game.state["companion"] == "":
+			_meet_travellers()
 	else:
 		if r in ["mine", "shrine", "well"]:
 			Sound.sfx("pickup")
@@ -414,6 +427,33 @@ static func _kinds_text(army: Array) -> String:
 		return names[0]
 	var last: String = names.pop_back()
 	return ", ".join(names) + " and " + last
+
+## Both travellers on one panel. Choose recruits that companion, saved with
+## its line as the pending story, then the companion speaks once. Not yet
+## closes the panel with nothing chosen. The panel itself keeps a traveller's
+## key pending, so Continue opens it again.
+func _meet_travellers() -> void:
+	Game.state["pending_story"] = World.COMPANIONS[0]
+	Game.save()
+	# Lambdas capture a local by value when they are made, so they read the
+	# overlay through this dictionary, which is filled in afterwards.
+	var h := {}
+	h["ov"] = CompanionChoice.build(Game.state, func(comp: String):
+		if h["ov"].is_queued_for_deletion() or Game.state["companion"] != "":
+			return
+		h["ov"].queue_free()
+		Game.state["pending_story"] = comp
+		Game.apply_effect("recruit_" + comp)
+		Sound.sfx("pickup")
+		story(comp),
+	func():
+		if h["ov"].is_queued_for_deletion():
+			return
+		h["ov"].queue_free()
+		Game.state["pending_story"] = ""
+		Game.save()
+		_check_level.call_deferred())
+	add_child(h["ov"])
 
 func _candle(id: String) -> void:
 	var o := World.object_by_id(id)
@@ -503,7 +543,7 @@ func _check_level() -> void:
 	for c in get_children():
 		if c.is_queued_for_deletion():
 			continue
-		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment"):
+		if c.has_meta("levelup") or c is Dialogue or c.has_meta("lantern_moment") or c.has_meta("companions"):
 			return
 	show_levelup()
 

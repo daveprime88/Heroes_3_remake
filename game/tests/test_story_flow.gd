@@ -187,6 +187,7 @@ func test_home_offer_survives_a_kill_and_charges_once() -> void:
 	eq(int(_saved()["gold"]), 700, "no second charge")
 
 ## The ledger guess and the companion choice are saved with the scene's end.
+## The companion is chosen on the cards.
 func test_ledger_guess_and_companion_survive_a_kill() -> void:
 	_new_save("guardian", 26)
 	game.state["pending_story"] = "lantern2_after"
@@ -195,13 +196,135 @@ func test_ledger_guess_and_companion_survive_a_kill() -> void:
 	await _continue_game()
 	await _finish(_dialogue(), "guess_hester")
 	eq(_saved()["guess"], "hester", "guess saved")
+	# A save from before the companion cards had Odile's scene open.
 	game.state["pending_story"] = "odile"
 	game.save()
 	await _continue_game()
-	await _finish(_dialogue(), "recruit_odile")
+	var ov := _companions()
+	check(ov != null, "the companion cards open again")
+	if ov == null:
+		return
+	ov.find_child("ChooseOdile", true, false).pressed.emit()
+	await _frames()
+	await _finish(_dialogue())
 	var s := _saved()
 	eq(s["companion"], "odile", "companion saved")
 	eq(s["pending_story"], "", "nothing pending")
+
+func _companions() -> Control:
+	for c in main.get_children():
+		if c.has_meta("companions") and not c.is_queued_for_deletion():
+			return c
+	return null
+
+## A save with the market lantern lit and the hero between the travellers.
+func _at_market(cls: String, seed_value: int) -> void:
+	_new_save(cls, seed_value)
+	game.set_flag("moth")
+	game.set_flag("lantern1")
+	game.state["lanterns"] = 1
+	game.state["hero"]["pos"] = [9, 18]
+	game._reveal_around(Vector2i(9, 18))
+	game.save()
+
+## Reaching either traveller opens one panel with both on cards. Each card
+## shows its route and the number its companion gives, from the rules, and
+## the morale that both give. Choose waits for the delay of a story choice,
+## recruits exactly one companion once, and the companion then speaks one
+## line. The meeting takes two taps, one fewer than the old scene. Continue
+## keeps the choice.
+func test_either_traveller_shows_both_companions() -> void:
+	for pair in [["bram", "odile"], ["odile", "bram"]]:
+		var met: String = pair[0]
+		var pick: String = pair[1]
+		_at_market("guardian", 41)
+		await _continue_game()
+		var alone := Progression.stats(game.state)
+		main.adventure._use_object(World.object_by_id(met))
+		await _frames()
+		check(_dialogue() == null, "no story page before the cards, from %s" % met)
+		var ov := _companions()
+		check(ov != null, "the cards open from %s" % met)
+		if ov == null:
+			return
+		var want := {}
+		for comp in World.COMPANIONS:
+			var sim: Dictionary = game.state.duplicate(true)
+			sim["companion"] = comp
+			var st := Progression.stats(sim)
+			want[comp] = {"defence": int(st["defense"]) - int(alone["defense"]),
+				"tiles": (int(st["max_mp"]) - int(alone["max_mp"])) / int(World.COST["="]),
+				"morale": int(st["morale"]) - int(alone["morale"])}
+		eq(want["bram"]["defence"], 1, "Bram gives one defence in the rules")
+		eq(want["odile"]["tiles"], 4, "Odile gives four road tiles in the rules")
+		for comp in World.COMPANIONS:
+			var name: String = String(World.PEOPLE[comp]["name"]).get_slice(",", 0)
+			var card: Node = ov.find_child("Card" + name, true, false)
+			check(card != null, "a card for %s, from %s" % [name, met])
+			if card == null:
+				return
+			check(card.find_child("Route", true, false) != null, "%s's route" % name)
+			var big: int = want[comp]["defence"] if comp == "bram" else want[comp]["tiles"]
+			eq(card.find_child("Figure", true, false).text, "+%d" % big, "%s's figure" % name)
+			eq(card.find_child("Morale", true, false).find_child("Count", true, false).text, "+%d Morale" % want[comp]["morale"], "%s's morale" % name)
+			var choose: Button = card.find_child("Choose" + name, true, false)
+			check(choose != null and choose.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s's Choose waits before it takes a tap" % name)
+		var pick_name := String(World.PEOPLE[pick]["name"]).get_slice(",", 0)
+		var b: Button = ov.find_child("Choose" + pick_name, true, false)
+		b.pressed.emit()
+		b.pressed.emit()
+		ov.find_child("Choose" + String(World.PEOPLE[met]["name"]).get_slice(",", 0), true, false).pressed.emit()
+		await _frames()
+		var s := _saved()
+		eq(s["companion"], pick, "one companion, picked from %s" % met)
+		eq(s["pending_story"], pick, "the companion's line is pending")
+		var joined := 0
+		for line in s["journal"]:
+			if String(line).contains("joined you"):
+				joined += 1
+		eq(joined, 1, "one companion joins after three presses")
+		var d := _dialogue()
+		check(d != null and d.pages.size() == 1 and d.pages[0]["who"] == pick, "%s speaks one line" % pick)
+		check(_companions() == null, "the cards close")
+		if d == null:
+			return
+		await _finish(d)
+		eq(_saved()["pending_story"], "", "nothing pending after the line")
+		await _continue_game()
+		check(_companions() == null and _dialogue() == null, "Continue asks nothing more")
+		eq(game.state["companion"], pick, "Continue keeps %s" % pick)
+		check(Progression.stats(game.state)["morale"] == alone["morale"] + 1, "the companion's morale counts")
+	_kill()
+
+## Not yet closes the cards with no companion and nothing pending, and both
+## travellers wait. While the cards are open, Back closes nothing and Continue
+## opens them again.
+func test_not_yet_keeps_both_travellers() -> void:
+	_at_market("spellcaster", 42)
+	await _continue_game()
+	main.adventure._use_object(World.object_by_id("odile"))
+	await _frames()
+	check(_companions() != null, "the cards open")
+	check(String(_saved()["pending_story"]) in World.COMPANIONS, "the open cards are saved")
+	main._on_back()
+	await _frames()
+	check(_companions() != null, "Back makes no choice")
+	await _continue_game()
+	var ov := _companions()
+	check(ov != null, "Continue opens the cards again")
+	if ov == null:
+		return
+	var later := _button_in(ov, "Not yet")
+	check(later != null and later.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Not yet waits before it takes a tap")
+	later.pressed.emit()
+	await _frames()
+	check(_companions() == null and _dialogue() == null, "Not yet returns to the map")
+	eq(_saved()["companion"], "", "no companion")
+	eq(_saved()["pending_story"], "", "nothing pending")
+	main.adventure._use_object(World.object_by_id("bram"))
+	await _frames()
+	check(_companions() != null, "both travellers wait")
+	_kill()
 
 ## The chest pays once, even if the app stops while its choice is open.
 func test_chest_pays_once_after_a_kill() -> void:

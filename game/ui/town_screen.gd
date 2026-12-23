@@ -379,7 +379,7 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 		resized.connect(_steward_resized)
 	var cols := UI.hbox(int(Steward.GAP))
 	v.add_child(cols)
-	var left := UI.vbox(8)
+	var left := UI.vbox(6)
 	left.name = "StewardNext"
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
@@ -409,18 +409,32 @@ func _fill_steward(v: Control, town: Dictionary) -> void:
 	for k in Town.PLANS:
 		plans.add_child(_plan_card(k, town))
 	right.add_child(plans)
-	right.add_child(_caption("Hester's jobs"))
+	# Each job card says what it does, so the jobs need no caption, and the
+	# panel stays as low as before over the painting.
 	var jobs := UI.hbox(8)
 	for job in Steward.JOBS:
 		jobs.add_child(_job_card(job, town))
 	right.add_child(jobs)
 	right.add_child(_caption("Reserve · Hester keeps it"))
 	right.add_child(_reserve_row(town))
+	_steward_fit(left, right)
+
+## Gives the next building's picture the height that the rest of the left
+## column leaves beside the settings, so both columns end level and the
+## panel keeps one height when a job turns on.
+func _steward_fit(left: Control, right: Control) -> void:
+	var pics := left.find_children("Picture_*", "Control", true, false)
+	if pics.is_empty():
+		return
+	var pic: Control = pics[0]
+	var gap := right.get_combined_minimum_size().y - left.get_combined_minimum_size().y
+	var h := pic.custom_minimum_size.y + gap
+	pic.custom_minimum_size.y = roundf(clampf(h, Steward.PICTURE_MIN, pic.custom_minimum_size.x / Steward.PICTURE_SHAPE))
 
 ## Hester's portrait and name and the "?" that opens the help panel, then the
 ## gold in town tomorrow. A tap on the portrait opens the help panel too.
 func _steward_top(out: Dictionary) -> VBoxContainer:
-	var top := UI.vbox(4)
+	var top := UI.vbox(2)
 	var head := UI.hbox(10)
 	var face := UI.portrait("hester", UI.TOUCH)
 	face.name = "Hester"
@@ -459,21 +473,14 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 			build = {"key": e["built"][0], "day": int(e["day"])}
 		if hire.is_empty() and not e["hired"].is_empty():
 			hire = {"counts": e["hired"], "cost": int(e["hire_cost"]), "day": int(e["day"])}
-	# The picture takes the height that the hire card and the homes leave, so
-	# the left column ends level with the settings beside it.
-	var extra := 0.0
-	if town["auto_recruit"]:
-		extra += Steward.HIRE_CARD_HEIGHT
-	if Game.flag("ferryman") and typeof(Game.state.get("homes", null)) == TYPE_DICTIONARY:
-		extra += Steward.FACT_HEIGHT
 	if nb.is_empty():
-		col.add_child(_plan_done_card(town, extra))
+		col.add_child(_plan_done_card(town))
 	elif not town["auto_build"]:
-		col.add_child(_next_building_card(nb["key"], _next_tag(town), extra, true))
+		col.add_child(_next_building_card(nb["key"], _next_tag(town), true))
 	elif not build.is_empty():
-		col.add_child(_next_building_card(build["key"], _steward_when(build["day"]), extra))
+		col.add_child(_next_building_card(build["key"], _steward_when(build["day"])))
 	else:
-		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size(), extra))
+		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size()))
 	if town["auto_recruit"]:
 		if hire.is_empty():
 			var none := _steward_fact("", "Nothing to hire yet", UI.DIM)
@@ -486,20 +493,17 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 func _steward_when(day: int) -> String:
 	return "Tomorrow" if day == int(Game.state["day"]) + 1 else "Day %d" % day
 
-## The size of the next building's picture. It is as wide as the left
-## column and takes the height that `extra` leaves beside the settings, at
-## least a strip and at most the shape of a building card's picture.
-func _steward_picture_size(extra: float, lines: int) -> Vector2:
-	var w := maxf(_steward_width - 20.0, 160.0)
-	var room := Steward.SETTINGS_HEIGHT - Steward.HEAD_HEIGHT - Steward.CARD_FRAME - Steward.LINE_HEIGHT * lines - extra
-	return Vector2(w, roundf(clampf(room, 84.0, w / 1.75)))
+## The size of the next building's picture before `_steward_fit` sets its
+## height: as wide as the left column, at the smallest height.
+func _steward_picture_size() -> Vector2:
+	return Vector2(maxf(_steward_width - 20.0, 160.0), Steward.PICTURE_MIN)
 
 ## The next building as a card: its picture with the badges of the Buildings
 ## page and a tag that says when, then its name and its cost. When the player
 ## builds it by hand (`manual`), a second line says how much gold is missing
 ## or that it uses the reserve, as on the Buildings page. A tap anywhere on
 ## the card opens the building's closer look.
-func _next_building_card(key: String, tag: String, extra := 0.0, manual := false) -> PanelContainer:
+func _next_building_card(key: String, tag: String, manual := false) -> PanelContainer:
 	var gold := int(Game.state["gold"])
 	var cost := int(Town.BUILDINGS[key]["cost"])
 	var look := Info.state(Game.state["town"], key, gold)
@@ -509,7 +513,7 @@ func _next_building_card(key: String, tag: String, extra := 0.0, manual := false
 	elif manual and Forecast.reserve_used(Game.state, cost) > 0:
 		note = _steward_fact("", "Uses reserve", UI.GOLD)
 	var col := UI.vbox(6)
-	var ps := _steward_picture_size(extra, 2 if note != null else 1)
+	var ps := _steward_picture_size()
 	var pic := Info.picture(key, look, ps.x, ps.y)
 	pic.tag = tag
 	pic.tapped.connect(func(_k): open_building(key))
@@ -534,11 +538,11 @@ func _next_building_card(key: String, tag: String, extra := 0.0, manual := false
 
 ## Every building in the plan stands: the plan's last building with the Built
 ## ribbon, and how many of the plan's buildings stand. A tap opens its look.
-func _plan_done_card(town: Dictionary, extra: float) -> PanelContainer:
+func _plan_done_card(town: Dictionary) -> PanelContainer:
 	var order: Array = Town.PLANS[town["plan"]]["order"]
 	var key: String = order[-1]
 	var col := UI.vbox(6)
-	var ps := _steward_picture_size(extra, 1)
+	var ps := _steward_picture_size()
 	var pic := Info.picture(key, "built", ps.x, ps.y)
 	pic.tag = "Plan complete"
 	pic.tapped.connect(func(_k): open_building(key))
@@ -581,7 +585,12 @@ func _next_hire_card(counts: Dictionary, cost: int, when: String) -> PanelContai
 	row.add_child(col)
 	var card := PanelContainer.new()
 	card.name = "NextHire"
-	card.add_theme_stylebox_override("panel", Steward.card_box(false))
+	# The tiles are touch targets already, so the frame stays thin above and
+	# below them and leaves the height to the building's picture.
+	var box := Steward.card_box(false)
+	box.content_margin_top = 4
+	box.content_margin_bottom = 4
+	card.add_theme_stylebox_override("panel", box)
 	card.add_child(row)
 	var first: String = kinds[0]
 	_tappable(card, func(): open_unit(first))
@@ -624,9 +633,9 @@ func _plan_card(key: String, town: Dictionary) -> Button:
 		_refresh())
 	return b
 
-## A job as a switch card: its picture, a switch that reads On or Off, and
-## its name. A job that is on has the gold frame. A tap turns it on or off
-## and saves at once.
+## A job as a switch card: its picture, a switch that reads On or Off, its
+## name and what it does in two words. A job that is on has the gold frame.
+## A tap turns it on or off and saves at once.
 func _job_card(job: Dictionary, town: Dictionary) -> Button:
 	var key: String = job["key"]
 	var on: bool = town.get(key, false)
@@ -640,7 +649,11 @@ func _job_card(job: Dictionary, town: Dictionary) -> Button:
 	n.autowrap_mode = TextServer.AUTOWRAP_OFF
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(n)
-	var b := Steward.card_button(col, on, Vector2(0, 80))
+	var words := UI.label(job["words"], 16, UI.INK if on else UI.DIM)
+	words.autowrap_mode = TextServer.AUTOWRAP_OFF
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(words)
+	var b := Steward.card_button(col, on, Vector2(0, 100))
 	b.name = "Job_" + key
 	b.accessibility_name = "%s: %s" % [job["name"], "On" if on else "Off"]
 	b.pressed.connect(func():

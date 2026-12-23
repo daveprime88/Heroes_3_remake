@@ -13,28 +13,21 @@ const SpellPicture := preload("res://ui/spell_picture.gd")
 const SETTINGS_WIDTH := 372.0
 ## The space between the two columns of the page.
 const GAP := 16.0
-## The heights that share the left column, so the next building's picture can
-## take what is left and the column ends level with the settings: the
-## settings column, Hester's row and the gold line with the space under
-## them, a card's frame, one line of words on a card with the space above
-## it, the hire card with the space above it, and a one-line fact with the
-## space above it.
-const SETTINGS_HEIGHT := 344.0
-const HEAD_HEIGHT := 94.0
-const CARD_FRAME := 20.0
-const LINE_HEIGHT := 32.0
-const HIRE_CARD_HEIGHT := 84.0
-const FACT_HEIGHT := 32.0
+## The next building's picture takes the height that the left column leaves
+## beside the settings: at least PICTURE_MIN, and at most its width divided
+## by PICTURE_SHAPE, a little taller than a picture on the Buildings page.
+const PICTURE_MIN := 60.0
+const PICTURE_SHAPE := 1.6
 
 ## What each plan puts first, in two words.
 const PLAN_WORDS := {"growth": "Gold first", "defence": "Troops first", "magic": "Spells first"}
 
-## Hester's three jobs: the save key, the name on the card and its picture.
-## Every adventure starts with all three off.
+## Hester's three jobs: the save key, the name on the card, its picture and
+## what it does in two words. Every adventure starts with all three off.
 const JOBS := [
-	{"key": "auto_build", "name": "Auto-build", "icon": "hammer"},
-	{"key": "auto_recruit", "name": "Auto-hire", "icon": "troop"},
-	{"key": "auto_send", "name": "Auto-send", "icon": "speed"},
+	{"key": "auto_build", "name": "Auto-build", "icon": "hammer", "words": "Builds daily"},
+	{"key": "auto_recruit", "name": "Auto-hire", "icon": "troop", "words": "Hires daily"},
+	{"key": "auto_send", "name": "Auto-send", "icon": "speed", "words": "To the hero"},
 ]
 
 const CARD := Color(0.1, 0.12, 0.2, 0.92)

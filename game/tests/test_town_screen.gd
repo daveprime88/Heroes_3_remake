@@ -1352,7 +1352,7 @@ func _named(root: Node, spoken: String) -> Button:
 	return null
 
 ## The steward states a player meets, for the checks that run in each.
-const STEWARD_STATES := ["day one", "little gold", "all jobs", "all built"]
+const STEWARD_STATES := ["day one", "little gold", "all jobs", "all built", "hire and homes"]
 
 ## Sets up the save for one of STEWARD_STATES.
 func _steward_state(s: String) -> void:
@@ -1377,6 +1377,17 @@ func _steward_state(s: String) -> void:
 			game.set_flag("ferryman")
 			game.state["homes"] = {"candle_steps": true}
 			_opt_in()
+		"hire and homes":
+			# Building by hand with too little gold, Auto-hire on and the
+			# homes counted: the fullest left column a player meets.
+			_fresh(1200)
+			game.state["day"] = 9
+			game.state["town"]["last_day"] = 9
+			for k in ["hall", "market", "inn"]:
+				Town.restore(game.state["town"], k)
+			game.set_flag("ferryman")
+			game.state["homes"] = {"candle_steps": true}
+			game.state["town"]["auto_recruit"] = true
 
 ## The steward page shows no paragraph: every label is one line of at most
 ## STEWARD_TEXT_MAX characters, and so is every tag on a picture. The longer
@@ -1601,6 +1612,47 @@ func test_steward_page_follows_a_new_screen_width() -> void:
 	var narrow: float = ts._panel.find_child("Picture_hall", true, false).custom_minimum_size.x
 	check(narrow < wide, "the picture narrowed from %d to %d" % [int(wide), int(narrow)])
 	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the page fits its panel")
+	_close()
+
+## The two columns of the steward page end level in every state: the next
+## building's picture takes the height that the cards under it leave, so
+## Hester's row lines up with the plan, and the panel keeps one height when a
+## job turns on. The picture stays large enough to show its building.
+func test_steward_columns_end_level() -> void:
+	for w in [1280, 1560, 1600]:
+		for s in STEWARD_STATES:
+			_steward_state(s)
+			var ts := _screen(true, false, w, 720)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var left: Control = ts._panel.find_child("StewardNext", true, false)
+			var right: Control = ts._panel.find_child("StewardSettings", true, false)
+			var lh := left.get_combined_minimum_size().y
+			var rh := right.get_combined_minimum_size().y
+			check(absf(lh - rh) <= 2.0, "%d %s: the left column is %d tall, the settings %d" % [w, s, int(lh), int(rh)])
+			check(absf(left.global_position.y - right.global_position.y) <= 2.0, "%d %s: the columns start level" % [w, s])
+			var pic: Control = ts._panel.find_children("Picture_*", "Control", true, false)[0]
+			check(pic.size.y >= 60.0, "%d %s: the picture is %d tall" % [w, s, int(pic.size.y)])
+			_close()
+
+## Each job card says in two words what the job does, as each plan card
+## does, so a beginner reads it without the help panel. The words and
+## pictures of every plan card and job card fit inside the card.
+func test_steward_job_cards_say_what_they_do() -> void:
+	_fresh()
+	var ts := _screen()
+	var want := {"Auto-build": "Builds daily", "Auto-hire": "Hires daily", "Auto-send": "To the hero"}
+	for name in want:
+		var card := _named(ts, name + ": Off")
+		check(card != null and _all_text(card).contains(want[name]), "%s says '%s'" % [name, want[name]])
+	for n in ts._panel.find_children("*", "Button", true, false):
+		var b := n as Button
+		if not (b.name.begins_with("Plan_") or b.name.begins_with("Job_")):
+			continue
+		var content: Control = b.get_child(0).get_child(0)
+		var need := content.get_combined_minimum_size() + Vector2(16, 16)
+		check(need.y <= b.size.y + 1.0, "%s: the content needs %d of %d high" % [b.name, int(need.y), int(b.size.y)])
+		check(need.x <= b.size.x + 1.0, "%s: the content needs %d of %d wide" % [b.name, int(need.x), int(b.size.x)])
 	_close()
 
 ## The building list has no half-empty rows and stays about as short as the

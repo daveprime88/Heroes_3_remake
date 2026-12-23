@@ -595,6 +595,13 @@ func _show_find() -> void:
 		adventure.toast(_find_toast)
 	_find_toast = ""
 
+## How dark the backdrop of the level-up page is, so that nothing behind it
+## competes with its text. The screen blends in linear light, so a dim lets
+## through more than its alpha suggests. On the recap the ending's lines sit
+## right behind the page's own, so there the backdrop is solid.
+const LEVELUP_DIM := 0.9
+const LEVELUP_DIM_RECAP := 1.0
+
 func show_levelup() -> void:
 	var home: bool = Game.state["ending"] != ""
 	var lvl: int = Game.state["hero"]["picks"].size() + 2
@@ -626,7 +633,7 @@ func show_levelup() -> void:
 			else:
 				_check_level.call_deferred()))
 	col.add_child(row)
-	h["ov"] = UI.overlay(col, 0.7)
+	h["ov"] = UI.overlay(col, LEVELUP_DIM_RECAP if home else LEVELUP_DIM)
 	h["ov"].set_meta("levelup", true)
 	if home:
 		h["ov"].set_meta("closable", true)

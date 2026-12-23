@@ -1796,3 +1796,41 @@ func test_the_candles_turn_gold_on_the_homecoming_page() -> void:
 		eq(d.find_children("*", "Control", true, false).filter(func(c): return c.get("kind") == "candle").size(), 0, "%s: no blue candle on the families page" % e)
 		Sound.reduced_motion = before
 	_kill()
+
+## The level-up page hides what is behind it, so nothing competes with its
+## lines: on the recap its backdrop is solid, and on the map it is dark. On
+## each screen the whole page shows.
+func test_the_level_up_page_hides_what_is_behind_it() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("spellcaster", 73)
+		game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+		game.state["lanterns"] = 3
+		game.state["ending"] = "beacon"
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		_control("View hero").pressed.emit()
+		_control("Choose now").pressed.emit()
+		await _frames(3)
+		var ov: Control = main.get_child(-1)
+		check(ov.has_meta("levelup"), "width=%d: the level-up opens on the recap" % width)
+		var back := ov.get_child(0) as ColorRect
+		check(back != null and back.color.a >= 1.0, "width=%d: a solid backdrop on the recap" % width)
+		var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+		for c in ov.find_children("*", "Control", true, false):
+			if c is Label or c is Button:
+				check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s shows whole" % [width, c.name])
+		_kill()
+	_new_save("spellcaster", 74)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	var ov: Control = null
+	for c in main.get_children():
+		if c.has_meta("levelup") and not c.is_queued_for_deletion():
+			ov = c
+	check(ov != null, "the level-up opens on the map")
+	if ov != null:
+		check((ov.get_child(0) as ColorRect).color.a >= 0.89, "a dark backdrop on the map")
+	_kill()

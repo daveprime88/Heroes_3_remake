@@ -1913,18 +1913,6 @@ func _icon_fact(kind: String, text: String, color: Color) -> Control:
 	row.add_child(l)
 	return row
 
-## Troops as pictures with counts, in the order given. A tap on one shows
-## its strengths.
-func _unit_row(counts: Dictionary, px := 72) -> HFlowContainer:
-	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 8)
-	flow.add_theme_constant_override("v_separation", 8)
-	for t in counts:
-		var tile := UnitTile.new(t, int(counts[t]), px)
-		tile.tapped.connect(func(k): open_unit(k, int(counts[k])))
-		flow.add_child(tile)
-	return flow
-
 ## The hero's army as on the map: a picture and a count for each group, with
 ## the name below. A tap shows that group's strengths.
 func _army_tiles() -> Control:

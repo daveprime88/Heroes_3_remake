@@ -1535,7 +1535,9 @@ func _troops_needs_chip(dw: String) -> Control:
 	_tappable(row, open)
 	return row
 
-## The price of one and the recruits each week, as icons with numbers.
+## The price of one and the recruits each week, as icons with numbers. The
+## weekly growth is green, as at a working dwelling, only once the dwelling
+## stands. Before that it is grey, with a grey sheaf.
 func _troop_facts(t: String, town: Dictionary) -> Control:
 	var facts := HFlowContainer.new()
 	facts.name = "Facts"
@@ -1543,7 +1545,12 @@ func _troop_facts(t: String, town: Dictionary) -> Control:
 	facts.add_theme_constant_override("v_separation", 4)
 	facts.add_child(_icon_fact("coin", "%d each" % int(Creatures.t(t)["cost"]), UI.GOLD))
 	var g := TroopsInfo.growth(town, t)
-	facts.add_child(_icon_fact("growth", "+%d a week" % g, UI.GREEN if g > 0 else UI.DIM))
+	var built: bool = town["built"].has(TroopsInfo.dwelling(t))
+	var grow := _icon_fact("growth", "+%d a week" % g, UI.GREEN if g > 0 and built else UI.DIM)
+	grow.name = "Growth"
+	if not built:
+		grow.get_child(0).modulate = Color(0.55, 0.55, 0.55)
+	facts.add_child(grow)
 	return facts
 
 ## True just after a hire or a send. The list was built again under the

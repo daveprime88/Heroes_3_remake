@@ -107,9 +107,9 @@ def build() -> Piece:
     # The short "fast strings" preset renders about 15 dB under the
     # sustained presets, as in the storm's ostinato.
     low = Part("low_strings", 48, pan=0.4, gain_db=15, reverb=0.22, vel=(45, 105), hp=40, humanize=0.004,
-               dyn=[(0, .55), (beat(5), .55), (beat(13), .6), (beat(21), .55), (beat(27), .72),
+               dyn=[(0, .63), (beat(4) + 2, .63), (beat(5), .55), (beat(13), .6), (beat(21), .55), (beat(27), .72),
                     (beat(29), .78), (beat(36), .82), (beat(37), .7), (beat(40), .6), (beat(41), .55),
-                    (beat(45), .55)])
+                    (beat(44), .55), (beat(45), .63)])
     low.add(gallop(intro + a1 + a2 + rise + a3, pitch("D2"), pitch("C#3")))
     # In the climax the gallop drops out and returns on the last chord.
     low.add([n for n in gallop(peak[-1:], pitch("D2"), pitch("C#3")) if n.t >= beat(40) + 2])
@@ -118,8 +118,8 @@ def build() -> Piece:
     # -15 cents keeps these 10 cents from the violins and 5 from the gallop.
     spic = Part("spiccato", 48, pan=0.1, gain_db=14, reverb=0.28, vel=(45, 100), hp=140, humanize=0.004,
                 detune=-15.0,
-                dyn=[(0, .52), (beat(5), .5), (beat(13), .52), (beat(21), .6), (beat(27), .72),
-                     (beat(29), .5), (beat(37), .5), (beat(41), .52), (beat(45), .52)])
+                dyn=[(0, .59), (beat(4) + 2, .59), (beat(5), .5), (beat(13), .52), (beat(21), .6), (beat(27), .72),
+                     (beat(29), .5), (beat(37), .5), (beat(41), .52), (beat(44), .52), (beat(45), .59)])
     spic.add(pairs(intro, pitch("D4")))
     spic.add(pairs(a1 + a2, pitch("A4")))
     spic.add(motif_figures(rise, pitch("A3")))
@@ -133,8 +133,8 @@ def build() -> Piece:
     cb.add(roots(allc, pitch("C#2"), pitch("C3")))
 
     # --- Strings: the tune and the lines ---------------------------------------
-    vc = cellos(dyn=[(beat(5), .6), (beat(9), .66), (beat(12) + 2, .55), (beat(13), .36), (beat(20) + 3, .36),
-                     (beat(21), .5),
+    vc = cellos(dyn=[(beat(5), .7), (beat(6), .615), (beat(9), .66), (beat(12) + 2, .55),
+                     (beat(13), .36), (beat(20) + 3, .36), (beat(21), .5),
                      (beat(25), .6), (beat(28), .72), (beat(29), .74), (beat(33), .8), (beat(37), .86),
                      (beat(40) + 2, .5)])
     vc.add(at(DUSK, 5, B))
@@ -161,7 +161,7 @@ def build() -> Piece:
     vln.add(at(DUSK, 29, B, transpose=12))
     vln.add(at(CLIMAX, 37, B))
 
-    trem = tremolo(dyn=[(0, .28), (beat(5), .25), (beat(21), .25), (beat(25), .4), (beat(28), .6),
+    trem = tremolo(dyn=[(0, .31), (beat(4), .3), (beat(5), .25), (beat(21), .25), (beat(25), .4), (beat(28), .6),
                         (beat(29), .25), (beat(41), .28), (beat(45), .28)])
     trem.add(pad(intro, pitch("A4"), pitch("F5"), 2))
     trem.add(pad(rise[4:], pitch("G4"), pitch("E5"), 3))
@@ -184,7 +184,7 @@ def build() -> Piece:
 
     # --- Brass --------------------------------------------------------------------
     # The horns stay under the strings: chords, never the tune.
-    hn = horns(dyn=[(0, .32), (beat(5), .3), (beat(13), .28), (beat(21), .3), (beat(27), .42),
+    hn = horns(dyn=[(0, .36), (beat(4), .35), (beat(5), .3), (beat(13), .28), (beat(21), .3), (beat(27), .42),
                     (beat(29), .4), (beat(37), .48), (beat(40) + 2, .34), (beat(41), .32), (beat(45), .32)])
     outer_horns = "D3+A3:4 | Eb3+G3:4 | D3+A3:4 | C#3+E3:4"
     hn.add(at(outer_horns, 1, B, vel=50))
@@ -242,5 +242,6 @@ def build() -> Piece:
         kt.add([Note(beat(bar), 2.0, 57, v=82 if bar != 33 else 66)])
 
     parts = [low, spic, cb, vc, vla, vln2, vln, trem, bsn, clr, ob, hn, tpt, tbn, tb, tp, bd, kt]
-    return Piece("battle_3", bpm=116, beats=44 * B, parts=orchestra(parts), rt60=1.9, wet=0.26, lufs=-17.0,
+    # At this target the climax in bars 37-40 measures -14.67 LUFS after normalisation.
+    return Piece("battle_3", bpm=116, beats=44 * B, parts=orchestra(parts), rt60=1.9, wet=0.26, lufs=-16.94,
                  chords=allc)

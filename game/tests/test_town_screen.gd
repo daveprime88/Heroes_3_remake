@@ -223,6 +223,26 @@ func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
 	_close()
 
+## The Troops tab counts the troops that can leave as "to send". "Ready"
+## means ready to hire, as on the ribbons of the recruit pictures, so the tab
+## never says it. Away from the town and a post, the tab shows no count.
+func test_the_troops_tab_counts_troops_to_send() -> void:
+	_fresh()
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	game.state["town"]["keep"] = "quarter"
+	game.state["town"]["pool"] = {"quay_guard": 5}
+	var tab := func(ts: Control) -> String:
+		return String(ts._nav.get_child(2).text)
+	var ts := _screen(true)
+	eq(tab.call(ts), "Troops · 6 to send", "at the town")
+	ts.show_page("troops")
+	eq(_troop_card_of(ts, "quay_guard").find_child("Troop_quay_guard", true, false).ribbon, "5 ready", "the ribbon counts recruits ready to hire")
+	_close()
+	eq(tab.call(_screen(false, true)), "Troops · 6 to send", "at a signal post")
+	_close()
+	eq(tab.call(_screen()), "Troops", "away from the town")
+	_close()
+
 ## The hero page says what a swap would change before the player commits:
 ## Swap on a choice card opens both choices of that level, and the look says
 ## what the swap changes. The swap is free and immediate.

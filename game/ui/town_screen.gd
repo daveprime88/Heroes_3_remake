@@ -301,7 +301,7 @@ func _fill_nav(town: Dictionary) -> void:
 			for t in Town.reinforcements(town).values():
 				spare += int(t)
 			if spare > 0:
-				text = "Troops · %d ready" % spare
+				text = "Troops · %d to send" % spare
 		var k: String = key
 		var b := UI.button(text, func(): show_page(k))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL

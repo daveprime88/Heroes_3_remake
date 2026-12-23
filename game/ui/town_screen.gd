@@ -994,95 +994,444 @@ func _build(key: String) -> void:
 
 # --- Troops --------------------------------------------------------------
 
+const TroopsInfo := preload("res://ui/town_troops_info.gd")
+
+## When the last hire or send ran. The list is built again after each, so
+## another troops button can appear under the finger. A tap on a troops
+## button this soon is part of the first tap and does nothing.
+var _troops_at := -BUILD_REPEAT_MS
+## The card width the troops list was built for.
+var _troops_width := 0.0
+
+## The Troops tab, laid out like the Buildings tab. The action the player most
+## likely wants comes first, as a wide card that glows: sending the troops
+## that wait in Saltmere, or hiring every kind at once. A grid of picture
+## cards follows, one for each kind the town can raise, in the order of the
+## dwellings. The other wide card comes last. The send card holds the two rows
+## of troops: in Saltmere and with the hero.
 func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
+	if not resized.is_connected(_troops_resized):
+		resized.connect(_troops_resized)
+	_troops_width = _card_width()
 	var st: Dictionary = Game.state
 	var can_send := at_town or at_post
-	if not _last_hire.is_empty():
-		v.add_child(_hire_notice(town, can_send))
-	var today := int(st["day"])
-	for e in Forecast.days(st, 7):
-		if e["week"]:
-			var n := int(e["day"]) - today
-			v.add_child(_text("New recruits arrive %s." % ("tomorrow" if n == 1 else "in %d days, on day %d" % [n, int(e["day"])]), 17, UI.DIM))
-			break
-	var growth := Town.weekly_growth(town)
-	var kinds := []
-	for d in [town["pool"], town["garrison"], growth]:
-		for t in d:
-			if not t in kinds:
-				kinds.append(t)
-	kinds.sort_custom(func(a, b): return Creatures.t(a)["tier"] < Creatures.t(b)["tier"])
-	for t in kinds:
-		v.add_child(_troop_card(t, town, growth))
-
-	v.add_child(_caption("Hire every kind at once"))
+	var moved: Dictionary = _send_preview()["moved"]
 	var safe := Forecast.hire_preview(st, true)
 	var all := Forecast.hire_preview(st, false)
-	var box := UI.vbox(8)
-	if safe["bought"].is_empty():
-		box.add_child(_text("Nothing more to hire above the reserve.", 17, UI.DIM))
-	else:
-		box.add_child(_unit_row(safe["bought"], 56))
-		box.add_child(_action_row("%s for %d gold. Keeps your reserve." % [_troop_list(safe["bought"]), int(safe["cost"])],
-			"Hire", func(): request_hire(true)))
-	if int(all["cost"]) > int(safe["cost"]):
-		var used := Forecast.reserve_used(st, int(all["cost"]))
-		box.add_child(_action_row("Everything you can afford: %s for %d gold. Uses %d of the reserve." % [
-			_troop_list(all["bought"]), int(all["cost"]), used], "Hire all", func(): request_hire(false)))
-	v.add_child(UI.panel(box, Color(0.1, 0.12, 0.2, 0.92)))
+	var can_hire: bool = not all["bought"].is_empty()
+	var send_ready := can_send and not moved.is_empty()
+	# The send card leads when troops can leave, just after a hire, and when
+	# troops wait but there is nothing to hire. With nothing to do on either
+	# card, the recruits lead.
+	var lead := "hire" if can_hire else ""
+	if send_ready or not _last_hire.is_empty() or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
+		lead = "send"
+	var send := _troops_send_card(town, moved, can_send, lead == "send" and send_ready)
+	var hire: PanelContainer = _troops_hire_card(safe, all, lead == "hire") if can_hire else null
+	if lead != "":
+		v.add_child(send if lead == "send" else hire)
+	v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
+	v.add_child(_troops_recruits_head())
+	var grid := _grid(2)
+	grid.name = "Recruits"
+	for t in TroopsInfo.kinds():
+		grid.add_child(_troop_card(t, town, _troops_width))
+	v.add_child(grid)
+	if lead != "hire" and hire != null:
+		v.add_child(hire)
+	if lead != "send":
+		v.add_child(send)
 
-	v.add_child(_caption("Send troops to the hero"))
-	var send := UI.vbox(8)
-	var auto: bool = town.get("auto_send", false)
-	var auto_btn := _job_switch("auto_send", "Auto-send")
-	auto_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	auto_btn.custom_minimum_size.x = 200
-	send.add_child(auto_btn)
-	send.add_child(_text(auto_send_text(auto), 16, UI.INK if auto else UI.DIM))
-	var keep_row := UI.hbox(8)
-	var kl := UI.label("Keep in town", 17, UI.DIM)
-	kl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	keep_row.add_child(kl)
-	var keeps := []
-	for k in KEEP_NAMES:
-		keeps.append([k, KEEP_NAMES[k]])
-	var chips := _choices(keeps, town["keep"], func(val): town["keep"] = val)
-	chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	keep_row.add_child(chips)
-	send.add_child(keep_row)
-	var r := Town.reinforcements(town)
-	var preview := _send_preview()
-	var moved: Dictionary = preview["moved"]
-	send.add_child(_troops_or_nobody("Joins the army", "Joins", moved))
-	send.add_child(_troops_or_nobody("Stays in Saltmere", "Stays", preview["stays"]))
-	if moved.size() < r.size():
-		send.add_child(_text("The army already has 7 groups, so new kinds of troops stay in town.", 16, UI.DIM))
-	send.add_child(_send_button(moved))
-	if not can_send:
-		send.add_child(_text("Troops join the army at Saltmere or at a signal post.", 16, UI.DIM))
-	v.add_child(UI.panel(send, Color(0.1, 0.12, 0.2, 0.92)))
+## The kinds with at least one troop. A garrison keeps a kind at zero after
+## every troop of it left.
+static func _troops_present(counts: Dictionary) -> Dictionary:
+	var out := {}
+	for t in counts:
+		if int(counts[t]) > 0:
+			out[t] = int(counts[t])
+	return out
 
-	v.add_child(_caption("The army"))
-	v.add_child(_army_tiles())
+## A screen of another width builds the troops list again, so the cards fit.
+func _troops_resized() -> void:
+	if page == "troops" and _scroll != null and absf(_card_width() - _troops_width) > 0.5:
+		_refresh.call_deferred()
 
-## A caption and the troops as pictures with counts, or "Nobody" when there
-## are none. `node_name` names the row of pictures.
-func _troops_or_nobody(title: String, node_name: String, counts: Dictionary) -> Control:
+## The day new recruits arrive, or -1 if not within a week.
+func _troops_week_day() -> int:
+	for e in Forecast.days(Game.state, 7):
+		if e["week"]:
+			return int(e["day"])
+	return -1
+
+## "Recruits" and, on the right, when the next recruits arrive.
+func _troops_recruits_head() -> Control:
+	var row := UI.hbox(8)
+	row.add_child(_caption("Recruits"))
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(gap)
+	var day := _troops_week_day()
+	if day > 0:
+		var n := day - int(Game.state["day"])
+		var when := "tomorrow" if n == 1 else "on day %d" % day
+		var fact := _icon_fact("growth", "New recruits %s" % when, UI.GREEN)
+		fact.name = "NextWeek"
+		row.add_child(fact)
+	return row
+
+## A card for one kind of troop: the creature in front of its dwelling, its
+## name, the price and the weekly growth as icons with numbers, one short
+## line, and its state. A kind that is waiting has a Hire button with the
+## total. A kind the gold cannot buy shows the gold still missing. An empty
+## dwelling shows when new recruits come. A kind whose dwelling is not built
+## shows that dwelling's picture and name, and a tap there opens its look.
+## A tap on the picture or the name opens the creature's strengths. A tap
+## elsewhere on the card rings the dwelling in Saltmere.
+func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
+	var st: Dictionary = Game.state
+	var info := Creatures.t(t)
+	var look := TroopsInfo.state(st, t)
+	var dw := TroopsInfo.dwelling(t)
+	var waiting := int(town["pool"].get(t, 0))
+	var col := UI.vbox(6)
+	var pic := TroopsInfo.picture(t, look, w - 20.0, roundf((w - 20.0) / 1.75))
+	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if look != "locked":
+		pic.ribbon = "%d ready" % waiting
+	pic.tapped.connect(func(k): open_unit(k))
+	col.add_child(pic)
+	var n := UI.label(info["name"], 20, UI.GOLD if look in ["ready", "reserve"] else UI.INK)
+	UI.make_wrapping(n, 100)
+	n.name = "Name"
+	_tappable(n, func(): open_unit(t))
+	col.add_child(n)
+	col.add_child(_troop_facts(t, town))
+	col.add_child(_text(TroopsInfo.line(t), 16, UI.DIM, 100))
+	match look:
+		"locked":
+			col.add_child(_troops_needs_chip(dw))
+		"none":
+			var day := _troops_week_day()
+			var fact := _icon_fact("growth", "Next on day %d" % day if day > 0 else "Next week", UI.DIM)
+			fact.name = "NextOn"
+			fact.custom_minimum_size.y = UI.TOUCH
+			col.add_child(fact)
+		_:
+			var count := TroopsInfo.hire_count(st, t)
+			var cost := count * int(info["cost"])
+			var b := _troops_button("Hire %d · %d" % [count, cost], func(): open_hire_picker(t, count))
+			b.name = "Hire_" + t
+			b.disabled = look == "short"
+			col.add_child(b)
+			if look == "short":
+				col.add_child(_missing_gold(int(info["cost"]) - int(st["gold"])))
+	var card := _troops_card_panel(col, w, false)
+	card.set_meta("troop", t)
+	if dw != "":
+		card.set_meta("building", dw)
+		_tappable(card, func(): _set_focus(dw))
+	return card
+
+## "Needs" with the dwelling's small picture and name, as tall as a button.
+## A tap anywhere on it opens the dwelling's closer look, where it can be built.
+func _troops_needs_chip(dw: String) -> Control:
+	var row := UI.hbox(8)
+	row.name = "Needs"
+	row.custom_minimum_size.y = UI.TOUCH
+	var pic := Info.picture(dw, "plain", 54, 36)
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pic.tapped.connect(func(_k): open_building(dw))
+	row.add_child(pic)
+	var l := _text("Needs %s" % Town.BUILDINGS[dw]["name"], 16, UI.INK, 90)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	_tappable(row, func(): open_building(dw))
+	return row
+
+## The price of one and the recruits each week, as icons with numbers.
+func _troop_facts(t: String, town: Dictionary) -> Control:
+	var facts := HFlowContainer.new()
+	facts.name = "Facts"
+	facts.add_theme_constant_override("h_separation", 16)
+	facts.add_theme_constant_override("v_separation", 4)
+	facts.add_child(_icon_fact("coin", "%d each" % int(Creatures.t(t)["cost"]), UI.GOLD))
+	var g := TroopsInfo.growth(town, t)
+	facts.add_child(_icon_fact("growth", "+%d a week" % g, UI.GREEN if g > 0 else UI.DIM))
+	return facts
+
+## A button with a coin after its price, such as "Hire 8 · 480". It ignores
+## a tap that comes just after a hire or a send.
+func _troops_button(text: String, cb: Callable) -> Button:
+	var b := UI.button(text, func():
+		if Time.get_ticks_msec() - _troops_at < BUILD_REPEAT_MS:
+			return
+		cb.call())
+	b.icon = TownIcon.coin_texture(24)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return b
+
+## The frame of a troops card, with the colours of a building card. `glow`
+## marks the action the player most likely wants next.
+func _troops_card_panel(child: Control, w: float, glow: bool) -> PanelContainer:
+	var card := PanelContainer.new()
+	var box := UI.panel_box(Color(0.1, 0.12, 0.2, 0.92))
+	box.content_margin_left = 10
+	box.content_margin_right = 10
+	box.content_margin_top = 10
+	box.content_margin_bottom = 10
+	box.shadow_size = 4
+	if glow:
+		box.border_color = UI.GOLD
+		box.set_border_width_all(2)
+		box.shadow_color = Color(1.0, 0.74, 0.3, 0.5)
+		box.shadow_size = 10
+	card.add_theme_stylebox_override("panel", box)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.custom_minimum_size.x = w
+	card.set_meta("glow", glow)
+	card.add_child(child)
+	return card
+
+func _troops_title(text: String) -> Label:
+	var l := UI.label(text, 20, UI.GOLD)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+## The wide card that hires every kind at once. Its first row spends only the
+## gold above the reserve, as Hester would. When all the gold buys more, a
+## second row buys that and carries the reserve badge. Each row shows the
+## troops it hires as pictures with counts and the total on its button.
+func _troops_hire_card(safe: Dictionary, all: Dictionary, glow: bool) -> PanelContainer:
+	var col := UI.vbox(10)
+	col.add_child(_troops_title("Hire every kind"))
+	var same := int(all["cost"]) == int(safe["cost"])
+	if not safe["bought"].is_empty():
+		var row := _troops_hire_row(safe["bought"], "Hire all" if same else "Hire", int(safe["cost"]), false, func(): request_hire(true))
+		row.name = "KeepReserve"
+		col.add_child(row)
+	if not same:
+		var row := _troops_hire_row(all["bought"], "Hire all", int(all["cost"]), true, func(): request_hire(false))
+		row.name = "UseReserve"
+		col.add_child(row)
+	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
+	card.name = "HireAll"
+	return card
+
+func _troops_hire_row(counts: Dictionary, what: String, cost: int, reserve: bool, cb: Callable) -> HBoxContainer:
+	var row := UI.hbox(10)
+	var tiles := _troops_tiles(counts, 56)
+	tiles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(tiles)
+	if reserve:
+		var badge := _troops_reserve_badge()
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+	var b := _troops_button("%s · %d" % [what, cost], cb)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_END
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.custom_minimum_size.x = 170
+	row.add_child(b)
+	return row
+
+## A coin and "Uses reserve" in a gold-edged chip, like the tag on a picture.
+func _troops_reserve_badge() -> Control:
+	var row := UI.hbox(6)
+	row.add_child(TownIcon.new("coin", 20))
+	var l := UI.label("Uses reserve", 16, UI.GOLD)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	row.add_child(l)
+	var chip := PanelContainer.new()
+	chip.name = "ReserveBadge"
+	var box := UI.panel_box(Color(0.06, 0.08, 0.14, 0.95))
+	box.border_color = UI.GOLD
+	box.set_border_width_all(2)
+	box.content_margin_left = 8
+	box.content_margin_right = 8
+	box.content_margin_top = 4
+	box.content_margin_bottom = 4
+	chip.add_theme_stylebox_override("panel", box)
+	chip.add_child(row)
+	return chip
+
+## Troops as pictures with counts. `badges` puts a green note such as "+3" on
+## a kind. A kind in `badges` but not in `counts` shows as a new picture. A tap
+## on a picture opens its strengths.
+func _troops_tiles(counts: Dictionary, px: float, badges := {}) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 8)
+	flow.add_theme_constant_override("v_separation", 8)
+	var kinds: Array = counts.keys()
+	for t in badges:
+		if not t in kinds:
+			kinds.append(t)
+	kinds.sort_custom(func(a, b): return Creatures.t(a)["tier"] < Creatures.t(b)["tier"])
+	for t in kinds:
+		var n := int(counts.get(t, 0))
+		var tile := UnitTile.new(t, n, px)
+		if n == 0:
+			tile.band_text = "new"
+		if badges.has(t):
+			tile.badge = "+%d" % int(badges[t])
+		tile.tapped.connect(func(k): open_unit(k, n if n > 0 else -1))
+		flow.add_child(tile)
+	return flow
+
+## The wide card that sends troops to the hero: the troops in Saltmere on
+## the left and the hero's army on the right, where a green "+6" marks the
+## troops that would join. Under them sit the Keep in town share, the Send
+## button with Auto-send, and one short line that says why nobody can leave,
+## who was just hired, or what Auto-send does.
+func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow: bool) -> PanelContainer:
+	var col := UI.vbox(10)
+	var rows := UI.hbox(8)
+	var here := _troops_row(_caption("In Saltmere"), _troops_present(town["garrison"]), "Garrison", _last_hire)
+	here.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_child(here)
+	var arrow := TownIcon.new("speed", 30)
+	arrow.name = "Arrow"
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rows.add_child(arrow)
+	var there := _troops_army_row(moved)
+	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_child(there)
+	col.add_child(rows)
+	col.add_child(_troops_keep_row(town))
+	var act := UI.hbox(10)
+	var send := _troops_send_button(moved)
+	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act.add_child(send)
+	act.add_child(_troops_auto_switch())
+	col.add_child(act)
+	var note := troops_note(town, moved, can_send)
+	var line := _text(note, 16, UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK, 100)
+	line.name = "Note"
+	col.add_child(line)
+	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
+	card.name = "SendCard"
+	return card
+
+## A caption over troops as pictures with counts, or "Nobody".
+func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges := {}) -> Control:
 	var box := UI.vbox(4)
-	box.add_child(_caption(title))
+	box.add_child(caption)
 	if counts.is_empty():
 		box.add_child(_text("Nobody", 17, UI.DIM))
 	else:
-		var row := _unit_row(counts, 64)
+		var given := {}
+		for t in badges:
+			if counts.has(t):
+				given[t] = badges[t]
+		var row := _troops_tiles(counts, 64, given)
 		row.name = node_name
 		box.add_child(row)
 	return box
 
+## The hero's army as pictures with counts, in the order of its groups. The
+## troops that would join carry a green note with their number.
+func _troops_army_row(moved: Dictionary) -> Control:
+	var box := UI.vbox(4)
+	box.add_child(_caption("With %s" % Game.state["hero"]["name"]))
+	var flow := HFlowContainer.new()
+	flow.name = "Army"
+	flow.add_theme_constant_override("h_separation", 8)
+	flow.add_theme_constant_override("v_separation", 8)
+	var shown := {}
+	for a in Game.state["army"]:
+		var t: String = a["type"]
+		var n := int(a["count"])
+		var tile := UnitTile.new(t, n, 64)
+		if moved.has(t) and not shown.has(t):
+			tile.badge = "+%d" % int(moved[t])
+		shown[t] = true
+		tile.tapped.connect(func(_k): open_unit(t, n))
+		flow.add_child(tile)
+	for t in moved:
+		if shown.has(t):
+			continue
+		var tile := UnitTile.new(t, 0, 64)
+		tile.band_text = "new"
+		tile.badge = "+%d" % int(moved[t])
+		tile.tapped.connect(func(k): open_unit(k))
+		flow.add_child(tile)
+	if flow.get_child_count() == 0:
+		box.add_child(_text("Nobody", 17, UI.DIM))
+		flow.free()
+	else:
+		box.add_child(flow)
+	return box
+
+## "Keep in town" and its three shares, after a house.
+func _troops_keep_row(town: Dictionary) -> Control:
+	var row := UI.hbox(8)
+	row.add_child(TownIcon.new("house", 26))
+	var kl := UI.label("Keep in town", 17, UI.DIM)
+	kl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	kl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(kl)
+	var chips := UI.hbox(6)
+	chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for k in KEEP_NAMES:
+		var key: String = k
+		var b := UI.button(KEEP_NAMES[k], func(): _troops_change("keep", key))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 18)
+		_select(b, town["keep"] == key)
+		chips.add_child(b)
+	row.add_child(chips)
+	return row
+
+## The Auto-send switch. It shares its setting with the steward page.
+func _troops_auto_switch() -> Button:
+	var on: bool = Game.state["town"].get("auto_send", false)
+	var b := UI.button("Auto-send: %s" % ("On" if on else "Off"), func(): _troops_change("auto_send", not on), 174)
+	b.add_theme_font_size_override("font_size", 18)
+	_select(b, on)
+	return b
+
+## Saves a town setting and builds the page again at the same scroll, so the
+## next tap on the same spot lands on the same switch.
+func _troops_change(key: String, value) -> void:
+	var at := _scroll.scroll_vertical if _scroll != null else 0
+	Game.state["town"][key] = value
+	Game.save()
+	Game.changed.emit()
+	_refresh()
+	if at > 0 and _scroll != null and is_inside_tree():
+		var sc := _scroll
+		for i in range(2):
+			await get_tree().process_frame
+		if is_instance_valid(sc) and sc == _scroll:
+			sc.scroll_vertical = at
+
+## The one line under the send card. It names why troops cannot leave, or who
+## was just hired, or else what Auto-send does.
+func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
+	var waiting := _troops_present(town["garrison"])
+	var spare := Town.reinforcements(town)
+	if not waiting.is_empty() and not can_send:
+		return "Send them at Saltmere or a signal post."
+	if moved.size() < spare.size():
+		return "The army has 7 groups. New kinds stay here."
+	if not waiting.is_empty() and moved.is_empty():
+		return "Keep in town holds them here."
+	if not _last_hire.is_empty():
+		if town.get("auto_send", false):
+			return "Auto-send takes them on the next visit."
+		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
+	return auto_send_text(town.get("auto_send", false))
+
+static func _cap_first(s: String) -> String:
+	return s.substr(0, 1).to_upper() + s.substr(1)
+
 ## What Auto-send does, for the setting it has now.
 static func auto_send_text(on: bool) -> String:
 	if on:
-		return "On: when the hero reaches Saltmere or a signal post, the troops above Keep in town join the army without a tap. After a lost battle they join before the retry."
-	return "Off: troops wait in Saltmere until you tap Send troops to the hero at Saltmere or a signal post. A lost battle sends nobody."
+		return "On: they join at each visit and after a lost battle."
+	return "Off: troops wait here until you send them."
 
 ## Who joins the army if the player sends troops now, and who stays.
 ## Returns {moved: {type: count}, stays: {type: count}}.
@@ -1097,86 +1446,21 @@ func _send_preview() -> Dictionary:
 			stays[t] = n
 	return {"moved": moved, "stays": stays}
 
-func _send_button(moved: Dictionary) -> Button:
-	var b := UI.button("Send troops to the hero", func(): call_troops())
+## Send troops to the hero. It waits a moment when it appears just after a
+## hire, so the second tap of a double tap cannot send.
+func _troops_send_button(moved: Dictionary) -> Button:
+	var b := UI.button("Send troops to the hero", func():
+		if Time.get_ticks_msec() - _troops_at < BUILD_REPEAT_MS:
+			return
+		call_troops())
+	b.name = "Send"
 	b.disabled = moved.is_empty() or not (at_town or at_post)
+	var left := BUILD_REPEAT_MS - (Time.get_ticks_msec() - _troops_at)
+	if not b.disabled and left > 0 and is_inside_tree():
+		b.disabled = true
+		# The connection ends by itself if the page is built again first.
+		get_tree().create_timer(left / 1000.0).timeout.connect(b.set.bind("disabled", false))
 	return b
-
-## A note at the top of the troops page after a manual hire. Hired troops
-## stay in the garrison, so the note says so and puts the send button in reach.
-## When Keep in town holds the hired troops, the note names it as the reason.
-func _hire_notice(town: Dictionary, can_send: bool) -> PanelContainer:
-	var col := UI.vbox(8)
-	var moved: Dictionary = _send_preview()["moved"]
-	var hired := 0
-	var leaving := 0
-	for t in _last_hire:
-		hired += int(_last_hire[t])
-		leaving += mini(int(_last_hire[t]), int(moved.get(t, 0)))
-	var lines: String
-	if leaving == 0 and hired > 0:
-		lines = "You hired %s. Keep in town holds them in Saltmere to defend it. Set Keep in town to %s to send them to the hero." % [
-			_troop_list(_last_hire), KEEP_NAMES["none"]]
-	else:
-		lines = "You hired %s. They wait in Saltmere until you send them to the hero." % _troop_list(_last_hire)
-		if leaving < hired:
-			lines += " Keep in town holds some of them in Saltmere."
-		if not can_send:
-			lines += " Send them when the hero stands at Saltmere or a signal post."
-		if town.get("auto_send", false):
-			lines += " Auto-send also sends them the next time the hero reaches Saltmere or a signal post."
-	col.add_child(_unit_row(_last_hire, 56))
-	col.add_child(_text(lines, 17, UI.INK))
-	if can_send:
-		col.add_child(_send_button(moved))
-	var card := UI.panel(col, Color(0.16, 0.14, 0.1, 0.94))
-	var sb := UI.panel_box(Color(0.16, 0.14, 0.1, 0.94))
-	sb.border_color = UI.GOLD
-	card.add_theme_stylebox_override("panel", sb)
-	return card
-
-## A hire row: the creature's picture with how many are ready to hire, the
-## price with a coin, the troops already in town and the weekly growth. A tap
-## on the picture shows the creature's strengths.
-func _troop_card(t: String, town: Dictionary, growth: Dictionary) -> PanelContainer:
-	var info := Creatures.t(t)
-	var row := UI.hbox(14)
-	var pool := int(town["pool"].get(t, 0))
-	var tile := UnitTile.new(t, pool, 104)
-	tile.band_text = "%d ready" % pool
-	tile.name = "Hire_" + t
-	tile.tapped.connect(func(k): open_unit(k))
-	row.add_child(tile)
-	var col := UI.vbox(6)
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var name := UI.label(info["name"], 20, UI.GOLD)
-	UI.make_wrapping(name, 100)
-	_tappable(name, func(): open_unit(t))
-	col.add_child(name)
-	var facts := HFlowContainer.new()
-	facts.add_theme_constant_override("h_separation", 16)
-	facts.add_theme_constant_override("v_separation", 4)
-	facts.add_child(_icon_fact("coin", "%d each" % int(info["cost"]), UI.GOLD))
-	var kept := int(town["garrison"].get(t, 0))
-	if kept > 0:
-		facts.add_child(_icon_fact("house", "%d in town" % kept, UI.INK))
-	facts.add_child(_icon_fact("growth", "+%d a week" % int(growth.get(t, 0)), UI.GREEN if int(growth.get(t, 0)) > 0 else UI.DIM))
-	col.add_child(facts)
-	col.add_child(_text(info["blurb"], 16, UI.DIM, 100))
-	if pool > 0:
-		var hire := UI.hbox(10)
-		var b := UI.button("Hire %s" % _plural(t), func(): open_hire_picker(t), 200)
-		b.add_theme_font_size_override("font_size", 18)
-		b.disabled = Forecast.hire_max(Game.state, t) == 0
-		hire.add_child(b)
-		if b.disabled:
-			var short := UI.label("%d gold short of one" % (int(info["cost"]) - int(Game.state["gold"])), 16, UI.DIM)
-			short.autowrap_mode = TextServer.AUTOWRAP_OFF
-			short.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			hire.add_child(short)
-		col.add_child(hire)
-	row.add_child(col)
-	return UI.panel(row, Color(0.1, 0.12, 0.2, 0.92))
 
 ## A short fact, with an icon in front when `kind` names one.
 func _icon_fact(kind: String, text: String, color: Color) -> Control:
@@ -1228,30 +1512,37 @@ func _army_tiles() -> Control:
 static func stat_grid(t: String) -> GridContainer:
 	return UnitLook.stat_grid(t)
 
-## A creature's picture and strengths. `count` is the size of the group the
-## player tapped, or -1 for the kind alone. Close and Android Back close it
-## and then run `back`, if given.
+## A creature's picture and strengths. The picture is the large one of the
+## troops cards, with the group's count when the player tapped a group. The
+## strengths sit beside it as icons with numbers.
+## `count` is the size of that group, or -1 for the kind alone. Close and
+## Android Back close it and then run `back`, if given.
 func open_unit(t: String, count := -1, back := Callable()) -> void:
 	_close_dialog()
 	var info := Creatures.t(t)
+	var wide := minf(760.0, size.x - 64.0)
 	var col := UI.vbox(14)
-	col.custom_minimum_size = Vector2(minf(720.0, size.x - 64.0), 0)
-	var head := UI.hbox(18)
-	var tile := UnitTile.new(t, maxi(count, 0), 150)
-	tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(tile)
+	col.custom_minimum_size = Vector2(wide, 0)
+	var head := UI.hbox(20)
+	var pw := clampf(wide * 0.42, 240.0, 320.0)
+	var pic := TroopsInfo.picture(t, "plain", pw, roundf(pw * 0.78))
+	if count > 0:
+		pic.ribbon = str(count)
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	head.add_child(pic)
 	var who := UI.vbox(8)
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.add_child(UI.label(Creatures.group_text(t, count) if count > 0 else String(info["name"]), 28, UI.GOLD))
-	who.add_child(_text(info["blurb"], 18, UI.INK, 300))
 	if int(info["cost"]) > 0:
 		who.add_child(_icon_fact("coin", "%d gold each" % int(info["cost"]), UI.GOLD))
-	head.add_child(who)
-	col.add_child(head)
-	col.add_child(stat_grid(t))
+	who.add_child(_text(info["blurb"], 18, UI.INK, 200))
 	for tr in info["traits"]:
 		if HeroSheet.TRAITS.has(tr):
-			col.add_child(_text(HeroSheet.TRAITS[tr], 17, UI.BLUE, 300))
+			who.add_child(_text(HeroSheet.TRAITS[tr], 17, UI.BLUE, 200))
+	who.add_child(stat_grid(t))
+	head.add_child(who)
+	col.add_child(head)
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_child(UI.button("Close", _dismiss, 160))
@@ -1261,14 +1552,6 @@ func open_unit(t: String, count := -1, back := Callable()) -> void:
 	_dialog.set_meta("look", "UnitLook")
 	_dialog_back = back
 	add_child(_dialog)
-
-func _action_row(text: String, label: String, cb: Callable) -> HBoxContainer:
-	var row := UI.hbox(10)
-	row.add_child(_text(text, 17))
-	var b := UI.button(label, cb, 130)
-	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(b)
-	return row
 
 ## Hires from the pool into the garrison. Hiring past the reserve asks once.
 func request_hire(respect_reserve: bool) -> void:
@@ -1287,11 +1570,13 @@ func _hire(respect_reserve: bool) -> void:
 	var got := Town.recruit_all(Game.state, respect_reserve)
 	_after_hire(got)
 
-## Saves after a manual hire and keeps the hired troops in the garrison.
+## Saves after a manual hire and keeps the hired troops in the garrison. The
+## send card then comes first, with the hired troops marked in Saltmere.
 func _after_hire(got: Dictionary) -> void:
 	if not got.is_empty():
 		Sound.sfx("build")
 		_last_hire = got
+		_troops_at = Time.get_ticks_msec()
 	Game.save()
 	Game.changed.emit()
 	_refresh()
@@ -1302,6 +1587,7 @@ func call_troops() -> void:
 	var moved := Town.call_reinforcements(Game.state)
 	if not moved.is_empty():
 		Sound.sfx("pickup")
+		_troops_at = Time.get_ticks_msec()
 	_last_hire = {}
 	Game.save()
 	Game.changed.emit()
@@ -1309,11 +1595,13 @@ func call_troops() -> void:
 
 # --- Quantity picker -----------------------------------------------------
 
-## Opens the picker for one kind of troop. It starts at one, or zero when
+## Opens the picker for one kind of troop. It starts at `count`, kept between
+## one and what the gold buys. Without a count it starts at one, or zero when
 ## the player cannot afford one.
-func open_hire_picker(t: String) -> void:
+func open_hire_picker(t: String, count := -1) -> void:
 	picker_type = t
-	picker_count = mini(1, Forecast.hire_max(Game.state, t))
+	var most := Forecast.hire_max(Game.state, t)
+	picker_count = mini(1, most) if count < 0 else clampi(count, mini(1, most), most)
 	_show_picker()
 
 ## Sets the picker count, kept between one and the most the player can afford.
@@ -1338,14 +1626,18 @@ func _show_picker() -> void:
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(minf(620.0, size.x - 64.0), 0)
 	var head := UI.hbox(14)
-	var tile := UnitTile.new(t, pool, 84)
-	tile.band_text = "%d ready" % pool
-	tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(tile)
-	var who := UI.vbox(2)
+	var pic := TroopsInfo.picture(t, "plain", 150, 104)
+	pic.ribbon = "%d ready" % pool
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(pic)
+	var who := UI.vbox(6)
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.add_child(UI.label("Hire %s" % _plural(t), 26, UI.GOLD))
-	who.add_child(_text("%d waiting  ·  %d gold each  ·  You have %d gold" % [pool, each, gold], 17, UI.DIM))
+	var facts := HFlowContainer.new()
+	facts.add_theme_constant_override("h_separation", 16)
+	facts.add_child(_icon_fact("coin", "%d each" % each, UI.GOLD))
+	facts.add_child(_icon_fact("", "You have %d gold" % gold, UI.DIM))
+	who.add_child(facts)
 	head.add_child(who)
 	col.add_child(head)
 
@@ -1390,6 +1682,7 @@ func _show_picker() -> void:
 	buttons.add_child(ok)
 	col.add_child(buttons)
 	_dialog = UI.overlay(UI.panel(col), 0.55)
+	_dialog.name = "Picker"
 	add_child(_dialog)
 
 func _picker_button(text: String, cb: Callable, w: int) -> Button:

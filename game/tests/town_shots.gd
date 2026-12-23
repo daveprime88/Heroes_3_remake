@@ -127,6 +127,71 @@ func _midway() -> void:
 	game.state["homes"] = {"candle_steps": true}
 	game.state["town"]["garrison"] = {"quay_guard": 8}
 
+## Several dwellings with recruits ready and a few guards in the garrison.
+func _several() -> void:
+	game.state["day"] = 9
+	game.state["town"]["last_day"] = 9
+	game.state["gold"] = 2500
+	for k in ["hall", "briar", "stables"]:
+		Town.restore(game.state["town"], k)
+	game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4}
+	game.state["town"]["garrison"] = {"quay_guard": 4}
+
+## Keep in town holds half, and nobody waits in the garrison yet.
+func _several_kept() -> void:
+	_several()
+	game.state["town"]["keep"] = "half"
+	game.state["town"]["garrison"] = {}
+
+## Every dwelling is empty until the next week.
+func _several_none_ready() -> void:
+	_several()
+	game.state["town"]["pool"] = {}
+	game.state["town"]["garrison"] = {}
+
+## The army has seven groups, so a new kind cannot join it.
+func _army_full() -> void:
+	_restored()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "hillrunner", "count": 3}, {"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4},
+		{"type": "briar_scout", "count": 2}, {"type": "hillrunner", "count": 1}]
+	game.state["town"]["garrison"] = {"bell_warden": 2, "quay_guard": 6}
+
+## The Troops tab in each state that changes what it shows.
+func _troops_shots() -> void:
+	for gold in [1500, 700, 100, 40]:
+		await _open(true, false, func(): game.state["gold"] = gold)
+		ts.show_page("troops")
+		await shot("10_troops_day1_%d_gold" % gold, 1.0)
+	await _open(true, false, _several)
+	ts.show_page("troops")
+	await shot("11_troops_several", 1.0)
+	ts._scroll.scroll_vertical = 100000
+	await shot("11a_troops_several_end", 0.5)
+	ts._hire_some("briar_scout", 3, true)
+	await shot("11b_troops_after_hire", 0.6)
+	ts._scroll.scroll_vertical = 100000
+	await shot("11c_troops_after_hire_end", 0.5)
+	ts.open_hire_picker("hillrunner")
+	await shot("11d_troops_picker", 0.5)
+	ts.handle_back()
+	ts.open_unit("briar_scout")
+	await shot("11e_troops_unit_look", 0.5)
+	ts.handle_back()
+	await _open(true, false, _several_kept)
+	ts.show_page("troops")
+	ts._hire_some("quay_guard", 1, true)
+	await shot("12_troops_kept_hire", 0.8)
+	await _open(false, false, _several)
+	ts.show_page("troops")
+	await shot("13_troops_away_from_town", 0.8)
+	await _open(true, false, _several_none_ready)
+	ts.show_page("troops")
+	await shot("14_troops_none_ready", 0.8)
+	await _open(true, false, _army_full)
+	ts.show_page("troops")
+	await shot("15_troops_army_full", 0.8)
+
 func _run() -> void:
 	holder = Control.new()
 	holder.theme = UI.theme()
@@ -224,5 +289,6 @@ func _run() -> void:
 	ts.handle_back()
 	ts._scroll.scroll_vertical = 100000
 	await shot("09b_big_counts_army", 0.5)
+	await _troops_shots()
 	print("town shots done")
 	Sound.release_and_quit()

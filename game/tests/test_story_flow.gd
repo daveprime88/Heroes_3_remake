@@ -409,7 +409,9 @@ func test_either_traveller_shows_both_companions() -> void:
 				return
 			check(card.find_child("Route", true, false) != null, "%s's route" % name)
 			var big: int = want[comp]["defence"] if comp == "bram" else want[comp]["tiles"]
-			eq(card.find_child("Figure", true, false).text, "+%d" % big, "%s's figure" % name)
+			var fig: Label = card.find_child("Figure", true, false)
+			eq(fig.text, "+%d" % big, "%s's figure" % name)
+			eq(fig.get_theme_font("font"), UpgradeCard.figure_font(), "%s's figure uses the clear figure typeface" % name)
 			eq(card.find_child("Morale", true, false).find_child("Count", true, false).text, "+%d Morale" % want[comp]["morale"], "%s's morale" % name)
 			var choose: Button = card.find_child("Choose" + name, true, false)
 			check(choose != null and choose.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s's Choose waits before it takes a tap" % name)
@@ -1590,7 +1592,22 @@ func test_the_ledger_scene_ends_with_the_compass_toast() -> void:
 	if d == null:
 		return
 	await _finish(d, "guess_callum")
-	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast")
+	eq(main.adventure._toast.text, "Found the Tide Compass: +1 Luck, +8 Movement.", "the toast")
+	_kill()
+
+## A find on the map names what it adds in the words of its equipment card,
+## from the rules: the hook's Knowledge shows as 10 Mana.
+func test_a_find_on_the_map_says_what_its_card_says() -> void:
+	_new_save("guardian", 47)
+	game.save()
+	await _continue_game()
+	var want := {"cloak": "Found the Fogwoven Cloak: +2 Defence.", "lamp": "Found the Lamplighter's Hook: +1 Power, +10 Mana."}
+	for a in want:
+		var o := World.object_by_id("relic_" + a)
+		var r: String = game.interact(o)
+		eq(r, "@find:" + a, "the %s is found" % a)
+		main._on_reached(r, o)
+		eq(main.adventure._toast.text, want[a], "the %s toast" % a)
 	_kill()
 
 ## Begin on the hero choice replaces the title with the map and the intro.

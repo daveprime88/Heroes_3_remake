@@ -225,7 +225,7 @@ func test_the_compass_toast_waits_for_the_level_up() -> void:
 	var b := _button_in(ov, "Choose")
 	b.pressed.emit()
 	await _frames(3)
-	eq(main.adventure._toast.text, "Found the Tide Compass: +1 luck and +8 movement each day.", "the toast after the choice")
+	eq(main.adventure._toast.text, "Found the Tide Compass: +1 Luck, +8 Movement.", "the toast after the choice")
 	check(main.adventure._toast_t > 3.0, "the toast has its full time")
 	_kill()
 

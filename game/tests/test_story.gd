@@ -301,7 +301,7 @@ func test_ready_home_charges_once() -> void:
 	eq(int(game.state["gold"]), 700, "no second charge")
 	eq(game.state.get("homes", {}), {"candle_pell": true}, "homes keyed by candle id")
 	check(not World.pages("memory_pell", game.state).back().has("choices"), "no offer once ready")
-	check(_texts(World.homecoming_pages(game.state)).contains("a fire in the grate"), "homecoming line for a ready house")
+	check(String(World.families_page(game.state)["text"]).contains("a fire in the grate"), "homecoming line for a ready house")
 
 ## Without the gold, the offer explains the price and asks for nothing.
 func test_ready_home_without_gold() -> void:
@@ -376,7 +376,7 @@ func test_every_family_comes_home_without_optional_visits() -> void:
 		for kind in ["arrive", "seen", "ready"]:
 			check(not lines.has(World.FAMILIES[id][kind]), "%s %s line is its own" % [id, kind])
 			lines[World.FAMILIES[id][kind]] = true
-	eq(World.homecoming_pages(game.state).size(), 4, "one line for each family")
+	eq(World.families_page(game.state)["families"].size(), 4, "one line for each family")
 
 ## A memory the hero saw, or a hearth Hester lit, replaces that family's plain
 ## arrival. A lit hearth wins over a memory. The other families are unchanged.
@@ -387,8 +387,8 @@ func test_what_the_hero_did_changes_each_family_line() -> void:
 	game.glimmer_candle("candle_morrow")
 	game.ready_home("candle_morrow")
 	var lines := []
-	for p in World.homecoming_pages(game.state):
-		lines.append(String(p["text"]))
+	for r in World.families_page(game.state)["families"]:
+		lines.append(String(r["text"]))
 	eq(lines, [World.FAMILIES["candle_steps"]["seen"], World.FAMILIES["candle_pell"]["arrive"],
 		World.FAMILIES["candle_morrow"]["ready"], World.FAMILIES["candle_quill"]["arrive"]], "the family lines in order")
 	check(lines[0].contains("waves back"), "the hero answers Maisie's wave")

@@ -11,8 +11,10 @@ const MapArt := preload("res://ui/map/sprites.gd")
 
 ## The one hint line of the page.
 const HINT := "Tap a picture to look closer."
-## The hint line when a swap gains something and loses nothing.
-const FREE_HINT := "Swap a gold card to gain more and lose nothing."
+## The hint line when a swap gains something and loses nothing. It names the
+## card by the tag that its picture carries.
+const FREE_TAG := "Free gain"
+const FREE_HINT := "Swap the %s card to gain more and lose nothing." % FREE_TAG
 
 ## Each hero strength: the stat in `Progression.stats()`, the icon, the word
 ## under the number and what one point does, for the closer look.
@@ -117,7 +119,8 @@ static func without(state: Dictionary, index: int) -> Dictionary:
 	return sim
 
 ## What `key` gives in place of the choice at `index`: {"from", "to", "unit"}
-## as on the level-up card. For the chosen key it is what the choice gives now.
+## as on the level-up card. For the chosen key it is what the choice gave at
+## its own level, as `without` describes.
 static func figure(state: Dictionary, index: int, key: String) -> Dictionary:
 	return UpgradeCard.figure(without(state, index), key)
 
@@ -163,6 +166,15 @@ static func equipment_text(state: Dictionary, key: String) -> String:
 	for g in equipment_gifts(state, key):
 		parts.append("%s %s" % [g[1], STATS[g[0]]["word"]])
 	return ", ".join(parts)
+
+## The toast for a find on the road, such as "Found the Lamplighter's Hook:
+## +1 Power, +10 Mana.", in the words of the equipment card. The find counts
+## even before the save holds it.
+static func find_text(state: Dictionary, key: String) -> String:
+	var sim: Dictionary = state.duplicate(true)
+	if not key in sim["hero"]["artifacts"]:
+		sim["hero"]["artifacts"].append(key)
+	return "Found the %s: %s." % [Progression.ARTIFACTS[key]["name"], equipment_text(sim, key)]
 
 ## The strengths that `more` has above `less`, as [stat, "+1"] pairs.
 static func _gifts(more: Dictionary, less: Dictionary) -> Array:

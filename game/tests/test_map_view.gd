@@ -271,8 +271,9 @@ func test_taps_wait_for_the_pause_to_end() -> void:
 # --- What the player's choices show on the map ----------------------------------
 
 ## Each family's candle stands beside one house. Once Hester lights that
-## family's hearth, one window of the house glows warm, inside the house
-## picture. Unpaid homes and old saves without "homes" show none.
+## family's hearth, one window of the house glows warm, its doorstep has a
+## pool of firelight and its chimney smokes, all inside the house picture.
+## Unpaid homes and old saves without "homes" show none.
 func test_paid_hearths_show_a_warm_window() -> void:
 	var mv := _view()
 	eq(mv.HEARTH_HOUSES.keys().size(), World.FAMILIES.size(), "one house for each family")
@@ -290,6 +291,10 @@ func test_paid_hearths_show_a_warm_window() -> void:
 	for w in lit:
 		var rect: Rect2 = mv._house_at(mv.HEARTH_HOUSES[w["id"]])["rect"]
 		check(rect.has_point(w["at"]), "the %s window is inside its house picture" % w["id"])
+		check(rect.has_point(w["door"]), "the %s doorstep is inside its house picture" % w["id"])
+		check(rect.has_point(w["chimney"]), "the %s chimney is inside its house picture" % w["id"])
+		check(w["door"].y > w["at"].y and w["chimney"].y < w["at"].y, "the %s doorstep is below the window and the chimney above it" % w["id"])
+		eq(w["district"], 3, "the %s house is in the harbour district" % w["id"])
 	mv.cam += Vector2(300, 100)
 	eq(mv.warm_windows().map(func(w): return w["at"]), lit.map(func(w): return w["at"]), "a window stays on its house when the view moves")
 	game.state.erase("homes")
@@ -323,6 +328,28 @@ func test_the_harbour_shows_the_chosen_ending() -> void:
 		var at: Vector2 = l["at"]
 		check(at.distance_to(lamp) < lamp.distance_to(boat) + 40.0 and at.distance_to(boat) < lamp.distance_to(boat) + 40.0,
 			"a moth light %s is on the short way from the lamp to the boat" % at)
+	_done(mv)
+
+## The smoke over a paid hearth rises from its chimney as a thin thread. With
+## reduced motion it stands still. Without it, it drifts up.
+func test_hearth_smoke_holds_still_with_reduced_motion() -> void:
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	if sound == null:
+		return
+	var mv := _view()
+	var top := Vector2(500, 300)
+	var puffs: Array = mv.smoke_puffs(top)
+	eq(puffs.size(), mv.SMOKE_PUFFS, "one thread of puffs")
+	for p in puffs:
+		check(p[0].y <= top.y and p[0].y >= top.y - mv.SMOKE_RISE and p[1] <= 5.0, "a thin puff over the chimney: %s" % [p])
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = true
+	mv._process(0.5)
+	eq(mv.smoke_puffs(top), puffs, "the smoke holds still with reduced motion")
+	sound.reduced_motion = false
+	mv._process(0.5)
+	check(mv.smoke_puffs(top) != puffs, "the smoke drifts without reduced motion")
+	sound.reduced_motion = before
 	_done(mv)
 
 ## With reduced motion the moth lights stand still. Without it they drift
@@ -393,7 +420,8 @@ func test_every_flame_turns_gold_at_the_homecoming() -> void:
 
 ## The first chest, scholar and salt mine that the player has revealed and
 ## not used glint. A find under the fog does not glint. Once the player uses
-## one of a kind, no object of that kind glints.
+## one of a kind, no object of that kind glints. Nothing glints from the third
+## lantern on.
 func test_the_first_unused_finds_glint() -> void:
 	var mv := _view()
 	eq(mv.GLINT_KINDS, ["chest", "scholar", "mine"], "the kinds that glint")
@@ -412,6 +440,12 @@ func test_the_first_unused_finds_glint() -> void:
 	eq(mv.glint_targets(), ["chest_crossroads", "scholar_road", "mine_salt"], "with all revealed, the first of each kind glints")
 	game.state["done"]["scholar_road"] = true
 	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "after one scholar no scholar glints")
+	game.state["lanterns"] = 2
+	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "the finds still glint after the second lantern")
+	# Mote asks the last question with the third lantern lit and no ending.
+	game.state["lanterns"] = 3
+	eq(mv.glint_targets(), [], "nothing glints during the last question")
+	game.state["lanterns"] = 2
 	game.state["ending"] = "beacon"
 	eq(mv.glint_targets(), [], "nothing glints at the homecoming")
 	game.state["ending"] = ""

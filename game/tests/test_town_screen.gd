@@ -413,8 +413,8 @@ func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_c
 	check(text.contains(HeroCards.FREE_HINT), "the page points out the upgrade")
 	var hint: String = HeroCards.FREE_HINT
 	check(hint.ends_with(".") and hint.count(".") == 1 and not hint.contains(":"), "the hint is one plain sentence: " + hint)
-	check(hint.split(" ").size() <= 10, "the hint is short: " + hint)
-	check(hint.contains("gold"), "the hint names the gold edge the card has")
+	check(hint.split(" ").size() <= 11, "the hint is short: " + hint)
+	check(hint.contains("the Free gain card"), "the hint names the card by its tag: " + hint)
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
 	var card: Control = ts._scroll.find_child("Pick_0", true, false)
 	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")
@@ -706,7 +706,7 @@ func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	_exact(ts, "Auto-send: Off").pressed.emit()
 	eq(game.state["town"]["auto_send"], true, "Auto-send on")
 	var text := _all_text(ts)
-	check(text.contains("On: they join at each visit and after a lost battle."), text)
+	check(text.contains("On: they join near Saltmere or a signal post, and after a defeat."), text)
 	game.state["town"]["pool"] = {"quay_guard": 8}
 	var army := int(game.state["army"][0]["count"])
 	_exact(ts, "None").pressed.emit()
@@ -714,8 +714,44 @@ func test_auto_send_is_a_separate_switch_with_its_effect_explained() -> void:
 	ts.set_picker_count(1)
 	_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
-	check(_all_text(ts).contains("Auto-send takes them on the next visit."), "the note mentions Auto-send")
+	check(_all_text(ts).contains("Auto-send takes them as you pass Saltmere or a signal post."), "the note mentions Auto-send")
 	_close()
+
+## Auto-send collects troops as the hero passes Saltmere or a signal post, so
+## no line about it asks the player to visit. The steward help says the same.
+## Each line names the stations as the map and the hint line do: "a signal
+## post", never a bare "post". Each line under the send card fits on one line
+## at every landscape size.
+func test_auto_send_lines_say_the_troops_join_on_the_way() -> void:
+	var Steward: Script = load("res://ui/town_steward.gd")
+	var after_hire := "Auto-send takes them as you pass Saltmere or a signal post."
+	eq(Steward.job_text("auto_send", true), "Hester sends spare troops as you pass Saltmere or a signal post, and after a defeat.", "the steward help")
+	for line in [TownScreen.auto_send_text(true), after_hire, Steward.job_text("auto_send", true)]:
+		check(not line.contains("visit"), "no visit is needed: " + line)
+		check(line.contains("Saltmere or a signal post"), "the line names both stations: " + line)
+	for w in [1600, 1560, 1280]:
+		_fresh(1500)
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["keep"] = "none"
+		game.state["town"]["garrison"] = {"quay_guard": 4}
+		var ts := _screen(true, false, w)
+		ts.show_page("troops")
+		for i in range(2):
+			await game.get_tree().process_frame
+		var note: Label = ts._scroll.find_child("Note", true, false)
+		eq(note.text if note != null else "", TownScreen.auto_send_text(true), "%d: the note says what Auto-send does" % w)
+		if note != null:
+			eq(note.get_line_count(), 1, "%d: '%s' fits one line" % [w, note.text])
+		_hire_button(ts, "quay_guard").pressed.emit()
+		ts.set_picker_count(1)
+		_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
+		for i in range(2):
+			await game.get_tree().process_frame
+		note = ts._scroll.find_child("Note", true, false)
+		eq(note.text if note != null else "", after_hire, "%d: the note after a hire" % w)
+		if note != null:
+			eq(note.get_line_count(), 1, "%d: '%s' fits one line" % [w, note.text])
+		_close()
 
 ## When Keep in town holds every hired troop, the send card comes first. Its
 ## line names Keep in town as the reason the send button is off, the share's
@@ -1349,10 +1385,11 @@ func test_an_odd_last_equipment_card_is_wide() -> void:
 	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
 	_close()
 
-## The equipment card on the Hero page and the map's hero sheet say the same
-## thing about each piece, from the rules: the Lamplighter's Hook adds 1 Power
-## and its Knowledge adds 10 Mana.
+## The equipment card on the Hero page, the map's hero sheet and the toast of
+## the find say the same thing about each piece, from the rules: the
+## Lamplighter's Hook adds 1 Power and its Knowledge adds 10 Mana.
 func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
+	var HeroCards: Script = load("res://ui/town_hero_cards.gd")
 	_wren_high()
 	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
 	var ts := _screen()
@@ -1367,6 +1404,13 @@ func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
 				said.append(_all_text(cell).replace("\n", " "))
 		var line: Label = sheet.find_child("Equipment_" + a, true, false)
 		eq(line.text, "%s: %s." % [Progression.ARTIFACTS[a]["name"], ", ".join(said)], "%s: the sheet says what the card shows" % a)
+		# The toast when the hero finds it says the same, before and after the
+		# save holds the find.
+		var found := "Found the " + line.text
+		eq(HeroCards.find_text(game.state, a), found, "%s: the find toast says what the card shows" % a)
+		var before: Dictionary = game.state.duplicate(true)
+		before["hero"]["artifacts"].erase(a)
+		eq(HeroCards.find_text(before, a), found, "%s: the toast counts a find the save does not hold yet" % a)
 	var max_mana := func(st: Dictionary) -> int: return int(Progression.stats(st)["max_mana"])
 	var sim: Dictionary = game.state.duplicate(true)
 	sim["hero"]["artifacts"].erase("lamp")
@@ -2172,6 +2216,34 @@ func test_a_needs_picture_rings_the_needed_building() -> void:
 	check(_all_text(ts._dialog).contains("Briar Range") if ts._dialog != null else false, "the Briar Range look opens")
 	eq(ts.vista.focus_key, "briar", "the Briar Range is ringed in Saltmere")
 	_close()
+
+## On a locked troop card, "Needs the" and the dwelling's name stay on one
+## line at each landscape size, in the words of the Buildings tab. The row
+## stays inside its card and keeps a picture of the dwelling.
+func test_each_needs_line_fits_one_line_at_every_width() -> void:
+	var want := {"briar_scout": "Needs the Briar Range", "hillrunner": "Needs the Hill Stables", "bell_warden": "Needs the Bell Tower"}
+	for w in [1600, 1560, 1280]:
+		_fresh(1500)
+		for b in ["briar", "stables", "belltower"]:
+			game.state["town"]["built"].erase(b)
+		var ts := _screen(true, false, w)
+		ts.show_page("troops")
+		for i in range(3):
+			await game.get_tree().process_frame
+		for t in want:
+			var card: Control = _troop_card_of(ts, t)
+			var row: Control = card.find_child("Needs", true, false) if card != null else null
+			check(row != null, "%d: %s has a Needs row" % [w, t])
+			if row == null:
+				continue
+			var words: Array = row.find_children("*", "Label", true, false).filter(func(l): return l.text == want[t])
+			check(words.size() == 1, "%d: %s says '%s'" % [w, t, want[t]])
+			if words.size() == 1:
+				eq(words[0].get_line_count(), 1, "%d: '%s' takes one line" % [w, want[t]])
+			check(card.get_global_rect().encloses(row.get_global_rect()), "%d: the %s row stays in its card" % [w, t])
+			var pic: Control = row.get_child(0)
+			check(pic.size.x >= TownScreen.get_script_constant_map()["NEEDS_PICTURE_MIN"] - 0.5, "%d: %s keeps its dwelling picture" % [w, t])
+		_close()
 
 ## In a closer look, a tap on the words of a "Needs the" row opens the needed
 ## building's look, as a tap on its picture does. Each tap opens one look.

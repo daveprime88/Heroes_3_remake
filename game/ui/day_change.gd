@@ -294,8 +294,14 @@ func _build_report() -> VBoxContainer:
 				gives.alignment = BoxContainer.ALIGNMENT_CENTER
 				col.add_child(gives)
 				var content: Control = col
-				# A new dwelling's first recruits stand beside it.
+				# A new dwelling's first recruits stand beside it. Their tile
+				# is the unit picture, so the row under the name keeps only
+				# "+4 a week".
 				if not e.get("troops", {}).is_empty():
+					var unit := gives.get_node_or_null("Unit")
+					if unit != null:
+						gives.remove_child(unit)
+						unit.free()
 					content = UI.hbox(12)
 					content.add_child(col)
 					var tiles := _tiles(e["troops"])

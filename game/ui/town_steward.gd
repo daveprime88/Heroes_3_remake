@@ -44,7 +44,7 @@ static func job_text(key: String, on: bool) -> String:
 			return "Each morning Hester hires the recruits who wait, with the gold above the reserve."
 		"auto_send":
 			if on:
-				return "Hester sends spare troops at town, at a signal post or after defeat."
+				return "Hester sends spare troops as you pass Saltmere or a signal post, and after a defeat."
 			return "Troops stay in town until you send them."
 	return ""
 

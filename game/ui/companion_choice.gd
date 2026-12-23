@@ -7,6 +7,7 @@ extends RefCounted
 const TownIcon := preload("res://ui/town_icon.gd")
 const RewardIcon := preload("res://ui/reward_icon.gd")
 const CompanionIcon := preload("res://ui/companion_icon.gd")
+const UpgradeCard := preload("res://ui/upgrade_card.gd")
 
 ## The road each companion takes to the mill, as a picture and a few words.
 const ROUTES := {
@@ -75,7 +76,8 @@ static func card(state: Dictionary, comp: String, on_choose: Callable) -> PanelC
 	gift.add_child(_icon(f["icon"], 60))
 	var nums := UI.vbox(0)
 	nums.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var big := UI.heading(f["to"], 40)
+	# The figure typeface of the level-up cards, in which "+1" never reads as "+I".
+	var big := UpgradeCard.figure_label(f["to"], 40)
 	big.name = "Figure"
 	nums.add_child(big)
 	nums.add_child(UI.label(f["unit"], 17, UI.DIM))

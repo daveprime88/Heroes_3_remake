@@ -11,6 +11,7 @@ const TownScreen := preload("res://ui/town_screen.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const Dialogue := preload("res://ui/dialogue.gd")
 const UpgradeCard := preload("res://ui/upgrade_card.gd")
+const HeroCards := preload("res://ui/town_hero_cards.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
 const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
@@ -331,6 +332,9 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 	elif r.begins_with("@toast:"):
 		Sound.sfx("pickup")
 		adventure.toast(r.substr(7))
+	elif r.begins_with("@find:"):
+		Sound.sfx("pickup")
+		adventure.toast(HeroCards.find_text(Game.state, r.substr(6)))
 	elif r.begins_with("@battle:"):
 		var id := r.substr(8)
 		var o := World.object_by_id(id)
@@ -509,8 +513,7 @@ func story(key: String, after: Callable = Callable()) -> void:
 				_home_result(effect.substr(5))
 		if World.SCENE_FINDS.has(key) and is_instance_valid(adventure):
 			# The find shows once no level-up covers the map.
-			var a: Dictionary = Progression.ARTIFACTS[World.SCENE_FINDS[key]]
-			_find_toast = "Found the %s: %s" % [a["name"], a["text"]]
+			_find_toast = HeroCards.find_text(Game.state, World.SCENE_FINDS[key])
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())

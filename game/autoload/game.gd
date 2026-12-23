@@ -1002,8 +1002,7 @@ func interact(o: Dictionary) -> String:
 			state["done"][id] = true
 			state["hero"]["artifacts"].append(o["artifact"])
 			save()
-			var a: Dictionary = Progression.ARTIFACTS[o["artifact"]]
-			return "@toast:Found the %s: %s" % [a["name"], a["text"]]
+			return "@find:" + String(o["artifact"])
 		"ferryman":
 			if int(state["lanterns"]) < 2:
 				return "@toast:Old Callum turns away. 'Not now. Not until you understand.'"

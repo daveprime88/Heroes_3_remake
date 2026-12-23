@@ -154,7 +154,7 @@ func _run() -> void:
 		game.state["lanterns"] = 2)
 	for part in ["tide road", "four families", "fresh", "Who do you think"]:
 		await _story_page("lantern2_after", part, "ledger")
-	main.adventure.toast("Found the Tide Compass: %s" % Progression.ARTIFACTS["compass"]["text"])
+	main.adventure.toast(preload("res://ui/town_hero_cards.gd").find_text(game.state, "compass"))
 	await shot("compass_toast")
 	game.state["guess"] = "callum"
 	await _story_page("ferryman", "still you came as a friend", "callum_right_guess")

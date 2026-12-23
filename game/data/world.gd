@@ -466,13 +466,6 @@ static func chest_choices(state: Dictionary) -> Array:
 		read += " The next level needs %d more after that." % (need - CHEST_XP)
 	return [{"text": gold, "effect": "chest_gold"}, {"text": read, "effect": "chest_xp"}]
 
-## One line for each family. What the hero did for a family changes its line.
-static func homecoming_pages(state: Dictionary) -> Array:
-	var out := []
-	for id in FAMILIES:
-		out.append({"who": "narrator", "text": _family_line(id, state)})
-	return out
-
 ## The homecoming line of one family: `ready` if Hester lit the hearth, `seen`
 ## if the hero saw the memory, and `arrive` otherwise.
 static func _family_line(id: String, state: Dictionary) -> String:

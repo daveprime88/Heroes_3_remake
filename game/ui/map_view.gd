@@ -732,8 +732,14 @@ func _prop_by_kind(kind: String) -> Dictionary:
 ## The house beside each family's candle, by candle id.
 const HEARTH_HOUSES := {"candle_steps": Vector2i(6, 6), "candle_pell": Vector2i(30, 4),
 	"candle_morrow": Vector2i(30, 9), "candle_quill": Vector2i(30, 12)}
-## One painted window of each house picture, as fractions of its rect.
+## Points of each house picture, as fractions of its rect: one painted
+## window, the doorstep and the top of the chimney.
 const HOUSE_WINDOW := {"cottage": Vector2(0.32, 0.43), "fishery": Vector2(0.41, 0.54)}
+const HOUSE_DOORSTEP := {"cottage": Vector2(0.55, 0.81), "fishery": Vector2(0.61, 0.8)}
+const HOUSE_CHIMNEY := {"cottage": Vector2(0.405, 0.14), "fishery": Vector2(0.37, 0.05)}
+## The thread of smoke over a paid hearth: puffs, and its height in pixels.
+const SMOKE_PUFFS := 7
+const SMOKE_RISE := 46.0
 
 ## The house picture on `cell`, or {}.
 func _house_at(cell: Vector2i) -> Dictionary:
@@ -743,7 +749,8 @@ func _house_at(cell: Vector2i) -> Dictionary:
 	return {}
 
 ## The warm windows of the hearths that Hester has lit, in big-map pixels:
-## one {"id": candle id, "at": point} for each paid home, explored or not.
+## one {"id": candle id, "at": the window, "door": the doorstep, "chimney":
+## the chimney top, "cell", "district"} for each paid home, explored or not.
 ## A save without "homes" has none.
 func warm_windows() -> Array:
 	var homes = Game.state.get("homes", {})
@@ -756,22 +763,51 @@ func warm_windows() -> Array:
 		var pr := _house_at(HEARTH_HOUSES[id])
 		if pr.is_empty():
 			continue
-		var w: Vector2 = HOUSE_WINDOW.get(pr["key"], Vector2(0.4, 0.5))
-		out.append({"id": id, "at": _prop_point(pr, w.x, w.y) + cam, "cell": pr["cell"]})
+		var k: String = pr["key"]
+		var w: Vector2 = HOUSE_WINDOW.get(k, Vector2(0.4, 0.5))
+		var d: Vector2 = HOUSE_DOORSTEP.get(k, Vector2(0.55, 0.8))
+		var c: Vector2 = HOUSE_CHIMNEY.get(k, Vector2(0.4, 0.1))
+		out.append({"id": id, "at": _prop_point(pr, w.x, w.y) + cam, "door": _prop_point(pr, d.x, d.y) + cam,
+			"chimney": _prop_point(pr, c.x, c.y) + cam, "cell": pr["cell"], "district": int(pr["district"])})
 	return out
 
-## A paid hearth shows as one warm window in its family's house, lit or dark
-## district alike. The glow flickers a little, and holds still with reduced
-## motion.
+## The puffs of the smoke thread over a chimney at `top`, lowest first, as
+## [centre, radius, alpha]. The thread rises and sways slowly. With reduced
+## motion it holds still.
+func smoke_puffs(top: Vector2) -> Array:
+	var out: Array = []
+	for i in SMOKE_PUFFS:
+		var f := (float(i) + fmod(_anim * 0.35, 1.0)) / SMOKE_PUFFS
+		var sway := sin(_anim * 0.9 + f * 4.0 + top.x * 0.05) * 3.0 * f + 6.0 * f * f
+		out.append([top + Vector2(sway, -SMOKE_RISE * f), lerpf(2.2, 5.0, f), 0.5 * (1.0 - f) + 0.08])
+	return out
+
+## A paid hearth warms its family's house, in a lit or dark district alike:
+## a bright window with a wide glow and a pool of firelight on the doorstep.
+## In a dark district a thin thread of smoke rises from its chimney too. A
+## lit district already smokes from every chimney. The light flickers a
+## little and the smoke drifts up. With reduced motion both hold still.
 func _draw_hearths() -> void:
+	var lit := _lanterns()
 	for wv in warm_windows():
 		var at: Vector2 = wv["at"] - cam
-		if not Game.is_explored(wv["cell"]) or not Rect2(Vector2.ZERO, size).grow(40).has_point(at):
+		if not Game.is_explored(wv["cell"]) or not Rect2(Vector2.ZERO, size).grow(80).has_point(at):
 			continue
 		var fl := _flicker(at.x * 0.013 + 5.0)
-		_soft_at(at, Vector2(30, 30) * fl, Color(1.0, 0.7, 0.3, 0.8))
-		draw_rect(Rect2(at - Vector2(3, 4), Vector2(6, 8)), Color(1.0, 0.84, 0.48))
-		draw_circle(at + Vector2(0, -0.5), 1.6, Color(1.0, 0.97, 0.84))
+		var door: Vector2 = wv["door"] - cam
+		# Firelight over the whole house, so it reads warm beside lit
+		# neighbours too.
+		_soft_at((at + door) / 2.0, Vector2(120, 84) * fl, Color(1.0, 0.68, 0.3, 0.34))
+		_soft_at(door + Vector2(0, 2), Vector2(70, 26) * fl, Color(1.0, 0.68, 0.3, 0.7))
+		_soft_at(door + Vector2(0, -10), Vector2(22, 30), Color(1.0, 0.78, 0.42, 0.45 * fl))
+		if lit < int(wv["district"]):
+			for p in smoke_puffs(wv["chimney"] - cam):
+				_soft_at(p[0], Vector2(p[1], p[1]) * 2.4, Color(0.86, 0.86, 0.9, p[2]))
+		_soft_at(at, Vector2(80, 72) * fl, Color(1.0, 0.66, 0.26, 0.8))
+		_soft_at(at, Vector2(26, 26), Color(1.0, 0.9, 0.6, 0.9 * fl))
+		draw_rect(Rect2(at - Vector2(5, 6), Vector2(10, 12)), Color(1.0, 0.88, 0.52))
+		draw_rect(Rect2(at - Vector2(0.6, 6), Vector2(1.2, 12)), Color(0.45, 0.26, 0.1, 0.7))
+		draw_rect(Rect2(at - Vector2(5, 0.6), Vector2(10, 1.2)), Color(0.45, 0.26, 0.1, 0.7))
 
 ## The ending that the player chose: "beacon", "flotilla", or "" before the
 ## last choice.
@@ -959,9 +995,10 @@ const GLINT_KINDS := ["chest", "scholar", "mine"]
 
 ## The ids of the objects that glint: for each kind in GLINT_KINDS, the
 ## first one in World.OBJECTS that the player has revealed and not used, and
-## none once she has used one of that kind. Nothing glints at the homecoming.
+## none once she has used one of that kind. Nothing glints from the third
+## lantern on, while Mote asks the last question and at the homecoming.
 func glint_targets() -> Array:
-	if String(Game.state.get("ending", "")) != "":
+	if int(Game.state.get("lanterns", 0)) >= 3 or String(Game.state.get("ending", "")) != "":
 		return []
 	var used := {}
 	for o in World.OBJECTS:

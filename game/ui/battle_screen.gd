@@ -2144,11 +2144,11 @@ func _open_help() -> void:
 	col.custom_minimum_size = Vector2(620, 0)
 	col.add_child(UI.label("Help from Saltmere", 30, UI.GOLD))
 	if hiring:
-		col.add_child(UI.label("No troops are ready in town. Hester can hire some with gold above your %d reserve." % int(Game.state["town"]["reserve"]), 19, UI.INK, true))
+		col.add_child(UI.label("No troops wait in town. Hester can hire some with gold above your %d reserve." % int(Game.state["town"]["reserve"]), 19, UI.INK, true))
 		col.add_child(UI.label("Hire: " + _losses_text(offer["hire"]), 20))
 		col.add_child(UI.label("Cost: %d gold. You keep %d." % [offer["cost"], offer["gold_after"]], 20, UI.GOLD))
 	else:
-		col.add_child(UI.label("These troops are ready in town. Sending them is free.", 19, UI.INK, true))
+		col.add_child(UI.label("These troops wait in town. Sending them is free.", 19, UI.INK, true))
 	col.add_child(UI.label("Join your army: " + _losses_text(offer["join"]), 20, UI.GREEN, true))
 	col.add_child(UI.label("Stay in town: " + _losses_text(offer["stay"]), 20, UI.INK, true))
 	var row := UI.hbox(12)

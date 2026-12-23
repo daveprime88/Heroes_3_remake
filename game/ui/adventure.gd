@@ -1090,6 +1090,14 @@ func _input(event: InputEvent) -> void:
 	var press: bool = (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed
 	if press and not _end_day_btn.get_global_rect().has_point(event.position):
 		_disarm_end_day()
+	elif event.is_action_pressed("ui_cancel"):
+		# Escape opens the menu on a computer, as Back does on a phone.
+		_disarm_end_day()
+
+func _notification(what: int) -> void:
+	# Android Back opens the menu, so it disarms Rest anyway as Menu does.
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_disarm_end_day()
 
 ## Ends the day once and shows the change of day. A night on a journey is
 ## `short`. Returns the news as one line.

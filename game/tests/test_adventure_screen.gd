@@ -2812,3 +2812,26 @@ func test_goal_in_the_fog_frames_the_hero_and_the_way() -> void:
 	var want: Vector2 = adv.map._clamp_cam(adv.map._center(p) - adv.map.size / 2.0)
 	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the goal in sight")
 	Sound.reduced_motion = was
+
+# --- Rest anyway and Back (review of playtest F15) ----------------------------
+
+## Android Back on the map opens the menu, and Escape does the same on a
+## computer. Both disarm Rest anyway, as a tap on Menu does, so that Back,
+## Back and a later tap on End day never end the day by surprise.
+func test_back_disarms_rest_anyway() -> void:
+	for how in ["Android Back", "Escape"]:
+		await _make("guardian", Vector2i(10, 10))
+		_arm_end_day()
+		if how == "Android Back":
+			adv.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		else:
+			var key := InputEventKey.new()
+			key.keycode = KEY_ESCAPE
+			key.physical_keycode = KEY_ESCAPE
+			key.pressed = true
+			tree.root.push_input(key)
+		await _frames(1)
+		check(not adv._end_day_armed, "%s disarms Rest anyway" % how)
+		eq(adv._end_day_btn.text, "End day", "%s: the button reads End day" % how)
+		adv._end_day()
+		eq(int(game.state["day"]), 1, "%s: the next End day tap ends no day" % how)

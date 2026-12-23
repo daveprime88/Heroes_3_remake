@@ -8,8 +8,9 @@ extends Node
 ##     --rendering-method gl_compatibility --script res://tests/town_shots_main.gd \
 ##     -- --out=/tmp/town_shots
 ## Add --still to render with reduced motion. Add --inset=left,top,right,bottom
-## to shrink the screen the way Android safe margins do. Add --only=steward to
-## take only the steward pictures. It never writes a save.
+## to shrink the screen the way Android safe margins do. Add --only=steward,
+## --only=hero or --only=digits to take only those pictures. It never writes a
+## save.
 ##
 ## A run that waits more than WATCHDOG seconds for one picture asks the
 ## renderer to draw once more. If that frame does not come within WATCHDOG
@@ -195,6 +196,12 @@ func _troops_shots() -> void:
 	await _open(true, false, _army_full)
 	ts.show_page("troops")
 	await shot("15_troops_army_full", 0.8)
+	await _open(true, false, func():
+		_several()
+		game.state["town"]["keep"] = "quarter"
+		game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 5})
+	ts.show_page("troops")
+	await shot("16_troops_keep_quarter", 0.8)
 
 func _run() -> void:
 	holder = Control.new()
@@ -212,6 +219,11 @@ func _run() -> void:
 
 	if only == "steward":
 		await _steward_shots()
+		print("town shots done")
+		Sound.release_and_quit()
+		return
+	if only == "hero":
+		await _hero_shots()
 		print("town shots done")
 		Sound.release_and_quit()
 		return
@@ -306,8 +318,36 @@ func _run() -> void:
 	await shot("09b_big_counts_army", 0.5)
 	await _steward_shots()
 	await _troops_shots()
+	await _hero_shots()
 	print("town shots done")
 	Sound.release_and_quit()
+
+## The Hero page in the states that change its choice cards: level 1, three
+## level-ups earned and none chosen, and the same choice taken at two levels.
+func _hero_shots() -> void:
+	await _open(true, false, _start)
+	ts.show_page("hero")
+	ts._reveal(ts._scroll.find_child("FirstPick", true, false))
+	await shot("h01_level1_end", 1.0)
+	await _open(true, false, func(): game.state["hero"]["xp"] = 300)
+	ts.show_page("hero")
+	ts._reveal(ts._scroll.find_child("WaitingPick", true, false))
+	await shot("h02_levels_waiting", 1.0)
+	ts.open_waiting()
+	await shot("h02a_waiting_look", 0.8)
+	ts.handle_back()
+	await _open(true, false, func():
+		game.state["hero"]["xp"] = 300
+		game.state["hero"]["picks"] = [
+			{"level": 2, "offers": ["attack", "power"], "pick": "attack"},
+			{"level": 3, "offers": ["defense", "attack"], "pick": "attack"},
+			{"level": 4, "offers": ["attack", "fortune"], "pick": "attack"}])
+	ts.show_page("hero")
+	ts._reveal(ts._scroll.find_child("Picks", true, false))
+	await shot("h03_same_choice_three_times", 1.0)
+	ts.open_pick(1)
+	await shot("h03a_same_choice_look", 0.8)
+	ts.handle_back()
 
 ## Level-up cards as the level-up panel shows them, so a reviewer can read
 ## every digit of the figure typeface: Archery "0 → 1", Knowledge "10 → 20",

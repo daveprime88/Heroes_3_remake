@@ -15,6 +15,7 @@ const HeroCards := preload("res://ui/town_hero_cards.gd")
 const LanternMoment := preload("res://ui/lantern_moment.gd")
 const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
+const RewardIcon := preload("res://ui/reward_icon.gd")
 
 var screen: Control
 var adventure: Control
@@ -101,6 +102,9 @@ func _on_back() -> void:
 		return
 	if top.has_meta("closable"):
 		top.queue_free()
+		return
+	# Begin was pressed, and the map is being built.
+	if top.has_meta("starting"):
 		return
 	if top.has_method("handle_back") and top.handle_back():
 		return
@@ -218,7 +222,7 @@ func _follow_up(key: String) -> Callable:
 			var lamp: Dictionary = o
 			return func(_e):
 				_scenes_read[key] = true
-				_confirm_guard(lamp)
+				_confirm_guard(lamp, true)
 	return Callable()
 
 ## The lantern scenes read to the end since this game was started or
@@ -264,6 +268,9 @@ func _confirm_new() -> void:
 	add_child(ov)
 
 func _choose_hero() -> void:
+	# Lambdas capture a local by value when they are made, so they read the
+	# buttons and the overlay through this dictionary, which is filled in later.
+	var h := {}
 	var col := UI.vbox(16)
 	col.add_child(UI.heading("Choose your hero", 36, true))
 	var row := UI.hbox(20)
@@ -285,11 +292,14 @@ func _choose_hero() -> void:
 		card.add_child(UI.prose(cls["blurb"], 23))
 		card.add_child(UI.label("Army: " + UI.army_text(cls["army"]), 17, UI.DIM))
 		var k: String = key
-		card.add_child(UI.large_button("Begin as %s" % cls["name"], func(): _start(k), true))
+		var begin := UI.large_button("Begin as %s" % cls["name"], func(): _begin(k, h), true)
+		h[k] = begin
+		card.add_child(begin)
 		row.add_child(UI.panel(card))
 	col.add_child(row)
 	col.add_child(UI.button("Back", show_title, 160))
 	var choose := UI.overlay(col, 0.45)
+	h["choose"] = choose
 	if screen is Harbour:
 		var page := screen as Harbour
 		page.column.hide()
@@ -298,6 +308,30 @@ func _choose_hero() -> void:
 		choose.tree_exiting.connect(page.column.show)
 	choose.set_meta("closable", true)
 	add_child(choose)
+
+## What the Begin button reads while the map is built.
+const SETTING_OUT := "Setting out…"
+
+## Begin on the hero choice. Building the map can take seconds on a slow
+## phone, so the button says that the adventure is starting, and the rest of
+## the choice stops taking taps, before the work begins. A frame with that
+## text is drawn first.
+func _begin(cls: String, h: Dictionary) -> void:
+	var choose: Control = h["choose"]
+	if choose.has_meta("starting") or choose.is_queued_for_deletion():
+		return
+	choose.set_meta("starting", true)
+	choose.remove_meta("closable")
+	for b in choose.find_children("*", "Button", true, false):
+		if b != h[cls]:
+			b.disabled = true
+	var begin: Button = h[cls]
+	begin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	begin.text = SETTING_OUT
+	for i in 2:
+		await get_tree().process_frame
+	if is_instance_valid(choose) and choose.is_inside_tree():
+		_start(cls)
 
 func _start(cls: String) -> void:
 	Game.new_game(cls)
@@ -362,9 +396,15 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 			Sound.sfx("pickup")
 		story(r)
 
+## The empty space under the Fight or Not yet panel that follows a lantern
+## scene. It lifts the panel, so that its buttons sit above the story box that
+## the player was tapping to continue.
+const SCENE_LIFT := 230
+
 ## Shows what a guard or a lantern's foes are before the fight, with a hint,
-## and lets the player back off.
-func _confirm_guard(o: Dictionary) -> void:
+## and lets the player back off. `after_scene` lifts the panel clear of the
+## story box of the scene before it.
+func _confirm_guard(o: Dictionary, after_scene := false) -> void:
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(560, 0)
 	col.add_child(UI.label(String(o.get("label", "Enemies")), 28, UI.GOLD))
@@ -415,9 +455,23 @@ func _confirm_guard(o: Dictionary) -> void:
 		for b in btns.get_children():
 			b.mouse_filter = Control.MOUSE_FILTER_STOP)
 	col.add_child(gate)
-	h["ov"] = UI.overlay(UI.panel(col))
+	var content: Control = UI.panel(col)
+	if after_scene:
+		content = _lifted(content)
+	h["ov"] = UI.overlay(content)
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## `content` with SCENE_LIFT of empty space under it, so that an overlay
+## shows it higher, clear of the story box.
+static func _lifted(content: Control) -> Control:
+	var lift := UI.vbox(0)
+	lift.add_child(content)
+	var pad := Control.new()
+	pad.custom_minimum_size.y = SCENE_LIFT
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lift.add_child(pad)
+	return lift
 
 ## Every kind of creature in `army`, such as "reed drakes, coal sprites and
 ## dusk moths", so the size word covers the whole army and not the first kind.
@@ -464,7 +518,13 @@ func _candle(id: String) -> void:
 	if Game.flag("memory_" + id):
 		story(o["memory"])
 		return
+	# The goal line names the candle until the player answers its question.
+	Game.state["done"].erase(id)
+	Game.changed.emit()
 	_pages(World.pages("candle", Game.state), func(e):
+		Game.state["done"][id] = true
+		Game.save()
+		Game.changed.emit()
 		if e == "glimmer":
 			Sound.sfx("spell")
 			var key := Game.glimmer_candle(id)
@@ -495,7 +555,13 @@ func story(key: String, after: Callable = Callable()) -> void:
 	_pages(pages, func(effect):
 		Game.state["pending_story"] = "ending" if effect.begins_with("ending_") else ""
 		if effect == "":
+			# The first Not now to a hearth says once that its candle offers again.
+			var later := _offers_a_hearth(pages) and not Game.hint_shown("hearth_later")
+			if later:
+				Game.mark_hint("hearth_later")
 			Game.save()
+			if later and is_instance_valid(adventure):
+				adventure.toast(HEARTH_LATER)
 		else:
 			var before := int(Game.state["gold"])
 			Game.apply_effect(effect)
@@ -518,6 +584,19 @@ func story(key: String, after: Callable = Callable()) -> void:
 			after.call(effect)
 		_check_level.call_deferred())
 
+## What the map says when the player answers Not now to a hearth at its
+## candle, so she knows the offer is not gone.
+const HEARTH_LATER := "Tap the candle again any time to light this hearth."
+
+## True if the last of `pages` offers to light one family's hearth.
+static func _offers_a_hearth(pages: Array) -> bool:
+	if pages.is_empty():
+		return false
+	for ch in pages[-1].get("choices", []):
+		if String(ch["effect"]).begins_with("home:"):
+			return true
+	return false
+
 func _home_result(candle_id: String) -> void:
 	if adventure == null or not is_instance_valid(adventure):
 		return
@@ -531,8 +610,50 @@ func _home_result(candle_id: String) -> void:
 func _pages(pages: Array, cb: Callable) -> void:
 	var d := Dialogue.new()
 	d.setup(pages)
-	d.finished.connect(cb)
+	d.finished.connect(func(effect):
+		_hold_map_taps()
+		_hold_taps_under(d.box_rect())
+		cb.call(effect))
+	d.page_shown.connect(func(i: int): _on_page_shown(pages[i]))
 	add_child(d)
+
+## How long the map ignores taps after a scene or a level-up closes. A
+## player who taps quickly through the pages taps on a few times after the
+## last one, and those taps must not plan or start a walk.
+const AFTER_SCENE_MS := 1000
+
+func _hold_map_taps() -> void:
+	if adventure != null and is_instance_valid(adventure):
+		adventure.map.taps_ignored_until = maxi(adventure.map.taps_ignored_until, Time.get_ticks_msec() + AFTER_SCENE_MS)
+
+## How long the map ignores taps where the story box was after a scene. The
+## playtest went on tapping there every 2.5 s after the last page, and its
+## second extra tap walked the hero away. Elsewhere on the map a tap works
+## after AFTER_SCENE_MS.
+const AFTER_SCENE_BOX_MS := 3000
+
+## Covers the part of the map under `box` with an empty control that takes
+## taps for AFTER_SCENE_BOX_MS. It draws nothing, and the sidebar is not
+## part of the map.
+func _hold_taps_under(box: Rect2) -> void:
+	if adventure == null or not is_instance_valid(adventure):
+		return
+	var map: Control = adventure.map
+	var local: Rect2 = (map.get_global_transform().affine_inverse() * box).intersection(Rect2(Vector2.ZERO, map.size))
+	if not local.has_area():
+		return
+	var cover := Control.new()
+	cover.name = "HeldTaps"
+	cover.mouse_filter = Control.MOUSE_FILTER_STOP
+	cover.position = local.position
+	cover.size = local.size
+	map.add_child(cover)
+	get_tree().create_timer(AFTER_SCENE_BOX_MS / 1000.0).timeout.connect(cover.queue_free)
+
+## A page that says the candles turn gold turns them gold on the map.
+func _on_page_shown(page: Dictionary) -> void:
+	if page.get("gold_candles", false) and adventure != null and is_instance_valid(adventure):
+		adventure.map.turn_candles_gold()
 
 func _check_level() -> void:
 	if Game.state.is_empty():
@@ -559,6 +680,13 @@ func _show_find() -> void:
 		adventure.toast(_find_toast)
 	_find_toast = ""
 
+## How dark the backdrop of the level-up page is, so that nothing behind it
+## competes with its text. The screen blends in linear light, so a dim lets
+## through more than its alpha suggests. On the recap the ending's lines sit
+## right behind the page's own, so there the backdrop is solid.
+const LEVELUP_DIM := 0.9
+const LEVELUP_DIM_RECAP := 1.0
+
 func show_levelup() -> void:
 	var home: bool = Game.state["ending"] != ""
 	var lvl: int = Game.state["hero"]["picks"].size() + 2
@@ -575,22 +703,27 @@ func show_levelup() -> void:
 	var h := {}
 	for k in offers:
 		var key: String = k
-		row.add_child(UpgradeCard.build(Game.state, key, func():
+		var card := UpgradeCard.build(Game.state, key, func():
 			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
 				return
 			Sound.sfx("level")
 			Game.save()
 			Game.changed.emit()
 			h["ov"].queue_free()
+			_hold_map_taps()
 			if home:
 				# The sheet opens again on the new numbers and any level-up
 				# that is still saved.
 				show_ending()
 				_ending_hero()
 			else:
-				_check_level.call_deferred()))
+				_check_level.call_deferred())
+		_add_mana_line(card, _levelup_mana(key))
+		row.add_child(card)
 	col.add_child(row)
-	h["ov"] = UI.overlay(col, 0.7)
+	# On the map the page often opens as a scene ends, while the player still
+	# taps where the story box was. Lifted, its Choose buttons sit above that.
+	h["ov"] = UI.overlay(col if home else _lifted(col), LEVELUP_DIM_RECAP if home else LEVELUP_DIM)
 	h["ov"].set_meta("levelup", true)
 	if home:
 		h["ov"].set_meta("closable", true)
@@ -612,6 +745,27 @@ func show_levelup() -> void:
 	col.add_child(gate)
 	add_child(h["ov"])
 	Sound.sfx("level")
+
+## The mana that choosing `key` gives the hero now. Every level-up restores
+## some mana, up to the maximum after the choice.
+func _levelup_mana(key: String) -> int:
+	var after := Game.state.duplicate(true)
+	if not Progression.choose(after, key):
+		return 0
+	return int(after["hero"]["mana"]) - int(Game.state["hero"]["mana"])
+
+## Puts "+N mana" above the Choose button of a level-up card.
+func _add_mana_line(card: Control, gain: int) -> void:
+	if gain <= 0:
+		return
+	var line := UI.hbox(8)
+	line.name = "Mana"
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_child(RewardIcon.new("mana", 26.0))
+	line.add_child(UI.label("+%d mana now" % gain, 18, UI.BLUE))
+	var col: Control = card.get_child(0)
+	col.add_child(line)
+	col.move_child(line, col.get_child_count() - 2)
 
 # --- Town ----------------------------------------------------------------
 
@@ -809,10 +963,12 @@ func _ending_sequence() -> void:
 const HOMECOMING_VIEW := Vector2(34.0, 5.0)
 
 ## Moves the view up to the lighthouse, so the boats and the light of the
-## chosen ending show above the story box.
+## chosen ending show above the story box. The candles stay blue until the
+## page that says they turn gold.
 func _frame_homecoming() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
+		adventure.map.hold_candles_blue()
 
 func show_ending() -> void:
 	var root := Harbour.new()

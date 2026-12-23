@@ -28,6 +28,7 @@ signal preview_changed
 
 const MapPaint := preload("res://ui/map/paint.gd")
 const MapArt := preload("res://ui/map/sprites.gd")
+const GoldCandle := preload("res://ui/gold_candle.gd")
 const GROUND := preload("res://ui/map/ground.gdshader")
 const FOG := preload("res://ui/map/fog.gdshader")
 const TILE := 72.0
@@ -826,7 +827,38 @@ func beacon_beam_shown() -> bool:
 ## True if candle `o` shows a gold flame: its memory was seen, or the
 ## families are home. The memories in the save do not change.
 func candle_gold(o: Dictionary) -> bool:
-	return Game.flag("memory_" + String(o["id"])) or homecoming_shown()
+	return Game.flag("memory_" + String(o["id"])) or homecoming_gold() >= 0.5
+
+## How far every candle has turned gold for the homecoming, from 0 to 1, or
+## -1 to follow the save: gold once an ending is chosen. The homecoming holds
+## the candles blue until its page says that they turn gold.
+var candles_gold := -1.0
+## How long the candles take to turn gold, in seconds.
+const CANDLES_TURN := 1.6
+
+func hold_candles_blue() -> void:
+	candles_gold = 0.0
+	_dirty = true
+
+## Turns every candle gold. With reduced motion they are gold at once.
+func turn_candles_gold() -> void:
+	if candles_gold < 0.0 or candles_gold >= 1.0:
+		return
+	if _still() or not is_inside_tree():
+		candles_gold = 1.0
+		_dirty = true
+		return
+	var tw := create_tween()
+	tw.tween_method(func(v: float):
+		candles_gold = v
+		_dirty = true, candles_gold, 1.0, CANDLES_TURN).set_trans(Tween.TRANS_SINE)
+
+## How gold the whole candle is, from 0 to 1. A seen memory turns only the
+## flame gold. The homecoming turns the wax gold too.
+func homecoming_gold() -> float:
+	if candles_gold >= 0.0:
+		return candles_gold
+	return 1.0 if homecoming_shown() else 0.0
 
 const MOORINGS := [Vector2(33.55, 12.7), Vector2(34.6, 17.4), Vector2(33.7, 3.4)]
 const HOMECOMING := [Vector2(34.9, 9.3), Vector2(35.2, 14.3), Vector2(34.4, 19.6), Vector2(35.3, 1.8)]
@@ -916,9 +948,14 @@ func _draw_object(o: Dictionary) -> void:
 	match o["type"]:
 		"candle":
 			var done := candle_gold(o)
-			var r := _sprite(MapArt.scenery("candle"), foot, 46.0)
+			var g := homecoming_gold()
+			var r := _sprite(MapArt.scenery("candle"), foot, 46.0, false, Color(1, 1, 1, 1.0 - g * g))
+			if g > 0.0:
+				_sprite(GoldCandle.texture(), foot, 46.0, false, Color(1, 1, 1, g), 0.0)
 			var flame := r.position + Vector2(r.size.x * 0.45, r.size.y * 0.1)
 			var glow := 0.7 + 0.3 * sin(_anim * 3.0 + p.x)
+			if g > 0.0:
+				_soft_at(flame + Vector2(0, 12), Vector2(70, 70) * glow, Color(1.0, 0.75, 0.3, 0.45 * g))
 			if done:
 				_soft_at(flame, Vector2(44, 44) * glow, Color(1.0, 0.75, 0.3, 0.6))
 				draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -9), flame + Vector2(4.5, 1), flame + Vector2(0, 5), flame + Vector2(-4.5, 1)]), Color(1.0, 0.8, 0.35))

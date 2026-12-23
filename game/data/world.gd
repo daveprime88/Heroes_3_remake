@@ -125,6 +125,7 @@ const PEOPLE := {
 ## list of cold hearths after Callum's story, and the chest's choices.
 ## "candle" is the question at an unseen candle. The candle code answers its
 ## "glimmer" choice itself, so Game.apply_effect() never sees it.
+## A page with "gold_candles" turns every candle on the map gold while it shows.
 ## "bram" and "odile" are each companion's line after the player chooses them
 ## on the companion cards in `ui/companion_choice.gd`.
 ## A clue that a later scene or choice needs sits in a scene that every player
@@ -231,11 +232,11 @@ const STORY := {
 	],
 	"ending_beacon": [
 		{"who": "narrator", "text": "The beacon blazes white and gold. Far out in the fog, a ship's bell answers. Then another. Then a dozen."},
-		{"who": "narrator", "text": "One by one, the boats come home along the beam. On every step, the blue candle turns gold."},
+		{"who": "narrator", "gold_candles": true, "text": "One by one, the boats come home along the beam. On every step, the blue candle turns gold."},
 	],
 	"ending_flotilla": [
 		{"who": "narrator", "text": "The moths lift off the breakwater and scatter over the water: a hundred little lights. Each one finds a boat and leads it in."},
-		{"who": "narrator", "text": "The families step onto the quay. On every step, the blue candle turns gold."},
+		{"who": "narrator", "gold_candles": true, "text": "The families step onto the quay. On every step, the blue candle turns gold."},
 	],
 	"ending_common": [
 		{"who": "callum", "guess": "callum", "text": "Eight years I kept that list, and now every name on it is home. Thank you for seeing through me, {hero}."},

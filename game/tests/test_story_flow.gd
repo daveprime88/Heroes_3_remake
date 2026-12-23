@@ -1661,3 +1661,529 @@ func test_the_longest_ending_fits_at_the_desktop_size() -> void:
 		check(top >= 16.0 and top + col.size.y <= page.size.y - 16.0,
 			"%s: the ending column fits with a margin at %s: %d to %d" % [cls, page.size, int(top), int(top + col.size.y)])
 	_kill()
+
+## The hearth offer after a candle memory puts its choices above the story
+## box, so a tap where the player tapped to continue declines nothing, even
+## seconds later. On each screen no choice touches the box of the memory
+## page. Not now keeps the gold and says on the map that the candle offers
+## again.
+func test_a_late_tap_after_a_memory_declines_no_hearth() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("spellcaster", 70)
+		game.state["gold"] = 2040
+		game.glimmer_candle("candle_morrow")
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		main.show_adventure()
+		await _frames()
+		main.story("memory_morrow")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null and d.pages.size() == 2, "width=%d: the memory and the offer" % width)
+		if d == null:
+			return
+		var memory_box: Rect2 = d._box.get_global_rect()
+		var picked := ["<none>"]
+		d.finished.connect(func(e): picked[0] = e)
+		await _wait(0.3)
+		_tap(memory_box.get_center())
+		await _frames(3)
+		check(d.pages[d.index].has("choices"), "width=%d: one tap shows the offer" % width)
+		var buttons: Array = d._choices.get_children()
+		eq(buttons.size(), 2, "width=%d: two choices" % width)
+		for b in buttons:
+			var r: Rect2 = (b as Control).get_global_rect()
+			check(not r.intersects(memory_box), "width=%d: %s at %s is clear of the memory's box %s" % [width, b.text, r, memory_box])
+			check(Rect2(Vector2.ZERO, Vector2(width, 720)).encloses(r), "width=%d: %s is on screen" % [width, b.text])
+			check(r.size.y >= UI.TOUCH, "width=%d: %s is tall enough to tap" % [width, b.text])
+		# The playtest's second tap came four seconds later, on the same spot.
+		await _wait(0.7)
+		for spot in [memory_box.get_center(), Vector2(840, 650), memory_box.end - Vector2(60, 20)]:
+			_tap(spot)
+			await _frames()
+		eq(picked[0], "<none>", "width=%d: late taps on the box pick nothing" % width)
+		eq(int(game.state["gold"]), 2040, "width=%d: no gold spent" % width)
+		var not_now := _button_in(d, "Not now")
+		_tap(not_now.get_global_rect().get_center())
+		await _frames(2)
+		eq(picked[0], "", "width=%d: Not now declines" % width)
+		eq(int(_saved()["gold"]), 2040, "width=%d: Not now keeps the gold" % width)
+		eq(main.adventure._toast.text, main.HEARTH_LATER, "width=%d: the map says the candle offers again" % width)
+	_kill()
+
+## The Fight or Not yet panel after a lantern scene sits above the story box,
+## so a late tap where the player tapped to continue presses neither button.
+## On each screen the whole panel shows.
+func test_the_panel_after_a_lantern_scene_is_clear_of_the_story_box() -> void:
+	for n in [1, 3]:
+		for width in [1600, 1560, 1280]:
+			_new_save("guardian", 71)
+			for f in ["moth", "lantern1", "companion", "lantern2", "ferryman"].slice(0, 1 if n == 1 else 5):
+				game.set_flag(f)
+			game.state["lanterns"] = n - 1
+			game.state["companion"] = "" if n == 1 else "bram"
+			game.save()
+			await _continue_game()
+			main.size = Vector2(width, 720)
+			main.show_adventure()
+			await _frames()
+			var key := "lantern%d_before" % n
+			main.story(key, main._follow_up(key))
+			await _frames(3)
+			var d := _dialogue()
+			if d == null:
+				check(false, "lantern %d: the scene shows" % n)
+				return
+			var box: Rect2 = d._box.get_global_rect()
+			await _finish(d)
+			await _frames(2)
+			var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+			for answer in ["Fight", "Not yet"]:
+				var b := _button_in(main, answer)
+				check(b != null, "lantern %d width=%d: %s is offered" % [n, width, answer])
+				if b == null:
+					continue
+				var r: Rect2 = b.get_global_rect()
+				check(not r.intersects(box), "lantern %d width=%d: %s at %s is clear of the box %s" % [n, width, answer, r, box])
+			var panel: Control = _button_in(main, "Fight").get_parent().get_parent().get_parent()
+			check(screen.encloses(panel.get_global_rect()), "lantern %d width=%d: the panel %s shows whole" % [n, width, panel.get_global_rect()])
+			_kill()
+
+## The homecoming keeps the candles on the map blue until the page that says
+## they turn gold. That page turns them gold, and they stay gold on the pages
+## after it. A replay after a restart does the same. The families page shows
+## a gold candle for each family. Both endings have the page.
+func test_the_candles_turn_gold_on_the_homecoming_page() -> void:
+	for e in ["beacon", "flotilla"]:
+		var gold_pages: Array = World.STORY["ending_" + e].filter(func(p): return p.get("gold_candles", false))
+		eq(gold_pages.size(), 1, "%s: one page turns the candles gold" % e)
+		check(gold_pages.size() == 1 and String(gold_pages[0]["text"]).contains("turns gold"), "%s: the page says so" % e)
+		_new_save("guardian", 72)
+		for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell"]:
+			game.set_flag(f)
+		game.state["lanterns"] = 3
+		game.state["companion"] = "bram"
+		game.state["ending"] = e
+		game.state["pending_story"] = "ending"
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "%s: the homecoming plays" % e)
+		if d == null:
+			return
+		var mv: Control = main.adventure.map
+		eq(mv.homecoming_gold(), 0.0, "%s: blue candles on the first page" % e)
+		var at := -1
+		for i in d.pages.size():
+			if d.pages[i].get("gold_candles", false):
+				at = i
+		check(at > 0, "%s: the gold page comes after the first" % e)
+		var before: bool = Sound.reduced_motion
+		Sound.reduced_motion = false
+		d.index = at
+		d._show()
+		await _frames(2)
+		check(mv.homecoming_gold() > 0.0 and mv.homecoming_gold() < 1.0, "%s: the candles turn gold over a moment: %s" % [e, mv.homecoming_gold()])
+		await _wait(mv.CANDLES_TURN + 0.2)
+		eq(mv.homecoming_gold(), 1.0, "%s: the candles are gold" % e)
+		d.index = at + 1
+		d._show()
+		await _frames(2)
+		eq(mv.homecoming_gold(), 1.0, "%s: the candles stay gold on the families page" % e)
+		var icons: Array = d.find_children("*", "Control", true, false).filter(func(c): return c.get("kind") == "candle_gold")
+		eq(icons.size(), 4, "%s: a gold candle for each family" % e)
+		eq(d.find_children("*", "Control", true, false).filter(func(c): return c.get("kind") == "candle").size(), 0, "%s: no blue candle on the families page" % e)
+		Sound.reduced_motion = before
+	_kill()
+
+## The level-up page hides what is behind it, so nothing competes with its
+## lines: on the recap its backdrop is solid, and on the map it is dark. On
+## each screen the whole page shows.
+func test_the_level_up_page_hides_what_is_behind_it() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("spellcaster", 73)
+		game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+		game.state["lanterns"] = 3
+		game.state["ending"] = "beacon"
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		_control("View hero").pressed.emit()
+		_control("Choose now").pressed.emit()
+		await _frames(3)
+		var ov: Control = main.get_child(-1)
+		check(ov.has_meta("levelup"), "width=%d: the level-up opens on the recap" % width)
+		var back := ov.get_child(0) as ColorRect
+		check(back != null and back.color.a >= 1.0, "width=%d: a solid backdrop on the recap" % width)
+		var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+		for c in ov.find_children("*", "Control", true, false):
+			if c is Label or c is Button:
+				check(screen.encloses((c as Control).get_global_rect()), "width=%d: %s shows whole" % [width, c.name])
+		_kill()
+	_new_save("spellcaster", 74)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	var ov: Control = null
+	for c in main.get_children():
+		if c.has_meta("levelup") and not c.is_queued_for_deletion():
+			ov = c
+	check(ov != null, "the level-up opens on the map")
+	if ov != null:
+		check((ov.get_child(0) as ColorRect).color.a >= 0.89, "a dark backdrop on the map")
+	_kill()
+
+## Begin answers at once: the button reads Setting out, and the rest of the
+## hero choice takes no tap, while the map is built. Two presses start one
+## adventure. Back does not close the choice once Begin is pressed.
+func test_begin_says_setting_out_while_the_map_is_built() -> void:
+	await _fresh_main()
+	main.show_title()
+	await _frames()
+	main._choose_hero()
+	await _frames()
+	var begin := _button_in(main, "Begin as Wren")
+	check(begin != null, "the hero choice offers Begin as Wren")
+	if begin == null:
+		return
+	var choose: Node = main.get_child(-1)
+	begin.pressed.emit()
+	eq(begin.text, main.SETTING_OUT, "the button says that the adventure starts")
+	check(begin.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the pressed button takes no second tap")
+	for b in choose.find_children("*", "Button", true, false):
+		if b != begin:
+			check(b.disabled, "%s waits while the map is built" % b.text)
+	check(not choose.has_meta("closable"), "Back does not close the choice")
+	main._on_back()
+	check(choose.is_inside_tree() and not choose.is_queued_for_deletion(), "Back leaves the choice in place")
+	begin.pressed.emit()
+	await _frames(4)
+	check(main.adventure != null and is_instance_valid(main.adventure), "Begin opens the map")
+	var open := main.get_children().filter(func(c): return c.get_script() == Dialogue and not c.is_queued_for_deletion())
+	eq(open.size(), 1, "one intro after two presses")
+	eq(game.state["hero"]["class"], "guardian", "Wren begins")
+	_kill()
+
+
+## Taps that go on after the last page of a scene do not plan or start a
+## walk. A tap on the map a moment later plans the walk as usual.
+func test_taps_after_a_scene_do_not_walk() -> void:
+	_new_save("guardian", 41)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	var hero: Vector2i = game.hero_pos()
+	var goal := Vector2i(-1, -1)
+	for step in [Vector2i(3, 0), Vector2i(0, 3), Vector2i(-3, 0), Vector2i(0, -3), Vector2i(3, 3)]:
+		var cell: Vector2i = hero + step
+		if not game.find_path(hero, cell, true)["path"].is_empty() and game.object_at(cell).is_empty():
+			goal = cell
+			break
+	check(goal.x >= 0, "a free cell near the hero")
+	var spot: Vector2 = adv.map.get_global_transform_with_canvas() * (adv.map._center(goal) - adv.map.cam)
+	main.story("intro")
+	await _frames(3)
+	var d := _dialogue()
+	check(d != null, "the intro opens")
+	if d == null:
+		return
+	while _dialogue() != null:
+		await _wait(0.25)
+		_tap(spot)
+		await _frames()
+	for i in 3:
+		await _wait(0.25)
+		_tap(spot)
+		await _frames()
+	check(adv.map.preview.is_empty(), "the taps after the scene plan no walk")
+	eq(game.hero_pos(), hero, "the hero stays put")
+	check(adv.journey.is_empty(), "no journey is set")
+	await _wait(0.5)
+	_tap(spot)
+	await _frames()
+	check(not adv.map.preview.is_empty(), "a tap a moment later plans the walk")
+	eq(game.hero_pos(), hero, "one tap only plans it")
+	_kill()
+
+## While the first candle asks its question, the goal line still names the
+## candle. It names the glade once the player answers, with either choice.
+func test_the_goal_waits_for_the_candle_question() -> void:
+	for effect in ["glimmer", ""]:
+		_new_save("spellcaster", 42)
+		game.state["hero"]["mp"] = 60
+		game.save()
+		await _continue_game()
+		var adv: Control = main.adventure
+		await _walk_to(World.object_by_id("candle_steps")["pos"])
+		var d := _dialogue()
+		check(d != null and _read(d).contains("as if it remembers something"), "the walk opens the candle")
+		if d == null:
+			return
+		check(adv._objective.text.contains("blue candle on the Arden steps"), "under the question the goal is the candle: " + adv._objective.text)
+		await _finish(d, effect)
+		await _frames(3)
+		var memory := _dialogue()
+		if memory != null:
+			await _finish(memory, "")
+			await _frames(3)
+		check(adv._objective.text.contains("starry glade"), "after '%s' the goal is the glade: %s" % [effect, adv._objective.text])
+		check(_saved()["done"].has("candle_steps"), "after '%s' the save marks the candle" % effect)
+	_kill()
+
+## Each level-up card says how much mana the choice gives now, and the
+## choice gives exactly that. A card that gives none says nothing.
+func test_level_up_cards_say_what_mana_they_give() -> void:
+	for gap in [-1, 3, 0]:
+		for pick in 2:
+			_new_save("spellcaster", 75)
+			game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+			var top: int = game.stats()["max_mana"]
+			game.state["hero"]["mana"] = 0 if gap < 0 else top - gap
+			game.save()
+			await _continue_game()
+			await _frames(3)
+			var ov: Control = null
+			for c in main.get_children():
+				if c.has_meta("levelup") and not c.is_queued_for_deletion():
+					ov = c
+			check(ov != null, "the level-up opens")
+			if ov == null:
+				return
+			var chooses := ov.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose")
+			eq(chooses.size(), 2, "two cards")
+			var b: Button = chooses[pick]
+			var line: Node = b.get_parent().get_node_or_null("Mana")
+			var shown := 0
+			if line != null:
+				var words: String = line.get_child(1).text
+				check(words.ends_with(" mana now"), "the card names mana: " + words)
+				shown = int(words.trim_prefix("+").get_slice(" ", 0))
+				check(shown > 0, "a card shows only a gain")
+			var before: int = game.state["hero"]["mana"]
+			b.pressed.emit()
+			await _frames(2)
+			eq(int(game.state["hero"]["mana"]) - before, shown, "mana %d, card %d: the card says what the choice gives" % [before, pick])
+			if gap < 0:
+				check(shown == 10, "from empty every card gives 10 mana")
+			_kill()
+
+## A level-up that opens when a scene ends keeps its Choose buttons clear of
+## the story box, so a late tap where the player tapped to continue picks no
+## lesson. The playtest tapped about every 2.5 s near (840, 560) on the box.
+## Every level and offer of both heroes fits above the box on each screen.
+func test_a_late_tap_after_a_scene_picks_no_level_up() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("guardian", 76)
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		await _frames()
+		main.story("moth")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null, "width=%d: the scene shows" % width)
+		if d == null:
+			return
+		var box: Rect2 = d._box.get_global_rect()
+		game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+		while _dialogue() != null:
+			await _wait(0.3)
+			_tap(box.get_center())
+			await _frames()
+		await _frames(3)
+		check(_levelup_open(), "width=%d: the level-up opens after the scene" % width)
+		await _wait(2.5)
+		var spots: Array = [Vector2(840, 530), Vector2(840, 560), Vector2(840, 650)]
+		for fy in [0.1, 0.2, 0.3, 0.4, 0.5, 0.85]:
+			for fx in [0.1, 0.35, 0.5, 0.65, 0.9]:
+				spots.append(box.position + box.size * Vector2(fx, fy))
+		for spot in spots:
+			_tap(spot)
+			await _frames()
+		eq(game.state["hero"]["picks"].size(), 0, "width=%d: late taps on the box pick no lesson" % width)
+		check(_levelup_open(), "width=%d: the level-up stays open" % width)
+		_kill()
+	var box_top: float = 720.0 - 16.0 - Dialogue.BOX_MIN_HEIGHT
+	for cls in ["guardian", "spellcaster"]:
+		for lvl in range(2, 7):
+			for width in [1600, 1560, 1280]:
+				_new_save(cls, 77)
+				game.state["hero"]["xp"] = Progression.LEVEL_XP[lvl - 1]
+				for i in lvl - 2:
+					Progression.choose(game.state, Progression.offers(game.state, i + 2)[i % 2])
+				game.save()
+				await _continue_game()
+				main.size = Vector2(width, 720)
+				await _frames(3)
+				var ov: Control = null
+				for c in main.get_children():
+					if c.has_meta("levelup") and not c.is_queued_for_deletion():
+						ov = c
+				check(ov != null, "%s level %d width=%d: the level-up opens" % [cls, lvl, width])
+				if ov == null:
+					continue
+				var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+				for b in ov.find_children("*", "Button", true, false):
+					var r: Rect2 = (b as Control).get_global_rect()
+					check(r.end.y <= box_top, "%s level %d width=%d: %s ends at %d, above the box at %d" % [cls, lvl, width, b.text, int(r.end.y), int(box_top)])
+					check(r.size.y >= UI.TOUCH, "%s level %d width=%d: %s is tall enough" % [cls, lvl, width, b.text])
+				for c in ov.find_children("*", "Control", true, false):
+					if c is Label or c is Button:
+						check(screen.encloses((c as Control).get_global_rect()), "%s level %d width=%d: %s shows whole at %s" % [cls, lvl, width, c.name, (c as Control).get_global_rect()])
+				_kill()
+
+## The playtest tapped five times, 2.5 s apart, on a three-page scene. The
+## last two taps fell on the map where the story box had been: the first
+## planned a walk and the second started it. Those taps now leave the hero
+## in place. The sidebar takes a tap at once.
+func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
+	_new_save("guardian", 41)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	main.size = Vector2(1600, 720)
+	main.show_adventure()
+	await _frames(3)
+	var adv: Control = main.adventure
+	adv.walk_step_time = 0.0
+	var hero: Vector2i = game.hero_pos()
+	main.story("intro")
+	await _frames(3)
+	var d := _dialogue()
+	check(d != null, "the intro opens")
+	if d == null:
+		return
+	var box: Rect2 = d._box.get_global_rect()
+	# A free cell under the story box that the hero can reach.
+	var spot := Vector2(-1, -1)
+	var to_map: Transform2D = adv.map.get_global_transform().affine_inverse()
+	for fy in [0.5, 0.3, 0.7, 0.15, 0.85]:
+		for fx in [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1]:
+			var p: Vector2 = box.position + box.size * Vector2(fx, fy)
+			var local: Vector2 = to_map * p
+			if spot.x >= 0 or not Rect2(Vector2.ZERO, adv.map.size).has_point(local):
+				continue
+			var cell := Vector2i(((local + adv.map.cam) / adv.map.TILE).floor())
+			if cell != hero and game.is_explored(cell) and game.object_at(cell).is_empty() \
+					and not game.find_path(hero, cell, true)["path"].is_empty():
+				spot = p
+	check(spot.x >= 0, "a free cell under the story box")
+	if spot.x < 0:
+		return
+	while _dialogue() != null:
+		await _wait(0.3)
+		_tap(spot)
+		await _frames()
+	# Whatever holds the taps stays inside the map, clear of every sidebar button.
+	var held: Array = adv.map.get_children().filter(func(c): return c is Control and String(c.name).begins_with("HeldTaps"))
+	check(not held.is_empty(), "the map holds taps under the box")
+	for c in held:
+		var r: Rect2 = (c as Control).get_global_rect()
+		check(adv.map.get_global_rect().encloses(r), "the held part %s is inside the map" % r)
+		for b in adv.find_children("*", "Button", true, false):
+			if (b as Control).is_visible_in_tree():
+				check(not r.intersects((b as Control).get_global_rect()), "the held part is clear of %s" % b.text)
+	for i in 2:
+		await _wait(2.5)
+		_tap(spot)
+		await _frames()
+	await _wait(0.3)
+	eq(game.hero_pos(), hero, "two late taps leave the hero in place")
+	check(adv.journey.is_empty(), "two late taps set no journey")
+	check(not adv.map.walking, "the hero does not walk")
+	check(not adv.map.preview.is_empty(), "the last tap shows the way, as a first tap does")
+	_kill()
+
+## A page counts its time on screen from the first frame that draws it. On a
+## slow phone the map and the first page of the intro take seconds to build,
+## and a tap made meanwhile arrives after them. It does not skip the page.
+func test_a_tap_during_a_slow_first_frame_skips_no_page() -> void:
+	await _fresh_main()
+	var d: Control = Dialogue.new()
+	d.setup([{"who": "narrator", "text": "One"}, {"who": "narrator", "text": "Two"}, {"who": "narrator", "text": "Three"}])
+	main.add_child(d)
+	await _frames()
+	# The frame that builds the map takes this long, and then it is drawn.
+	OS.delay_msec(400)
+	RenderingServer.frame_post_draw.emit()
+	_tap(d._box.get_global_rect().get_center())
+	await _frames()
+	eq(d.index, 0, "a tap from the slow frame keeps the first page")
+	await _wait(0.3)
+	_tap(d._box.get_global_rect().get_center())
+	await _frames()
+	eq(d.index, 1, "a tap after the page shows turns it")
+	_kill()
+
+## The tester tapped Tap to continue on a memory, then the same spot again.
+## For every candle and both heroes, a second tap 0.3 s, 1 s and 4 s later
+## declines and pays no hearth.
+func test_late_taps_after_any_memory_decline_no_hearth() -> void:
+	for cls in ["guardian", "spellcaster"]:
+		for o in World.OBJECTS.filter(func(x): return x["type"] == "candle"):
+			_new_save(cls, 78)
+			game.state["gold"] = 2040
+			game.glimmer_candle(o["id"])
+			game.save()
+			await _continue_game()
+			main.story(o["memory"])
+			await _frames(3)
+			var d := _dialogue()
+			check(d != null and d.pages[-1].has("choices"), "%s %s: the memory ends on the offer" % [cls, o["id"]])
+			if d == null:
+				continue
+			var picked := ["<none>"]
+			d.finished.connect(func(e): picked[0] = e)
+			var spots: Array = [d._hint.get_global_rect().get_center(), d._box.get_global_rect().get_center(), Vector2(840, 650)]
+			# Tap to continue until the offer shows.
+			while not d.pages[d.index].has("choices"):
+				await _wait(0.3)
+				_tap(spots[0])
+				await _frames()
+			for gap in [0.3, 0.7, 3.0]:
+				await _wait(gap)
+				for s in spots:
+					_tap(s)
+					await _frames()
+			eq(picked[0], "<none>", "%s %s: late taps pick nothing" % [cls, o["id"]])
+			eq(int(game.state["gold"]), 2040, "%s %s: no gold spent" % [cls, o["id"]])
+			check(not game.state.get("homes", {}).get(o["id"], false), "%s %s: no hearth lit" % [cls, o["id"]])
+			_kill()
+
+## The map says once that a declined hearth waits at its candle. A second
+## Not now, at the same candle or another, says nothing more.
+func test_the_hearth_waits_line_shows_once() -> void:
+	_new_save("guardian", 79)
+	game.state["gold"] = 2040
+	game.glimmer_candle("candle_morrow")
+	game.glimmer_candle("candle_quill")
+	game.save()
+	await _continue_game()
+	for id in ["candle_morrow", "candle_quill"]:
+		main.adventure._toast.text = ""
+		main.story(World.object_by_id(id)["memory"])
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null, "%s: the memory shows" % id)
+		if d == null:
+			return
+		await _finish(d, "")
+		await _frames(2)
+		eq(main.adventure._toast.text, main.HEARTH_LATER if id == "candle_morrow" else "", "%s: the line after Not now" % id)
+	_kill()
+
+## The recap counts the memories under a gold candle, as the families page
+## shows them after the boats come home.
+func test_the_recap_shows_a_gold_candle() -> void:
+	_new_save("spellcaster", 80)
+	game.state["lanterns"] = 3
+	game.state["ending"] = "flotilla"
+	var recap: Control = EndingRecap.build(game.state)
+	var kinds: Array = recap.find_children("*", "Control", true, false).map(func(c): return c.get("kind"))
+	check("candle_gold" in kinds, "the recap has a gold candle")
+	check(not "candle" in kinds, "the recap has no blue candle")
+	recap.free()
+	_kill()

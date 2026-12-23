@@ -46,7 +46,8 @@ static func build(state: Dictionary) -> VBoxContainer:
 	row.add_child(_cell("Lanterns", RewardIcon.new("lantern", ICON), str(c["lanterns"])))
 	row.add_child(_cell("Battles won", TownIcon.new("melee", ICON), str(c["battles"])))
 	row.add_child(_cell("Hearths lit", RewardIcon.new("hearth", ICON), "%d/%d" % [c["hearths"], c["homes"]]))
-	row.add_child(_cell("Memories", RewardIcon.new("candle", ICON), "%d/%d" % [c["memories"], c["candles"]]))
+	# The families are home, so the candle is gold, as on the families page.
+	row.add_child(_cell("Memories", RewardIcon.new("candle_gold", ICON), "%d/%d" % [c["memories"], c["candles"]]))
 	if c["companion"] != "" and World.PEOPLE.has(c["companion"]):
 		var name: String = String(World.PEOPLE[c["companion"]]["name"]).get_slice(",", 0)
 		row.add_child(_cell(name, UI.portrait(c["companion"], int(ICON)), ""))

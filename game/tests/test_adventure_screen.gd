@@ -2766,3 +2766,49 @@ func test_the_joined_label_floats_over_the_hero_on_a_plate() -> void:
 	await tree.create_timer(3.4).timeout
 	check(not adv._toast_plate.visible, "the label goes after a few seconds")
 
+# --- Goal into the fog (playtest F17) -----------------------------------------
+
+## The harbour lies in unexplored fog after the mill. Goal keeps the hero in
+## view, with the start of the way, and the way runs off into the fog. The
+## view no longer centres on the empty starfield. A second Goal tap still
+## sets off. A goal in sight is still the middle of the view.
+func test_goal_in_the_fog_frames_the_hero_and_the_way() -> void:
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", Vector2i(21, 3), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2, width)
+		var goal: Vector2i = game.objective()["pos"]
+		check(not game.is_explored(goal), "width=%d: the goal is in the fog" % width)
+		adv.look_at_goal()
+		await _frames(1)
+		var mv: Control = adv.map
+		var path: Array = mv.preview.get("path", [])
+		check(mv.preview_goal == goal and not path.is_empty(), "width=%d: the way is planned" % width)
+		var view := Rect2(mv.cam, mv.size)
+		var hero: Vector2 = mv._center(game.hero_pos())
+		check(view.grow_individual(-100, -140, -100, -140).has_point(hero), "width=%d: the hero is in view, clear of the bars: %s, view %s" % [width, hero, view])
+		check(not view.has_point(mv._center(goal)), "width=%d: the view is not on the goal in the fog" % width)
+		var seen := 0
+		var fogged := 0
+		for cell in path:
+			if view.has_point(mv._center(cell)):
+				if game.is_explored(cell):
+					seen += 1
+				else:
+					fogged += 1
+		check(seen >= 2, "width=%d: the start of the way is in view: %d tiles" % [width, seen])
+		check(fogged >= 1, "width=%d: the way runs into the fog in view: %d tiles" % [width, fogged])
+		check(adv._info.text.contains("Tap it again"), "width=%d: the hint offers the next tap: %s" % [width, adv._info.text])
+		adv.look_at_goal()
+		await _frames(1)
+		eq(walks_log.size(), 1, "width=%d: the second Goal tap sets off" % width)
+	# A goal in sight is the middle of the view, as before.
+	await _make("guardian", Vector2i(10, 16), func(): game.set_flag("moth"))
+	var p: Vector2i = game.objective()["pos"]
+	check(game.is_explored(p), "the market lantern is in sight")
+	adv.look_at_goal()
+	var want: Vector2 = adv.map._clamp_cam(adv.map._center(p) - adv.map.size / 2.0)
+	check(adv.map.cam.distance_to(want) < 1.0, "the view centres on the goal in sight")
+	Sound.reduced_motion = was

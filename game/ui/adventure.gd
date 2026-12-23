@@ -887,11 +887,33 @@ func look_at_goal() -> void:
 			map.clear_preview()
 			map.walk_requested.emit(plan["path"], plan["costs"], plan.get("target", {}))
 			return
-	look_at_world(map.cell_center(p))
-	_goal_cam = map.clamp_cam(map.cell_center(p) - map.size / 2.0)
-	_info.text = "Goal: %s %s" % [ob["text"], _goal_hint(p)]
+	# The hint plans the way first, so the view can frame it.
+	var hint := _goal_hint(p)
+	var focus := _goal_focus(p)
+	look_at_world(focus)
+	_goal_cam = map.clamp_cam(focus - map.size / 2.0)
+	_info.text = "Goal: %s %s" % [ob["text"], hint]
 	_goal_use = String(_goal_neighbour(p).get("id", ""))
 	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
+
+## Where Goal points the view: at a goal the player can see, the goal
+## itself. A goal in unexplored fog would leave only the starfield in view,
+## so the view frames the hero and the part of the planned way that the
+## player can see, and the way runs on into the fog. With no way planned, the
+## view shows the hero. The hero always stays GOAL_MARGIN inside the view.
+func _goal_focus(p: Vector2i) -> Vector2:
+	if Game.is_explored(p):
+		return map.cell_center(p)
+	var hero: Vector2 = map.cell_center(Game.hero_pos())
+	var seen := hero
+	if map.preview_goal == p:
+		for cell in map.preview.get("path", []):
+			if not Game.is_explored(cell):
+				break
+			seen = map.cell_center(cell)
+	var focus := (hero + seen) / 2.0
+	var half: Vector2 = (map.size / 2.0 - GOAL_MARGIN).max(Vector2.ZERO)
+	return Vector2(clampf(focus.x, hero.x - half.x, hero.x + half.x), clampf(focus.y, hero.y - half.y, hero.y + half.y))
 
 ## The object on the goal tile `p` when it stands next to the hero and the
 ## player can see it, or {}.
@@ -969,6 +991,9 @@ func _lantern_moment_open() -> bool:
 ## the next Goal tap uses the goal. A tap on the lanterns does not add it.
 const NEXT_TO_YOU := "It is next to you. Tap it"
 const GOAL_AGAIN := ", or tap Goal again"
+## How far inside the edges of the view Goal keeps the hero when the goal is
+## in the fog, clear of the bars over the map.
+const GOAL_MARGIN := Vector2(110, 150)
 
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()

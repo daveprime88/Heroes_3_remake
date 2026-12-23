@@ -608,6 +608,7 @@ func _pages(pages: Array, cb: Callable) -> void:
 	d.setup(pages)
 	d.finished.connect(func(effect):
 		_hold_map_taps()
+		_hold_taps_under(d.box_rect())
 		cb.call(effect))
 	d.page_shown.connect(func(i: int): _on_page_shown(pages[i]))
 	add_child(d)
@@ -620,6 +621,30 @@ const AFTER_SCENE_MS := 1000
 func _hold_map_taps() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.taps_ignored_until = maxi(adventure.map.taps_ignored_until, Time.get_ticks_msec() + AFTER_SCENE_MS)
+
+## How long the map ignores taps where the story box was after a scene. The
+## playtest went on tapping there every 2.5 s after the last page, and its
+## second extra tap walked the hero away. Elsewhere on the map a tap works
+## after AFTER_SCENE_MS.
+const AFTER_SCENE_BOX_MS := 3000
+
+## Covers the part of the map under `box` with an empty control that takes
+## taps for AFTER_SCENE_BOX_MS. It draws nothing, and the sidebar is not
+## part of the map.
+func _hold_taps_under(box: Rect2) -> void:
+	if adventure == null or not is_instance_valid(adventure):
+		return
+	var map: Control = adventure.map
+	var local: Rect2 = (map.get_global_transform().affine_inverse() * box).intersection(Rect2(Vector2.ZERO, map.size))
+	if not local.has_area():
+		return
+	var cover := Control.new()
+	cover.name = "HeldTaps"
+	cover.mouse_filter = Control.MOUSE_FILTER_STOP
+	cover.position = local.position
+	cover.size = local.size
+	map.add_child(cover)
+	get_tree().create_timer(AFTER_SCENE_BOX_MS / 1000.0).timeout.connect(cover.queue_free)
 
 ## A page that says the candles turn gold turns them gold on the map.
 func _on_page_shown(page: Dictionary) -> void:

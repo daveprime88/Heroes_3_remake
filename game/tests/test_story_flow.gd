@@ -2034,3 +2034,65 @@ func test_a_late_tap_after_a_scene_picks_no_level_up() -> void:
 					if c is Label or c is Button:
 						check(screen.encloses((c as Control).get_global_rect()), "%s level %d width=%d: %s shows whole at %s" % [cls, lvl, width, c.name, (c as Control).get_global_rect()])
 				_kill()
+
+## The playtest tapped five times, 2.5 s apart, on a three-page scene. The
+## last two taps fell on the map where the story box had been: the first
+## planned a walk and the second started it. Those taps now leave the hero
+## in place. The sidebar takes a tap at once.
+func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
+	_new_save("guardian", 41)
+	game.state["hero"]["mp"] = 60
+	game.save()
+	await _continue_game()
+	main.size = Vector2(1600, 720)
+	main.show_adventure()
+	await _frames(3)
+	var adv: Control = main.adventure
+	adv.walk_step_time = 0.0
+	var hero: Vector2i = game.hero_pos()
+	main.story("intro")
+	await _frames(3)
+	var d := _dialogue()
+	check(d != null, "the intro opens")
+	if d == null:
+		return
+	var box: Rect2 = d._box.get_global_rect()
+	# A free cell under the story box that the hero can reach.
+	var spot := Vector2(-1, -1)
+	var to_map: Transform2D = adv.map.get_global_transform().affine_inverse()
+	for fy in [0.5, 0.3, 0.7, 0.15, 0.85]:
+		for fx in [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1]:
+			var p: Vector2 = box.position + box.size * Vector2(fx, fy)
+			var local: Vector2 = to_map * p
+			if spot.x >= 0 or not Rect2(Vector2.ZERO, adv.map.size).has_point(local):
+				continue
+			var cell := Vector2i(((local + adv.map.cam) / adv.map.TILE).floor())
+			if cell != hero and game.is_explored(cell) and game.object_at(cell).is_empty() \
+					and not game.find_path(hero, cell, true)["path"].is_empty():
+				spot = p
+	check(spot.x >= 0, "a free cell under the story box")
+	if spot.x < 0:
+		return
+	while _dialogue() != null:
+		await _wait(0.3)
+		_tap(spot)
+		await _frames()
+	# Whatever holds the taps stays inside the map, clear of every sidebar button.
+	var held: Array = adv.map.get_children().filter(func(c): return c is Control and String(c.name).begins_with("HeldTaps"))
+	check(not held.is_empty(), "the map holds taps under the box")
+	for c in held:
+		var r: Rect2 = (c as Control).get_global_rect()
+		check(adv.map.get_global_rect().encloses(r), "the held part %s is inside the map" % r)
+		for b in adv.find_children("*", "Button", true, false):
+			if (b as Control).is_visible_in_tree():
+				check(not r.intersects((b as Control).get_global_rect()), "the held part is clear of %s" % b.text)
+	for i in 2:
+		await _wait(2.5)
+		_tap(spot)
+		await _frames()
+	await _wait(0.3)
+	eq(game.hero_pos(), hero, "two late taps leave the hero in place")
+	check(adv.journey.is_empty(), "two late taps set no journey")
+	check(not adv.map.walking, "the hero does not walk")
+	check(not adv.map.preview.is_empty(), "the last tap shows the way, as a first tap does")
+	_kill()

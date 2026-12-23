@@ -451,6 +451,8 @@ func _objects_to_draw(v: Rect2i) -> Array:
 
 ## Microseconds the last _draw() took, for performance checks.
 var draw_usec := 0
+## The ids from glint_targets() for the frame being drawn.
+var _glints: Array = []
 
 func _draw() -> void:
 	var t0 := Time.get_ticks_usec()
@@ -464,6 +466,7 @@ func _draw() -> void:
 	_draw_harbour_boats()
 	_draw_labels()
 	var objs := _objects_to_draw(v)
+	_glints = glint_targets()
 	_draw_use_rings(objs)
 	for o in objs:
 		_draw_object(o)
@@ -883,12 +886,18 @@ func _draw_object(o: Dictionary) -> void:
 			_draw_person(o, c)
 		"chest":
 			_sprite(MapArt.scenery("chest"), foot, 44.0)
-			_sparkle(c + Vector2(4, -14), p.x)
+			if o["id"] in _glints:
+				_glint(c + Vector2(6, -12), p.x)
+			else:
+				_sparkle(c + Vector2(4, -14), p.x)
 		"gold":
 			_sprite(MapArt.scenery("gold"), foot, 38.0)
 			_sparkle(c + Vector2(-8, -6), p.y)
 		"scholar":
 			_sprite(MapArt.scenery("scholar"), foot, 66.0)
+			if o["id"] in _glints:
+				_book(c + Vector2(26, -34))
+				_glint(c + Vector2(40, -46), p.x)
 		"waypoint":
 			_sprite(MapArt.scenery("waypoint"), foot, 70.0, true)
 		"well":
@@ -897,6 +906,8 @@ func _draw_object(o: Dictionary) -> void:
 				_sparkle(c + Vector2(0, 4), 3.0, Color(0.6, 0.85, 1.0))
 		"mine":
 			var mr := _sprite(MapArt.scenery("mine"), foot, 56.0)
+			if o["id"] in _glints:
+				_glint(c + Vector2(-4, 0), p.x)
 			if Game.state["done"].has(o["id"]):
 				var pole := Vector2(mr.end.x - 8, mr.position.y + 6)
 				draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
@@ -919,6 +930,65 @@ func _draw_object(o: Dictionary) -> void:
 			_draw_sign(c)
 		"bridge", "town":
 			pass
+
+## The kinds of optional find that glint on the map until the player uses
+## one of that kind.
+const GLINT_KINDS := ["chest", "scholar", "mine"]
+
+## The ids of the objects that glint: for each kind in GLINT_KINDS, the
+## first one in World.OBJECTS that the player has revealed and not used, and
+## none once she has used one of that kind. Nothing glints at the homecoming.
+func glint_targets() -> Array:
+	if String(Game.state.get("ending", "")) != "":
+		return []
+	var used := {}
+	for o in World.OBJECTS:
+		if o["type"] in GLINT_KINDS and Game.state["done"].has(o["id"]):
+			used[o["type"]] = true
+	var out: Array = []
+	var found := {}
+	for o in Game.visible_objects():
+		var kind: String = o["type"]
+		if not kind in GLINT_KINDS or used.has(kind) or found.has(kind) or not Game.is_explored(o["pos"]):
+			continue
+		found[kind] = true
+		out.append(o["id"])
+	return out
+
+## A small four-point glint that brightens now and then. With reduced motion
+## it holds still at half strength, as a marker.
+func _glint(at: Vector2, seed_v: float) -> void:
+	var s := 0.55
+	if not _still():
+		var t := fmod(_anim * 0.45 + seed_v * 0.29, 1.0)
+		s = 0.25 + 0.75 * pow(sin(t * PI), 4.0)
+	_soft_at(at, Vector2(30, 30) * (0.7 + 0.5 * s), Color(1.0, 0.9, 0.55, 0.55 * s))
+	var l := 6.0 + 7.0 * s
+	var w := 1.6 + 0.8 * s
+	var col := Color(1.0, 0.97, 0.82, 0.5 + 0.5 * s)
+	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -l), at + Vector2(w, 0), at + Vector2(0, l), at + Vector2(-w, 0)]), col)
+	draw_colored_polygon(PackedVector2Array([at + Vector2(-l, 0), at + Vector2(0, -w), at + Vector2(l, 0), at + Vector2(0, w)]), col)
+	draw_circle(at, 1.8 + s, Color(1, 1, 0.92, 0.6 + 0.4 * s))
+
+## An open book over the scholar's tent: someone here teaches. It bobs a
+## little, and holds still with reduced motion.
+func _book(at: Vector2) -> void:
+	_soft_at(at, Vector2(56, 44), Color(1.0, 0.88, 0.55, 0.45))
+	# The book is drawn about its middle at 1.3 times its size.
+	draw_set_transform(at + Vector2(0, sin(_anim * 1.8) * 2.0), 0.0, Vector2(1.3, 1.3))
+	var p := Vector2.ZERO
+	var ink := Color(0.25, 0.15, 0.08)
+	var left := PackedVector2Array([p + Vector2(0, -5), p + Vector2(-12, -8), p + Vector2(-12, 5), p + Vector2(0, 8)])
+	var right := PackedVector2Array([p + Vector2(0, -5), p + Vector2(12, -8), p + Vector2(12, 5), p + Vector2(0, 8)])
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -6), p + Vector2(13, -6), p + Vector2(13, 7), p + Vector2(0, 10), p + Vector2(-13, 7)]), Color(0.55, 0.22, 0.18))
+	for page in [left, right]:
+		draw_colored_polygon(page, Color(0.98, 0.93, 0.8))
+		draw_polyline(page + PackedVector2Array([page[0]]), ink, 1.2, true)
+	for i in range(3):
+		var y := -3.0 + i * 3.0
+		draw_line(p + Vector2(-9, y - 1.5), p + Vector2(-3, y), Color(ink, 0.6), 1.0)
+		draw_line(p + Vector2(3, y), p + Vector2(9, y - 1.5), Color(ink, 0.6), 1.0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _sparkle(at: Vector2, seed_v: float, col: Color = Color(1, 0.97, 0.8)) -> void:
 	var t := fmod(_anim * 0.7 + seed_v * 0.37, 1.0)

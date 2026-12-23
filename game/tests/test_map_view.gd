@@ -359,3 +359,32 @@ func test_every_flame_turns_gold_at_the_homecoming() -> void:
 	for o in candles:
 		eq(game.flag("memory_" + o["id"]), o["id"] == "candle_steps", "the save keeps the memory flag of %s" % o["id"])
 	_done(mv)
+
+## The first chest, scholar and salt mine that the player has revealed and
+## not used glint. A find under the fog does not glint. Once the player uses
+## one of a kind, no object of that kind glints.
+func test_the_first_unused_finds_glint() -> void:
+	var mv := _view()
+	eq(mv.GLINT_KINDS, ["chest", "scholar", "mine"], "the kinds that glint")
+	game.state["explored"] = ""
+	game._state_replaced()
+	game._reveal_around(World.START)
+	check(not "scholar_road" in mv.glint_targets(), "a scholar under the fog does not glint")
+	# Only the harbour scholar is in sight: it is the first one revealed.
+	game._reveal_around(Vector2i(30, 3))
+	check("scholar_harbour" in mv.glint_targets(), "the harbour scholar glints when it is the only one revealed")
+	var all := PackedByteArray()
+	all.resize(World.WIDTH * World.HEIGHT)
+	all.fill(1)
+	game.state["explored"] = Marshalls.raw_to_base64(all)
+	game._state_replaced()
+	eq(mv.glint_targets(), ["chest_crossroads", "scholar_road", "mine_salt"], "with all revealed, the first of each kind glints")
+	game.state["done"]["scholar_road"] = true
+	eq(mv.glint_targets(), ["chest_crossroads", "mine_salt"], "after one scholar no scholar glints")
+	game.state["ending"] = "beacon"
+	eq(mv.glint_targets(), [], "nothing glints at the homecoming")
+	game.state["ending"] = ""
+	game.state["done"]["mine_salt"] = true
+	game.state["done"]["chest_crossroads"] = true
+	eq(mv.glint_targets(), [], "nothing glints once each kind is used")
+	_done(mv)

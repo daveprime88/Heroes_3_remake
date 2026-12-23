@@ -78,6 +78,8 @@ func _run() -> void:
 		await _hearths()
 	if only in ["", "ending"]:
 		await _ending()
+	if only in ["", "glints"]:
+		await _glints()
 	if only in ["", "morning"]:
 		await _morning()
 	print("map look shots done")
@@ -151,3 +153,26 @@ func _morning() -> void:
 	dc.advance(0.75 - dc.t)
 	await shot("morning_report", 0.2)
 	dc.finish()
+
+## The first unused chest and scholar glint near the start. The first view
+## holds the most glints that fit on the screen at once. The salt mine
+## glints too, but it is too far east to share the view with the chest. The
+## last two show the glints with reduced motion, then none once the player
+## has used the chest and the scholar.
+func _glints() -> void:
+	var setup := func():
+		game.set_flag("moth")
+		_reveal([Vector2i(4, 12), Vector2i(11, 7), Vector2i(8, 10), Vector2i(17, 15), Vector2i(14, 14)])
+	await _scene("guardian", Vector2i(8, 10), Vector2(9.0, 10.6), setup)
+	await shot("glints_chest_and_scholar", 0.9)
+	main.adventure.map.center_on(Vector2(16.0, 14.0) * 72.0, true)
+	await shot("glints_mine", 0.9)
+	Sound.reduced_motion = true
+	await _scene("guardian", Vector2i(8, 10), Vector2(9.0, 10.6), setup)
+	await shot("glints_reduced_motion")
+	Sound.reduced_motion = false
+	await _scene("guardian", Vector2i(8, 10), Vector2(9.0, 10.6), func():
+		setup.call()
+		game.state["done"]["chest_crossroads"] = true
+		game.state["done"]["scholar_road"] = true)
+	await shot("glints_none_after_use")

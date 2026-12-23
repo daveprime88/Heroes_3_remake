@@ -993,6 +993,8 @@ func _end_day() -> void:
 ## `short`. Returns the news as one line.
 func _rest(short: bool = false) -> String:
 	Sound.sfx("turn")
+	# The army's "+N" badges belong to the day that ends.
+	_joined = {}
 	var mp_before := int(Game.state["hero"]["mp"])
 	var growth := Town.weekly_growth(Game.state["town"])
 	var gold_before := int(Game.state["gold"])

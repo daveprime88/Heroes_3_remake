@@ -2538,3 +2538,33 @@ func test_no_old_morning_report_without_the_key_or_under_a_story() -> void:
 		await _frames(3)
 		check(not adv.day_changing(), "%s: no report" % c[0])
 		check(not game.state.has(Adventure.REPORT_KEY), "%s: the save holds no report day" % c[0])
+
+# --- The army's joined badges (playtest F07) -----------------------------------
+
+## The "+8" badge on the army strip marks the troops that joined today. The
+## change of day clears it, with or without the change shown, and a short
+## night on a journey clears it too.
+func test_the_joined_badge_goes_when_the_day_changes() -> void:
+	for scale in [0.0, 1.0]:
+		await _make("guardian", World.START, func():
+			game.state["town"]["auto_send"] = true
+			game.state["town"]["garrison"] = {"quay_guard": 8})
+		await _walk_to(Vector2i(13, 10))
+		eq(adv._joined, {"quay_guard": 8}, "scale=%s: the badge marks the guards" % scale)
+		adv.day_change_scale = scale
+		game.state["hero"]["mp"] = 0
+		adv._end_day()
+		eq(adv._joined, {}, "scale=%s: the badge goes at night" % scale)
+		if adv.day_changing():
+			adv._day_change.finish()
+		await _frames(1)
+		eq(adv._joined, {}, "scale=%s: no badge in the morning" % scale)
+	await _make("guardian", World.START, func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8}
+		game.state["hero"]["mp"] = 10)
+	await _walk_to(Vector2i(13, 10))
+	eq(adv._joined, {"quay_guard": 8}, "the badge after the stop beside the post")
+	adv.walk_step_time = 0.0
+	adv._rest(true)
+	eq(adv._joined, {}, "a night on a journey clears the badge")

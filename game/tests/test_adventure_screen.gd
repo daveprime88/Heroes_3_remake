@@ -498,6 +498,23 @@ func test_joined_card_with_reduced_motion_does_not_move() -> void:
 	eq(card.position.y, y, "the card does not move")
 	Sound.reduced_motion = was
 
+## The hero camped beside the post, and Hester hired guards overnight. A walk
+## that leaves the post at once takes them along. With Auto-send off they wait.
+func test_a_walk_that_starts_beside_a_post_takes_the_troops() -> void:
+	await _make("guardian", Vector2i(10, 10), func():
+		game.state["town"]["auto_send"] = true
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	var guards := _count("quay_guard")
+	await _walk_to(Vector2i(13, 10))
+	eq(game.hero_pos(), Vector2i(13, 10), "the walk went on to its goal")
+	eq(_count("quay_guard"), guards + 8, "the guards joined as the walk left the post")
+	eq(_card_tiles(), {"quay_guard": [guards + 8, "+8"]}, "the card shows them")
+	check(adv._info.text.begins_with("Joined the army at the signal post: 8 Quay Guards."), "the hint names them: " + adv._info.text)
+	await _make("guardian", Vector2i(10, 10), func(): game.state["town"]["garrison"] = {"quay_guard": 8})
+	await _walk_to(Vector2i(13, 10))
+	eq(_count("quay_guard"), guards, "with Auto-send off the army is unchanged")
+	check(adv.joined_card() == null, "and no card shows")
+
 # --- Minimap and looking around ---------------------------------------------
 
 ## A tap on the minimap moves only the view. The hero, the moves and the

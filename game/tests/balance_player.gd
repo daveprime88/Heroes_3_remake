@@ -222,6 +222,8 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			stuck_reason = "no path from %s to %s" % [game.hero_pos(), target]
 			return false
 		var prev: Vector2i = game.hero_pos()
+		# A walk that starts beside a station takes the troops there first.
+		_collect_in_passing()
 		for step in p["path"]:
 			# A path through a guard's own tile: the player taps the guard to attack.
 			var there: Dictionary = game.object_at(step)

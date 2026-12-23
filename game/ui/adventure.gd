@@ -1136,6 +1136,9 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_joined = {}
 	_passing_text = ""
 	map.walking = true
+	# A hero who camped beside a station takes the troops hired overnight,
+	# even when the first step leaves the station behind.
+	_collect_in_passing()
 	var prev := Game.hero_pos()
 	var goal := Journey.goal_of(path, target)
 	var route := {"path": path, "costs": Journey.costs_along(Game, prev, path)}

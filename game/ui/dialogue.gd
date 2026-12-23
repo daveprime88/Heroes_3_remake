@@ -8,6 +8,8 @@ extends Control
 ## emits `finished` once, however many taps arrive in its last frame.
 
 signal finished(effect: String)
+## Page `index` is now on screen.
+signal page_shown(index: int)
 
 const HomecomingRows := preload("res://ui/homecoming_rows.gd")
 
@@ -162,6 +164,7 @@ func _show() -> void:
 		_choices.add_child(b)
 	_choices_live = choices.is_empty()
 	_shown_at = Time.get_ticks_msec()
+	page_shown.emit(index)
 
 func _process(_delta: float) -> void:
 	if _choices_live or Time.get_ticks_msec() - _shown_at < CHOICE_DELAY_MS:

@@ -1749,3 +1749,50 @@ func test_the_panel_after_a_lantern_scene_is_clear_of_the_story_box() -> void:
 			var panel: Control = _button_in(main, "Fight").get_parent().get_parent().get_parent()
 			check(screen.encloses(panel.get_global_rect()), "lantern %d width=%d: the panel %s shows whole" % [n, width, panel.get_global_rect()])
 			_kill()
+
+## The homecoming keeps the candles on the map blue until the page that says
+## they turn gold. That page turns them gold, and they stay gold on the pages
+## after it. A replay after a restart does the same. The families page shows
+## a gold candle for each family. Both endings have the page.
+func test_the_candles_turn_gold_on_the_homecoming_page() -> void:
+	for e in ["beacon", "flotilla"]:
+		var gold_pages: Array = World.STORY["ending_" + e].filter(func(p): return p.get("gold_candles", false))
+		eq(gold_pages.size(), 1, "%s: one page turns the candles gold" % e)
+		check(gold_pages.size() == 1 and String(gold_pages[0]["text"]).contains("turns gold"), "%s: the page says so" % e)
+		_new_save("guardian", 72)
+		for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell"]:
+			game.set_flag(f)
+		game.state["lanterns"] = 3
+		game.state["companion"] = "bram"
+		game.state["ending"] = e
+		game.state["pending_story"] = "ending"
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "%s: the homecoming plays" % e)
+		if d == null:
+			return
+		var mv: Control = main.adventure.map
+		eq(mv.homecoming_gold(), 0.0, "%s: blue candles on the first page" % e)
+		var at := -1
+		for i in d.pages.size():
+			if d.pages[i].get("gold_candles", false):
+				at = i
+		check(at > 0, "%s: the gold page comes after the first" % e)
+		var before: bool = Sound.reduced_motion
+		Sound.reduced_motion = false
+		d.index = at
+		d._show()
+		await _frames(2)
+		check(mv.homecoming_gold() > 0.0 and mv.homecoming_gold() < 1.0, "%s: the candles turn gold over a moment: %s" % [e, mv.homecoming_gold()])
+		await _wait(mv.CANDLES_TURN + 0.2)
+		eq(mv.homecoming_gold(), 1.0, "%s: the candles are gold" % e)
+		d.index = at + 1
+		d._show()
+		await _frames(2)
+		eq(mv.homecoming_gold(), 1.0, "%s: the candles stay gold on the families page" % e)
+		var icons: Array = d.find_children("*", "Control", true, false).filter(func(c): return c.get("kind") == "candle_gold")
+		eq(icons.size(), 4, "%s: a gold candle for each family" % e)
+		eq(d.find_children("*", "Control", true, false).filter(func(c): return c.get("kind") == "candle").size(), 0, "%s: no blue candle on the families page" % e)
+		Sound.reduced_motion = before
+	_kill()

@@ -453,3 +453,32 @@ func test_the_first_unused_finds_glint() -> void:
 	game.state["done"]["chest_crossroads"] = true
 	eq(mv.glint_targets(), [], "nothing glints once each kind is used")
 	_done(mv)
+
+## The homecoming holds every candle blue until its page says that they turn
+## gold. Then each candle turns gold, wax and flame, whether its memory was
+## seen or not. With reduced motion they are gold at once. Without a hold the
+## candles follow the save, so a save past the ending shows them gold.
+func test_the_homecoming_turns_every_candle_gold() -> void:
+	var mv := _view()
+	var candles: Array = World.OBJECTS.filter(func(o): return o["type"] == "candle")
+	game.set_flag("memory_candle_steps")
+	game.state["lanterns"] = 3
+	eq(mv.homecoming_gold(), 0.0, "no gold wax before the ending")
+	game.state["ending"] = "flotilla"
+	eq(mv.homecoming_gold(), 1.0, "a save past the ending shows gold candles")
+	mv.hold_candles_blue()
+	eq(mv.homecoming_gold(), 0.0, "the homecoming holds the candles blue")
+	eq(candles.filter(func(o): return mv.candle_gold(o)).size(), 1, "only the seen flame is gold while the candles wait")
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	var before: bool = sound != null and sound.reduced_motion
+	if sound != null:
+		sound.reduced_motion = true
+	mv.turn_candles_gold()
+	eq(mv.homecoming_gold(), 1.0, "with reduced motion the candles are gold at once")
+	eq(candles.filter(func(o): return mv.candle_gold(o)).size(), candles.size(), "every candle is gold")
+	if sound != null:
+		sound.reduced_motion = before
+	check(GoldCandle.texture() != null, "the gold candle picture exists")
+	_done(mv)
+
+const GoldCandle := preload("res://ui/gold_candle.gd")

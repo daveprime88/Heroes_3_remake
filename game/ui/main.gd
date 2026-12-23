@@ -562,7 +562,13 @@ func _pages(pages: Array, cb: Callable) -> void:
 	var d := Dialogue.new()
 	d.setup(pages)
 	d.finished.connect(cb)
+	d.page_shown.connect(func(i: int): _on_page_shown(pages[i]))
 	add_child(d)
+
+## A page that says the candles turn gold turns them gold on the map.
+func _on_page_shown(page: Dictionary) -> void:
+	if page.get("gold_candles", false) and adventure != null and is_instance_valid(adventure):
+		adventure.map.turn_candles_gold()
 
 func _check_level() -> void:
 	if Game.state.is_empty():
@@ -839,10 +845,12 @@ func _ending_sequence() -> void:
 const HOMECOMING_VIEW := Vector2(34.0, 5.0)
 
 ## Moves the view up to the lighthouse, so the boats and the light of the
-## chosen ending show above the story box.
+## chosen ending show above the story box. The candles stay blue until the
+## page that says they turn gold.
 func _frame_homecoming() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
+		adventure.map.hold_candles_blue()
 
 func show_ending() -> void:
 	var root := Harbour.new()

@@ -1,13 +1,14 @@
 extends Control
 ## A small drawn picture for a reward or a hero strength that the town icons
 ## do not cover: mana, spell power, luck, travel, a lit hearth, a candle
-## memory and a lantern. Each picture fills the control's square, so one
+## memory, the gold candle of the homecoming and a lantern. Each picture fills the control's square, so one
 ## script serves every size. `town_icon.gd` draws attack, defence, morale,
 ## shots and battles.
 
-const KINDS := ["mana", "power", "luck", "movement", "hearth", "candle", "lantern", "lantern_dark"]
+const KINDS := ["mana", "power", "luck", "movement", "hearth", "candle", "candle_gold", "lantern", "lantern_dark"]
 
 const MapArt := preload("res://ui/map/sprites.gd")
+const GoldCandle := preload("res://ui/gold_candle.gd")
 const OUTLINE := Color(0.08, 0.06, 0.05, 0.9)
 const GOLD := Color(1.0, 0.8, 0.36)
 const FLAME := Color(1.0, 0.78, 0.33)
@@ -32,6 +33,7 @@ func _draw() -> void:
 		"movement": _boot(o, s)
 		"hearth": _hearth(o, s)
 		"candle": _art(o, s, "candle", Vector2(0.45, 0.12), ICE)
+		"candle_gold": _art(o, s, "candle_gold", Vector2(0.45, 0.12), FLAME)
 		"lantern": _art(o, s, "lantern", Vector2(0.69, 0.44), FLAME)
 		"lantern_dark": _art(o, s, "lantern", Vector2(0.69, 0.44), Color(0.4, 0.55, 0.9, 0.0), Color(0.5, 0.56, 0.72))
 
@@ -116,7 +118,7 @@ func _hearth(o: Vector2, s: float) -> void:
 ## A painted map sprite, fitted to the square, with a glow at `light`, given
 ## as a fraction of the sprite.
 func _art(o: Vector2, s: float, key: String, light: Vector2, tint: Color, mod := Color.WHITE) -> void:
-	var tex: Texture2D = MapArt.scenery(key)
+	var tex: Texture2D = GoldCandle.texture() if key == "candle_gold" else MapArt.scenery(key)
 	if tex == null:
 		return
 	var ts := tex.get_size()

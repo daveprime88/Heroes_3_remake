@@ -104,6 +104,39 @@ func test_resumed_lantern_scene_asks_fight_or_not_yet() -> void:
 		check(main.screen == first and main.screen.has_method("_toggle_log"), "two presses on Fight open one battle screen")
 	_kill()
 
+## The mill and breakwater scenes ask the same after a restart as the market
+## scene: no battle until Fight, and the breakwater panel keeps its moth
+## reminder. Fight starts that lantern's battle.
+func test_every_resumed_lantern_scene_asks_before_the_battle() -> void:
+	for n in [2, 3]:
+		var lamp := {}
+		for o in World.OBJECTS:
+			if o["type"] == "lantern" and int(o["lantern"]) == n:
+				lamp = o
+		_new_save("spellcaster", 60 + n)
+		for f in ["moth", "lantern1", "companion"] + (["lantern2", "ferryman"] if n == 3 else []):
+			game.set_flag(f)
+		game.state["lanterns"] = n - 1
+		game.state["companion"] = "bram"
+		game.state["pending_story"] = "lantern%d_before" % n
+		game.save()
+		await _continue_game()
+		var d := _dialogue()
+		check(d != null, "lantern %d: the scene is shown again" % n)
+		if d == null:
+			return
+		await _finish(d)
+		eq(game.state.get("battle", {}), {}, "lantern %d: no battle before Fight" % n)
+		eq(main.get_child(-1).find_child("Protect", true, false) != null, lamp.has("protect"), "lantern %d: the reminder" % n)
+		var b := _button_in(main, "Fight")
+		check(b != null, "lantern %d: Fight is offered" % n)
+		if b == null:
+			return
+		b.pressed.emit()
+		await _frames()
+		eq(game.state.get("battle", {}).get("setup", {}).get("object_id", ""), lamp["id"], "lantern %d: Fight starts its battle" % n)
+	_kill()
+
 ## A kill after the last win, before Continue on the result screen, still asks
 ## for the ending. A kill during the homecoming replays it, and then the
 ## ending screen stays.

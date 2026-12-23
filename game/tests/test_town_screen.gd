@@ -1382,10 +1382,11 @@ func test_an_odd_last_equipment_card_is_wide() -> void:
 	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
 	_close()
 
-## The equipment card on the Hero page and the map's hero sheet say the same
-## thing about each piece, from the rules: the Lamplighter's Hook adds 1 Power
-## and its Knowledge adds 10 Mana.
+## The equipment card on the Hero page, the map's hero sheet and the toast of
+## the find say the same thing about each piece, from the rules: the
+## Lamplighter's Hook adds 1 Power and its Knowledge adds 10 Mana.
 func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
+	var HeroCards: Script = load("res://ui/town_hero_cards.gd")
 	_wren_high()
 	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
 	var ts := _screen()
@@ -1400,6 +1401,13 @@ func test_equipment_says_the_same_on_the_town_and_the_map() -> void:
 				said.append(_all_text(cell).replace("\n", " "))
 		var line: Label = sheet.find_child("Equipment_" + a, true, false)
 		eq(line.text, "%s: %s." % [Progression.ARTIFACTS[a]["name"], ", ".join(said)], "%s: the sheet says what the card shows" % a)
+		# The toast when the hero finds it says the same, before and after the
+		# save holds the find.
+		var found := "Found the " + line.text
+		eq(HeroCards.find_text(game.state, a), found, "%s: the find toast says what the card shows" % a)
+		var before: Dictionary = game.state.duplicate(true)
+		before["hero"]["artifacts"].erase(a)
+		eq(HeroCards.find_text(before, a), found, "%s: the toast counts a find the save does not hold yet" % a)
 	var max_mana := func(st: Dictionary) -> int: return int(Progression.stats(st)["max_mana"])
 	var sim: Dictionary = game.state.duplicate(true)
 	sim["hero"]["artifacts"].erase("lamp")

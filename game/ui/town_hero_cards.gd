@@ -167,6 +167,15 @@ static func equipment_text(state: Dictionary, key: String) -> String:
 		parts.append("%s %s" % [g[1], STATS[g[0]]["word"]])
 	return ", ".join(parts)
 
+## The toast for a find on the road, such as "Found the Lamplighter's Hook:
+## +1 Power, +10 Mana.", in the words of the equipment card. The find counts
+## even before the save holds it.
+static func find_text(state: Dictionary, key: String) -> String:
+	var sim: Dictionary = state.duplicate(true)
+	if not key in sim["hero"]["artifacts"]:
+		sim["hero"]["artifacts"].append(key)
+	return "Found the %s: %s." % [Progression.ARTIFACTS[key]["name"], equipment_text(sim, key)]
+
 ## The strengths that `more` has above `less`, as [stat, "+1"] pairs.
 static func _gifts(more: Dictionary, less: Dictionary) -> Array:
 	var a := Progression.stats(more)

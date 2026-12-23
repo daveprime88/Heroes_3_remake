@@ -105,9 +105,9 @@ static func _apply_upgrade(s: Dictionary, key: String) -> void:
 		s[key] += 1
 
 const ARTIFACTS := {
-	"compass": {"name": "Tide Compass", "text": "+1 luck and +8 movement each day.", "bonus": {"fortune": 1, "logistics": 1}},
-	"cloak": {"name": "Fogwoven Cloak", "text": "+2 defence.", "bonus": {"defense": 2}},
-	"lamp": {"name": "Lamplighter's Hook", "text": "+1 power and +1 knowledge.", "bonus": {"power": 1, "knowledge": 1}},
+	"compass": {"name": "Tide Compass", "bonus": {"fortune": 1, "logistics": 1}},
+	"cloak": {"name": "Fogwoven Cloak", "bonus": {"defense": 2}},
+	"lamp": {"name": "Lamplighter's Hook", "bonus": {"power": 1, "knowledge": 1}},
 }
 
 ## Army, luck and travel upgrades. Spells, Power and Knowledge are magic.

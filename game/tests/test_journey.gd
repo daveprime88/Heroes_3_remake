@@ -366,7 +366,7 @@ func test_optional_relic_needs_no_fight() -> void:
 	_fresh()
 	game.state["hero"]["pos"] = [22, 19]
 	var r: String = game.interact(World.object_by_id("relic_cloak"))
-	check(r.begins_with("@toast:"), "the cloak is found: " + r)
+	eq(r, "@find:cloak", "the cloak is found")
 	check("cloak" in game.state["hero"]["artifacts"], "the hero has the cloak")
 
 ## Leaving a guard's reach is always safe. After a lost battle the hero

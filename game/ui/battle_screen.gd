@@ -1077,7 +1077,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		sel_kind = "shoot"
 		sel_target = enemy["id"]
 		var p := battle.preview(act["id"], enemy["id"], act["pos"], "ranged")
-		_info.text = "Shoot %s: kills %s.%s No counter-strike. Tap again to shoot." % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
+		_info.text = "Shoot %s: %s.%s No counter-strike. Tap again to shoot." % [_name(enemy), _effect(p, enemy), _luck_note()]
 		_pv = {"target": enemy["id"], "text": _kill_label(p, enemy), "color": UI.RED}
 		return
 	var from := _attack_cell(enemy, pos, act)
@@ -1094,7 +1094,7 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 	sel_target = enemy["id"]
 	sel_cell = from
 	var p := battle.preview(act["id"], enemy["id"], from, "melee")
-	var txt := "Attack %s: kills %s.%s" % [_name(enemy), _range(p["kmin"], p["kmax"]), _luck_note()]
+	var txt := "Attack %s: %s.%s" % [_name(enemy), _effect(p, enemy), _luck_note()]
 	var react := ""
 	# The rules let a target strike back only if it survives the blow and still
 	# has its reaction, or is steadfast. kmin is the fewest it can lose.
@@ -1125,6 +1125,13 @@ func _luck_note() -> String:
 	if luck <= 0:
 		return ""
 	return " Luck may double it (%d%%)." % mini(100, roundi(Battle.LUCK_CHANCE_PER_POINT * luck * 100))
+
+## What a previewed blow does in the hint: the kill range, or the damage range
+## when no creature can fall.
+func _effect(p: Dictionary, target: Dictionary) -> String:
+	if p["kmax"] == 0:
+		return "%s damage, %s" % [_range(p["dmin"], p["dmax"]), "it survives" if target["count"] == 1 else "none fall"]
+	return "kills %s" % _range(p["kmin"], p["kmax"])
 
 ## The short label over a previewed target: the kill range, or that it falls.
 func _kill_label(p: Dictionary, target: Dictionary) -> String:
@@ -1788,31 +1795,97 @@ func _draw_preview_labels(_act: Dictionary) -> void:
 		lines.append([react, Color(1.0, 0.7, 0.4), 17])
 	_labels_over(font, _pv["target"], lines)
 
-## Draws `lines` of [text, colour, size] over a stack. Near the top bar they move
-## under its feet, or with `clamp_top` stay over it just below the bar.
+## Draws `lines` of [text, colour, size] over a stack. See _pill_layout().
 func _labels_over(font: Font, id: int, lines: Array, clamp_top := false) -> void:
+	for p in _pill_layout(font, id, lines, clamp_top):
+		_pill(font, p)
+
+## Where the pills for `lines` over stack `id` go, as {rect, text, color, size}.
+## They go above the stack's head, under its feet, beside it on the left or the
+## right, or over its head just below the top bar. A place must stay between
+## the top bar and the log line. Of the places that fit, the one that covers
+## the least of the other figures and of the stack's own count wins, in that
+## order on a tie. With `clamp_top` they stay above the head, just below the bar.
+func _pill_layout(font: Font, id: int, lines: Array, clamp_top := false) -> Array:
 	var t := battle.stack_by_id(id)
 	if t.is_empty() or not battle.alive(t):
-		return
+		return []
 	var feet := _feet(t["id"])
-	var top := feet.y - _sprite_size(t["type"]).y - 16.0
-	var y := top
-	var step := -32.0
+	var head := feet.y - _sprite_size(t["type"]).y - 16.0
 	if clamp_top:
-		y = maxf(top, 84.0)
-	elif top - 32.0 * (lines.size() - 1) < 96.0:
-		y = feet.y + 40.0
-		step = 32.0
-	for l in lines:
-		_pill(font, Vector2(feet.x, y), l[0], l[1], l[2])
-		y += step
+		return _pills_at(font, feet.x, maxf(head, 84.0), -32.0, lines)
+	var above := _pills_at(font, feet.x, head, -32.0, lines)
+	var top := INF
+	for p in above:
+		top = minf(top, (p["rect"] as Rect2).position.y)
+	# Beside the figure the pills run down from its shoulders, inside the field.
+	var half := _sprite_size(t["type"]).x / 2.0 + 8.0
+	var side := clampf(feet.y - _sprite_size(t["type"]).y * 0.7, 101.0, size.y - 112.0 - 32.0 * lines.size())
+	var places := [above, _pills_at(font, feet.x, feet.y + 40.0, 32.0, lines),
+		_pills_at(font, feet.x - half, side, 32.0, lines, -1.0), _pills_at(font, feet.x + half, side, 32.0, lines, 1.0),
+		_pills_at(font, feet.x, head + maxf(0.0, 84.0 - top), -32.0, lines)]
+	var figures := _figure_rects(id)
+	figures.append(_plate_rect(disp[id]["pos"], _rest_face(t)))
+	var best: Array = []
+	var best_cover := INF
+	for place in places:
+		var fits := true
+		var cover := 0.0
+		for p in place:
+			var r: Rect2 = p["rect"]
+			fits = fits and r.position.y >= 84.0 and r.end.y <= size.y - 112.0
+			for f: Rect2 in figures:
+				cover += r.intersection(f).get_area()
+		if fits and cover < best_cover:
+			best = place
+			best_cover = cover
+	# A field too short for either place keeps the pills under the feet.
+	return best if not best.is_empty() else places[1]
 
-func _pill(font: Font, centre: Vector2, text: String, col: Color, fs: int) -> void:
-	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var rect := Rect2(centre - Vector2(tw / 2.0 + 10.0, fs * 0.75), Vector2(tw + 20.0, fs * 1.45))
+## Pills for `lines` at `x`, the first at `y` and each next one `step` further.
+## With `side` 0 each pill is centred on `x`. With -1 it ends at `x`, and with
+## 1 it starts there.
+func _pills_at(font: Font, x: float, y: float, step: float, lines: Array, side := 0.0) -> Array:
+	var out := []
+	for l in lines:
+		var fs: int = l[2]
+		var tw := font.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var w := tw + 20.0
+		var cx := clampf(x + side * w / 2.0, w / 2.0, size.x - w / 2.0)
+		out.append({"rect": Rect2(cx - w / 2.0, y - fs * 0.75, w, fs * 1.45), "text": l[0], "color": l[1], "size": fs})
+		y += step
+	return out
+
+## The figures and count plates of every other living stack, and the ghost of
+## the acting stack at its chosen hex, that a pill over stack `id` could hide.
+func _figure_rects(id: int) -> Array:
+	var out := []
+	for s in battle.stacks:
+		if s["id"] != id and battle.alive(s):
+			out.append(_figure_rect(s["type"], disp[s["id"]]["pos"], _rest_face(s)))
+	var act := battle.active()
+	var ghost := _ghost_cell(act) if not act.is_empty() else Vector2i(-1, -1)
+	if ghost.x >= 0:
+		out.append(_figure_rect(act["type"], _px(ghost), _rest_face(act)))
+	return out
+
+## The space a figure standing on a hex centred at `c` takes, with its count plate.
+func _figure_rect(type_key: String, c: Vector2, face: float) -> Rect2:
+	var sz := _sprite_size(type_key)
+	var feet := c + Vector2(0, R * 0.42)
+	return Rect2(feet.x - sz.x / 2.0, feet.y - sz.y, sz.x, sz.y).merge(_plate_rect(c, face))
+
+## About where _draw_count() puts the count plate of a stack on the hex centred at `c`.
+func _plate_rect(c: Vector2, face: float) -> Rect2:
+	return Rect2(c + Vector2(R * 0.4 * face, R * 0.5) - Vector2(20, 12), Vector2(40, 24))
+
+func _pill(font: Font, p: Dictionary) -> void:
+	var rect: Rect2 = p["rect"]
+	var col: Color = p["color"]
+	var fs: int = p["size"]
 	draw_rect(rect, Color(0.04, 0.05, 0.09, 0.85))
 	draw_rect(rect, Color(col, 0.9), false, 2.0)
-	draw_string(font, Vector2(centre.x - tw / 2.0, centre.y + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(font, Vector2(rect.position.x + 10.0, rect.position.y + fs * 0.75 + fs * 0.36), p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 func _draw_projectile() -> void:
 	if _projectile.is_empty():

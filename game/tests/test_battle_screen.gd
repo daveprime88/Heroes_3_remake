@@ -893,6 +893,89 @@ func test_own_stack_tap_clears_the_selection() -> void:
 	eq(bs.battle.commands.size(), 0, "orders after one enemy tap that followed an own-stack tap")
 	_close(bs)
 
+## When a blow can kill nobody, the hint gives the damage range in place of
+## "kills 0", and the counter-strike stays in the hint and on the field.
+func test_preview_gives_damage_when_nothing_falls() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 1}], [{"type": "reed_drake", "count": 3}]), {1: Vector2i(3, 3)})
+	eq(bs.battle.active()["type"], "quay_guard", "the guard acts first")
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	eq(bs.sel_kind, "attack", "the tap previews an attack")
+	var p: Dictionary = bs.battle.preview(0, 1, bs.sel_cell, "melee")
+	eq(p["kmax"], 0, "no drake can fall")
+	var dmg: String = bs._range(p["dmin"], p["dmax"])
+	check(bs._info.text.begins_with("Attack 3 Reed Drakes: %s damage, none fall. It strikes back: you lose " % dmg), "attack hint: " + bs._info.text)
+	check(not bs._info.text.contains("kills"), "no kill count in the hint: " + bs._info.text)
+	eq(bs._pv["text"], dmg + " dmg", "damage label on the field")
+	check(String(bs._pv.get("react", "")).begins_with("Counter: lose "), "the counter label stays: %s" % bs._pv)
+	_close(bs)
+	bs = _screen(_data([{"type": "briar_scout", "count": 1}], [{"type": "reed_drake", "count": 1}]))
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	p = bs.battle.preview(0, 1, bs.battle.stack_by_id(0)["pos"], "ranged")
+	eq(p["kmax"], 0, "the drake cannot fall to one arrow")
+	check(bs._info.text.begins_with("Shoot 1 Reed Drake: %s damage, it survives. No counter-strike." % bs._range(p["dmin"], p["dmax"])), "shot hint: " + bs._info.text)
+	_close(bs)
+	bs = _screen(_data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}]), {1: Vector2i(4, 3)})
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(bs._info.text.begins_with("Attack 30 Fog Wisps: kills "), "a blow that kills keeps the kill count: " + bs._info.text)
+	_close(bs)
+
+## How much of the other figures the pills in `place` hide.
+func _cover(bs: Control, place: Array, target: int) -> float:
+	var area := 0.0
+	for p in place:
+		for f: Rect2 in bs._figure_rects(target):
+			area += (p["rect"] as Rect2).intersection(f).get_area()
+	return area
+
+## The kill label and the counter label over a target with another stack
+## touching it from above move under the target's feet, where they hide no
+## other figure. In a group of touching stacks on the top row they go beside
+## the target, below the top bar, where they hide almost nothing.
+func test_preview_labels_avoid_touching_stacks() -> void:
+	for w in [1280, 1560, 1600]:
+		var data := _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}, {"type": "dusk_moth", "count": 5}])
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		bs.battle.stacks[1]["pos"] = Vector2i(4, 2)
+		bs.battle.stacks[2]["pos"] = Vector2i(4, 1)
+		bs._sync_all()
+		eq(bs.battle.active()["type"], "hillrunner", "%d: the Hillrunners act" % w)
+		_tap(bs, bs._px(Vector2i(4, 2)) + Vector2(-bs.R * 0.6, 0))
+		eq(bs.sel_target, 1, "%d: the wisps are the target" % w)
+		check(bs._pv.get("react", "") != "", "%d: the preview has a counter label" % w)
+		var font: Font = bs.get_theme_default_font()
+		var lines := [[bs._pv["text"], UI.RED, 22], [bs._pv["react"], UI.RED, 17]]
+		var place: Array = bs._pill_layout(font, 1, lines)
+		var above: Array = bs._pills_at(font, bs._feet(1).x, bs._feet(1).y - bs._sprite_size("fog_wisp").y - 16.0, -32.0, lines)
+		check(_cover(bs, above, 1) > 0.0, "%d: over the head the labels would hide the moths" % w)
+		eq(_cover(bs, place, 1), 0.0, "%d: the chosen labels hide no other figure" % w)
+		for p in place:
+			var r: Rect2 = p["rect"]
+			check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0 and r.position.x >= 0.0 and r.end.x <= w, "%d: label %s stays in the field" % [w, r])
+		_close_sized(bs)
+		# The same group on the top row, with a third stack touching from below.
+		data = _data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}, {"type": "dusk_moth", "count": 5}, {"type": "coal_sprite", "count": 6}])
+		bs = _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		bs.battle.stacks[1]["pos"] = Vector2i(5, 0)
+		bs.battle.stacks[2]["pos"] = Vector2i(4, 1)
+		bs.battle.stacks[3]["pos"] = Vector2i(5, 1)
+		bs._sync_all()
+		_tap(bs, bs._px(Vector2i(5, 0)) + Vector2(0, -bs.R * 0.9))
+		eq(bs.sel_target, 1, "%d: the wisps on the top row are the target" % w)
+		lines = [[bs._pv["text"], UI.RED, 22], [bs._pv.get("react", "Counter"), UI.RED, 17]]
+		place = bs._pill_layout(font, 1, lines)
+		var under: Array = bs._pills_at(font, bs._feet(1).x, bs._feet(1).y + 40.0, 32.0, lines)
+		var area := 0.0
+		for p in place:
+			area += (p["rect"] as Rect2).get_area()
+		check(_cover(bs, under, 1) > 0.25 * area, "%d: under the feet the labels would hide the row below" % w)
+		check(_cover(bs, place, 1) < 0.05 * area, "%d: the top-row labels hide %d px² of %d" % [w, _cover(bs, place, 1), area])
+		for p in place:
+			var r: Rect2 = p["rect"]
+			check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0, "%d: top-row label %s stays below the top bar" % [w, r])
+		_close_sized(bs)
+
 ## The counter-strike label has no minus sign in front of a range.
 func test_counter_label_reads_as_a_loss() -> void:
 	var bs := _screen(_data([{"type": "hillrunner", "count": 4}], [{"type": "fog_wisp", "count": 30}]), {1: Vector2i(4, 3)})

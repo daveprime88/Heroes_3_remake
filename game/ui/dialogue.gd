@@ -164,7 +164,15 @@ func _show() -> void:
 		_choices.add_child(b)
 	_choices_live = choices.is_empty()
 	_shown_at = Time.get_ticks_msec()
+	# On a slow phone the frame that first draws a page, such as the first page
+	# after the map is built, can take seconds. Taps made meanwhile arrive after
+	# it, so the page's time starts again once it is drawn.
+	if not RenderingServer.frame_post_draw.is_connected(_on_drawn):
+		RenderingServer.frame_post_draw.connect(_on_drawn, CONNECT_ONE_SHOT)
 	page_shown.emit(index)
+
+func _on_drawn() -> void:
+	_shown_at = Time.get_ticks_msec()
 
 func _process(_delta: float) -> void:
 	if _choices_live or Time.get_ticks_msec() - _shown_at < CHOICE_DELAY_MS:

@@ -2096,3 +2096,24 @@ func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
 	check(not adv.map.walking, "the hero does not walk")
 	check(not adv.map.preview.is_empty(), "the last tap shows the way, as a first tap does")
 	_kill()
+
+## A page counts its time on screen from the first frame that draws it. On a
+## slow phone the map and the first page of the intro take seconds to build,
+## and a tap made meanwhile arrives after them. It does not skip the page.
+func test_a_tap_during_a_slow_first_frame_skips_no_page() -> void:
+	await _fresh_main()
+	var d: Control = Dialogue.new()
+	d.setup([{"who": "narrator", "text": "One"}, {"who": "narrator", "text": "Two"}, {"who": "narrator", "text": "Three"}])
+	main.add_child(d)
+	await _frames()
+	# The frame that builds the map takes this long, and then it is drawn.
+	OS.delay_msec(400)
+	RenderingServer.frame_post_draw.emit()
+	_tap(d._box.get_global_rect().get_center())
+	await _frames()
+	eq(d.index, 0, "a tap from the slow frame keeps the first page")
+	await _wait(0.3)
+	_tap(d._box.get_global_rect().get_center())
+	await _frames()
+	eq(d.index, 1, "a tap after the page shows turns it")
+	_kill()

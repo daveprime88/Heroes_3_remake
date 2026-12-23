@@ -218,7 +218,7 @@ func _follow_up(key: String) -> Callable:
 			var lamp: Dictionary = o
 			return func(_e):
 				_scenes_read[key] = true
-				_confirm_guard(lamp)
+				_confirm_guard(lamp, true)
 	return Callable()
 
 ## The lantern scenes read to the end since this game was started or
@@ -362,9 +362,15 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 			Sound.sfx("pickup")
 		story(r)
 
+## The empty space under the Fight or Not yet panel that follows a lantern
+## scene. It lifts the panel, so that its buttons sit above the story box that
+## the player was tapping to continue.
+const SCENE_LIFT := 230
+
 ## Shows what a guard or a lantern's foes are before the fight, with a hint,
-## and lets the player back off.
-func _confirm_guard(o: Dictionary) -> void:
+## and lets the player back off. `after_scene` lifts the panel clear of the
+## story box of the scene before it.
+func _confirm_guard(o: Dictionary, after_scene := false) -> void:
 	var col := UI.vbox(12)
 	col.custom_minimum_size = Vector2(560, 0)
 	col.add_child(UI.label(String(o.get("label", "Enemies")), 28, UI.GOLD))
@@ -415,7 +421,16 @@ func _confirm_guard(o: Dictionary) -> void:
 		for b in btns.get_children():
 			b.mouse_filter = Control.MOUSE_FILTER_STOP)
 	col.add_child(gate)
-	h["ov"] = UI.overlay(UI.panel(col))
+	var content: Control = UI.panel(col)
+	if after_scene:
+		var lift := UI.vbox(0)
+		lift.add_child(content)
+		var pad := Control.new()
+		pad.custom_minimum_size.y = SCENE_LIFT
+		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lift.add_child(pad)
+		content = lift
+	h["ov"] = UI.overlay(content)
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
 
@@ -496,6 +511,8 @@ func story(key: String, after: Callable = Callable()) -> void:
 		Game.state["pending_story"] = "ending" if effect.begins_with("ending_") else ""
 		if effect == "":
 			Game.save()
+			if _offers_a_hearth(pages) and is_instance_valid(adventure):
+				adventure.toast(HEARTH_LATER)
 		else:
 			var before := int(Game.state["gold"])
 			Game.apply_effect(effect)
@@ -517,6 +534,19 @@ func story(key: String, after: Callable = Callable()) -> void:
 		if after.is_valid():
 			after.call(effect)
 		_check_level.call_deferred())
+
+## What the map says when the player answers Not now to a hearth at its
+## candle, so she knows the offer is not gone.
+const HEARTH_LATER := "Tap the candle again any time to light this hearth."
+
+## True if the last of `pages` offers to light one family's hearth.
+static func _offers_a_hearth(pages: Array) -> bool:
+	if pages.is_empty():
+		return false
+	for ch in pages[-1].get("choices", []):
+		if String(ch["effect"]).begins_with("home:"):
+			return true
+	return false
 
 func _home_result(candle_id: String) -> void:
 	if adventure == null or not is_instance_valid(adventure):

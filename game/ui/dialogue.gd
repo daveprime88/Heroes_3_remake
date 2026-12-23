@@ -2,8 +2,9 @@ extends Control
 ## Story pages at the bottom of the screen: portrait, speaker, text, and choices.
 ## A tap on the page advances it. A page with choices waits for a choice button,
 ## so a tap that was meant to skip text cannot pick a choice by accident. The
-## choice buttons take a tap only CHOICE_DELAY_MS after their page appears, so
-## a quick second tap on the earlier page lands on no choice. The dialogue
+## choice buttons sit above the story box, never inside it, so a tap where the
+## player tapped to continue lands on no choice, however late it comes. They
+## also take a tap only CHOICE_DELAY_MS after their page appears. The dialogue
 ## emits `finished` once, however many taps arrive in its last frame.
 
 signal finished(effect: String)
@@ -11,9 +12,18 @@ signal finished(effect: String)
 const HomecomingRows := preload("res://ui/homecoming_rows.gd")
 
 const CHOICE_DELAY_MS := 600
+## The story box is at least this tall, so its top edge stays in one place
+## from page to page and the choices above it stay clear of it.
+const BOX_MIN_HEIGHT := 234.0
+## The gap between the choices and the story box.
+const CHOICE_GAP := 14
 
 var pages: Array = []
 var index := 0
+## The choices and the story box, from the top, anchored to the bottom edge.
+var _stack: VBoxContainer
+## The choices of the page, above the story box, aligned with its text.
+var _ask: MarginContainer
 var _box: PanelContainer
 var _portrait_slot: Control
 var _name: Label
@@ -39,20 +49,30 @@ func _ready() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
+	_stack = UI.vbox(CHOICE_GAP)
+	_stack.anchor_left = 0.5
+	_stack.anchor_right = 0.5
+	_stack.anchor_top = 1.0
+	_stack.anchor_bottom = 1.0
+	_stack.offset_left = -560
+	_stack.offset_right = 560
+	_stack.offset_top = -16 - BOX_MIN_HEIGHT
+	_stack.offset_bottom = -16
+	# A page with choices is taller. The stack grows upward from the bottom
+	# edge, so the story box stays where it was on the page before.
+	_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_stack)
+	_ask = MarginContainer.new()
+	# The portrait column and the box's own margin come before the text.
+	_ask.add_theme_constant_override("margin_left", 188)
+	_ask.add_theme_constant_override("margin_right", 18)
+	_ask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stack.add_child(_ask)
 	_box = UI.panel(null, UI.PANEL)
-	_box.anchor_left = 0.5
-	_box.anchor_right = 0.5
-	_box.anchor_top = 1.0
-	_box.anchor_bottom = 1.0
-	_box.offset_left = -560
-	_box.offset_right = 560
-	_box.offset_top = -250
-	_box.offset_bottom = -16
-	# Pages with several choices are taller. The box grows upward from the
-	# bottom edge, so the last choice stays on screen.
-	_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_box.custom_minimum_size.y = BOX_MIN_HEIGHT
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_box)
+	_stack.add_child(_box)
 	var row := UI.hbox(20)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.add_child(row)
@@ -72,7 +92,8 @@ func _ready() -> void:
 	_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(_text)
 	_choices = UI.vbox(8)
-	col.add_child(_choices)
+	_choices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ask.add_child(_choices)
 	_hint = UI.label("Tap to continue", 16, UI.DIM)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	col.add_child(_hint)
@@ -131,6 +152,7 @@ func _show() -> void:
 		c.queue_free()
 	var choices: Array = p.get("choices", [])
 	_hint.visible = choices.is_empty()
+	_ask.visible = not choices.is_empty()
 	for ch in choices:
 		var eff: String = ch["effect"]
 		var b := UI.button(_fill(ch["text"]), func(): _choose(eff))

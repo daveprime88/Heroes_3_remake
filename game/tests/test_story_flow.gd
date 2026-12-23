@@ -1661,3 +1661,91 @@ func test_the_longest_ending_fits_at_the_desktop_size() -> void:
 		check(top >= 16.0 and top + col.size.y <= page.size.y - 16.0,
 			"%s: the ending column fits with a margin at %s: %d to %d" % [cls, page.size, int(top), int(top + col.size.y)])
 	_kill()
+
+## The hearth offer after a candle memory puts its choices above the story
+## box, so a tap where the player tapped to continue declines nothing, even
+## seconds later. On each screen no choice touches the box of the memory
+## page. Not now keeps the gold and says on the map that the candle offers
+## again.
+func test_a_late_tap_after_a_memory_declines_no_hearth() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("spellcaster", 70)
+		game.state["gold"] = 2040
+		game.glimmer_candle("candle_morrow")
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		main.show_adventure()
+		await _frames()
+		main.story("memory_morrow")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null and d.pages.size() == 2, "width=%d: the memory and the offer" % width)
+		if d == null:
+			return
+		var memory_box: Rect2 = d._box.get_global_rect()
+		var picked := ["<none>"]
+		d.finished.connect(func(e): picked[0] = e)
+		await _wait(0.3)
+		_tap(memory_box.get_center())
+		await _frames(3)
+		check(d.pages[d.index].has("choices"), "width=%d: one tap shows the offer" % width)
+		var buttons: Array = d._choices.get_children()
+		eq(buttons.size(), 2, "width=%d: two choices" % width)
+		for b in buttons:
+			var r: Rect2 = (b as Control).get_global_rect()
+			check(not r.intersects(memory_box), "width=%d: %s at %s is clear of the memory's box %s" % [width, b.text, r, memory_box])
+			check(Rect2(Vector2.ZERO, Vector2(width, 720)).encloses(r), "width=%d: %s is on screen" % [width, b.text])
+			check(r.size.y >= UI.TOUCH, "width=%d: %s is tall enough to tap" % [width, b.text])
+		# The playtest's second tap came four seconds later, on the same spot.
+		await _wait(0.7)
+		for spot in [memory_box.get_center(), Vector2(840, 650), memory_box.end - Vector2(60, 20)]:
+			_tap(spot)
+			await _frames()
+		eq(picked[0], "<none>", "width=%d: late taps on the box pick nothing" % width)
+		eq(int(game.state["gold"]), 2040, "width=%d: no gold spent" % width)
+		var not_now := _button_in(d, "Not now")
+		_tap(not_now.get_global_rect().get_center())
+		await _frames(2)
+		eq(picked[0], "", "width=%d: Not now declines" % width)
+		eq(int(_saved()["gold"]), 2040, "width=%d: Not now keeps the gold" % width)
+		eq(main.adventure._toast.text, main.HEARTH_LATER, "width=%d: the map says the candle offers again" % width)
+	_kill()
+
+## The Fight or Not yet panel after a lantern scene sits above the story box,
+## so a late tap where the player tapped to continue presses neither button.
+## On each screen the whole panel shows.
+func test_the_panel_after_a_lantern_scene_is_clear_of_the_story_box() -> void:
+	for n in [1, 3]:
+		for width in [1600, 1560, 1280]:
+			_new_save("guardian", 71)
+			for f in ["moth", "lantern1", "companion", "lantern2", "ferryman"].slice(0, 1 if n == 1 else 5):
+				game.set_flag(f)
+			game.state["lanterns"] = n - 1
+			game.state["companion"] = "" if n == 1 else "bram"
+			game.save()
+			await _continue_game()
+			main.size = Vector2(width, 720)
+			main.show_adventure()
+			await _frames()
+			var key := "lantern%d_before" % n
+			main.story(key, main._follow_up(key))
+			await _frames(3)
+			var d := _dialogue()
+			if d == null:
+				check(false, "lantern %d: the scene shows" % n)
+				return
+			var box: Rect2 = d._box.get_global_rect()
+			await _finish(d)
+			await _frames(2)
+			var screen := Rect2(Vector2.ZERO, Vector2(width, 720))
+			for answer in ["Fight", "Not yet"]:
+				var b := _button_in(main, answer)
+				check(b != null, "lantern %d width=%d: %s is offered" % [n, width, answer])
+				if b == null:
+					continue
+				var r: Rect2 = b.get_global_rect()
+				check(not r.intersects(box), "lantern %d width=%d: %s at %s is clear of the box %s" % [n, width, answer, r, box])
+			var panel: Control = _button_in(main, "Fight").get_parent().get_parent().get_parent()
+			check(screen.encloses(panel.get_global_rect()), "lantern %d width=%d: the panel %s shows whole" % [n, width, panel.get_global_rect()])
+			_kill()

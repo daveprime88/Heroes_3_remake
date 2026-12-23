@@ -243,6 +243,22 @@ func test_the_troops_tab_counts_troops_to_send() -> void:
 	eq(tab.call(_screen()), "Troops", "away from the town")
 	_close()
 
+## The tab counts only the troops that a send really moves. With seven groups
+## in the army, a new kind stays in Saltmere, so the tab leaves it out.
+func test_the_troops_tab_leaves_out_a_kind_the_full_army_cannot_take() -> void:
+	_fresh()
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "hillrunner", "count": 3}, {"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4},
+		{"type": "briar_scout", "count": 2}, {"type": "hillrunner", "count": 1}]
+	game.state["town"]["garrison"] = {"quay_guard": 6, "bell_warden": 2}
+	var ts := _screen(true)
+	eq(String(ts._nav.get_child(2).text), "Troops · 6 to send", "the two Bell Wardens cannot join")
+	_close()
+	game.state["town"]["garrison"] = {"bell_warden": 2}
+	ts = _screen(true)
+	eq(String(ts._nav.get_child(2).text), "Troops", "nobody can join")
+	_close()
+
 ## With Keep in town at a quarter or a half, each picture in Saltmere marks
 ## with a house how many of its troops would stay, and the army marks how
 ## many would join, so the player never subtracts. The numbers come from the

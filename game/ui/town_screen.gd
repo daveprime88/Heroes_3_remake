@@ -290,16 +290,16 @@ func _refresh() -> void:
 			p.mouse_filter = Control.MOUSE_FILTER_PASS
 	_queue_layout()
 
-func _fill_nav(town: Dictionary) -> void:
+func _fill_nav(_town: Dictionary) -> void:
 	for c in _nav.get_children():
 		_nav.remove_child(c)
 		c.queue_free()
 	for key in PAGE_NAMES:
 		var text: String = PAGE_NAMES[key]
 		if key == "troops" and (at_town or at_post):
-			var spare := 0
-			for t in Town.reinforcements(town).values():
-				spare += int(t)
+			# The troops a send really moves: a new kind stays when the army
+			# has seven groups.
+			var spare := _troops_total(_send_preview()["moved"])
 			if spare > 0:
 				text = "Troops · %d to send" % spare
 		var k: String = key

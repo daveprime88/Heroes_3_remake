@@ -165,6 +165,81 @@ func test_hint_says_whose_turn_it_is() -> void:
 	check(bs._info.text.begins_with("Enemy turn: 6 Fog Wisps."), "enemy's turn hint: " + bs._info.text)
 	_close(bs)
 
+## The turn prompt offers an attack only when the acting stack can reach an
+## enemy. Fast Hillrunners at the far edge of the field cannot, so the prompt
+## offers Wait and a move, as at the start of the glade battle.
+func test_turn_prompt_offers_wait_when_no_enemy_is_in_reach() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	eq(bs.battle.active()["type"], "hillrunner", "the Hillrunners act first")
+	eq(bs._info.text, "Your turn: 2 Hillrunners. No enemy in reach. Wait to act later this round, or tap a glowing hex to move.",
+		"prompt with no enemy in reach")
+	_close(bs)
+	bs = _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]), {1: Vector2i(5, 3)})
+	eq(bs._info.text, "Your turn: 2 Hillrunners. Tap an enemy to attack, or a glowing hex to move.", "prompt with an enemy in reach")
+	_close(bs)
+
+## Wait and Defend are named only as the rules allow them. A stack that has
+## waited this round cannot wait again, so the prompt offers Defend, with the
+## damage cut that the rules apply until the stack's next turn.
+func test_turn_prompt_offers_defend_after_a_wait() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	var a: Dictionary = bs.battle.active()
+	bs.battle.waited_this_round[a["id"]] = true
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Tap a glowing hex to move, or defend to take 30% less damage until its next turn.",
+		"prompt after a wait")
+	eq(roundi((1.0 - Battle.DEFEND_FACTOR) * 100), 30, "the rules' Defend cut")
+	# Hemmed in by its own troops, the stack can neither move nor reach anyone.
+	var walls := []
+	for n in Hex.neighbors(a["pos"]):
+		walls.append(n)
+	for n in walls:
+		bs.battle.obstacles[n] = true
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Defend to take 30% less damage until its next turn.",
+		"prompt with no wait and no move")
+	bs.battle.waited_this_round.clear()
+	eq(bs._turn_prompt(a), "Your turn: 2 Hillrunners. No enemy in reach. Wait to act later this round, or defend to take 30% less damage until its next turn.",
+		"prompt with a wait and no move")
+	_close(bs)
+
+## A spell leaves the same stack to act. The prompt says so, and the board
+## stays open for its order.
+func test_turn_prompt_after_a_spell_says_the_troops_can_act() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	bs._command({"t": "spell", "spell": "glimmer", "target": 1})
+	_finish(bs)
+	check(bs._can_act(), "the player still decides")
+	check(bs._info.text.begins_with("Your turn: 2 Hillrunners. Your troops can still act. No enemy in reach."), "prompt after a spell: " + bs._info.text)
+	bs._command({"t": "wait"})
+	_finish(bs)
+	check(not bs._info.text.contains("can still act"), "the next decision has the plain prompt: " + bs._info.text)
+	_close(bs)
+
+## A tap on an enemy out of reach gives the reason first, then the numbers.
+func test_out_of_reach_tap_gives_the_reason_first() -> void:
+	var bs := _screen(_data([{"type": "hillrunner", "count": 2}], [{"type": "fog_wisp", "count": 6}]))
+	_tap(bs, bs._px(bs.battle.stack_by_id(1)["pos"]))
+	check(bs._info.text.begins_with("Out of reach this turn. 6 Fog Wisps: attack 3"), "hint for an enemy out of reach: " + bs._info.text)
+	eq(bs.sel_kind, "", "nothing is selected")
+	eq(bs.battle.commands.size(), 0, "no order")
+	_close(bs)
+
+## The longest turn prompts and the out-of-reach hint stay within two lines on
+## a 1280×720 screen, so the bottom bar keeps its band.
+func test_long_turn_prompts_fit_a_1280_screen() -> void:
+	var data := _data([{"type": "moth_swarm", "count": 20}, {"type": "quay_guard", "count": 114}], [{"type": "fog_wisp", "count": 6}])
+	var bs := _screen_sized(data, Vector2(1280, 720))
+	var texts := [
+		"Your turn: 114 Quay Guards. Your troops can still act. No enemy in reach. Tap a glowing hex to move, or defend to take 30% less damage until its next turn.",
+		"Your turn: 20 Lantern Moths. Your troops can still act. No enemy in reach. Wait to act later this round, or tap a glowing hex to move.",
+		"Out of reach this turn. " + bs._describe(bs.battle.stack_by_id(2)),
+		"Out of reach this turn. " + bs._describe(bs.battle.stack_by_id(1)),
+	]
+	for t in texts:
+		bs._info.text = t
+		var bar := _settled_bar(bs)
+		check(bar.size.y <= 66.0 and bs._info.get_line_count() <= 2, "%d px, %d lines: %s" % [bar.size.y, bs._info.get_line_count(), t])
+	_close_sized(bs)
+
 ## Choosing Starfall in the spellbook casts nothing. It shows the mana cost
 ## and the exact losses over every enemy stack, and a tap on an enemy casts.
 func test_starfall_forecasts_before_it_commits() -> void:

@@ -1082,7 +1082,8 @@ func _tap_enemy(enemy: Dictionary, pos: Vector2, act: Dictionary) -> void:
 		return
 	var from := _attack_cell(enemy, pos, act)
 	if from.x < 0:
-		_info.text = _describe(enemy) + "  Out of reach."
+		# The reason comes before the stack's numbers, where a quick read finds it.
+		_info.text = "Out of reach this turn. " + _describe(enemy)
 		_clear_selection()
 		return
 	if sel_kind == "attack" and sel_target == enemy["id"] and sel_cell == from:
@@ -1388,8 +1389,33 @@ func _refresh_hud() -> void:
 		# After a cast the player can still read the book and plan next round.
 		_btn_spell.disabled = battle.hero["spells"].is_empty()
 		if sel_kind == "" and spell_mode == "":
-			var hint := "Shoot an enemy, or move." if battle.can_shoot(a) else "Tap an enemy to attack, or a glowing hex to move."
-			_info.text = "Your turn: %s. %s" % [_name(a), hint]
+			_info.text = _turn_prompt(a)
+
+## The hint at the start of a player decision. It offers an attack only when
+## the acting stack can reach or shoot an enemy this turn. Otherwise it offers
+## Wait and a move, or Defend when one of those is not possible.
+func _turn_prompt(a: Dictionary) -> String:
+	var txt := "Your turn: %s." % _name(a)
+	# A cast leaves the same stack to act, with nothing recorded after the spell.
+	if not battle.events.is_empty() and battle.events.back()["t"] == "spell":
+		txt += " Your troops can still act."
+	var reach := battle.reach(a)
+	if battle.can_shoot(a):
+		return txt + " Shoot an enemy, or move."
+	for e in battle.enemies_of(a):
+		if _attackable(e, a, reach):
+			return txt + " Tap an enemy to attack, or a glowing hex to move."
+	var can_wait: bool = not battle.waited_this_round.has(a["id"])
+	var can_move := reach.size() > 1
+	var defend := "Defend to take %d%% less damage until its next turn" % roundi((1.0 - Battle.DEFEND_FACTOR) * 100)
+	txt += " No enemy in reach."
+	if can_wait and can_move:
+		return txt + " Wait to act later this round, or tap a glowing hex to move."
+	if can_wait:
+		return txt + " Wait to act later this round, or %s." % defend.to_lower()
+	if can_move:
+		return txt + " Tap a glowing hex to move, or %s." % defend.to_lower()
+	return txt + " %s." % defend
 
 # --- Drawing -------------------------------------------------------------
 

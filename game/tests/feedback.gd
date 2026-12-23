@@ -205,7 +205,7 @@ func _journey() -> void:
 	_check(town["built"].has("study") and game.state["gold"] == 760, "Lamp Study at dawn")
 	_log("Thea learned Mend and Lantern Ward. 760 gold.")
 	await _press("Town", 1.15)
-	await _press("1000", 1.7)
+	await _press("More reserve", 1.7)
 	await _press("Auto-hire: Off", 2.7)
 	await _press("Back to the map", 0.9)
 	await _end_day()

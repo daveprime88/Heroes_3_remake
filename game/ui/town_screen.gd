@@ -32,9 +32,14 @@ const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "
 const KEEP_NAMES := {"none": "None", "quarter": "A quarter", "half": "Half"}
 const TOP_BAR := 76.0
 const MARGIN := 16.0
-# After a build the list opens at its top, so the next Build button can sit
-# where the last one was. A second tap this soon is part of the first.
+# A tap this soon after a build or a look opens is part of the tap before it.
 const BUILD_REPEAT_MS := 600
+## A purchase takes two taps. The first arms its button, and the button then
+## disarms by itself after ARM_MS.
+const ARM_MS := 4000
+## A second tap this soon after the arming tap is the same tap bouncing, so
+## the button stays armed and buys nothing.
+const ARM_BOUNCE_MS := 400
 
 var at_town := false
 var at_post := false
@@ -59,6 +64,9 @@ var _cards_width := 0.0
 ## Troops from the last manual hire, shown on the troops page until they
 ## are sent or the page changes.
 var _last_hire := {}
+## The last send to the hero, until the page changes or the troops change:
+## {moved: {type: count}, before: the army before the send}.
+var _last_sent := {}
 # What Android Back does on the open question, besides closing it.
 var _dialog_back := Callable()
 var _built_at := -BUILD_REPEAT_MS
@@ -67,6 +75,14 @@ var _taps: Array = []
 ## The troop kind and count in the open quantity picker.
 var picker_type := ""
 var picker_count := 0
+## The purchase button that waits for its second tap, or null.
+var _armed: Button = null
+var _armed_text := ""
+var _armed_at := 0
+# The order of the building cards while the Buildings page stays open. A
+# build keeps every card in its place, so the built card shows that it is
+# built where the player tapped it.
+var _building_rows: Array = []
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -118,6 +134,9 @@ func _ready() -> void:
 func handle_back() -> bool:
 	if _dialog != null:
 		_dismiss()
+		return true
+	if _armed != null:
+		_disarm()
 		return true
 	if page != "steward":
 		show_page("steward")
@@ -236,6 +255,8 @@ func _place_pin() -> void:
 func show_page(key: String) -> void:
 	page = key
 	_last_hire = {}
+	_last_sent = {}
+	_building_rows = []
 	_refresh()
 	if key != "buildings":
 		_set_focus("")
@@ -261,6 +282,7 @@ func _refresh() -> void:
 	_cards = {}
 	_scroll = null
 	_taps = []
+	_armed = null
 	if page == "steward":
 		_fill_steward(_content, town)
 	else:
@@ -269,6 +291,7 @@ func _refresh() -> void:
 		# A finger that shakes a little during a tap does not scroll the list.
 		_scroll.scroll_deadzone = 12
 		_scroll.scroll_started.connect(func():
+			_disarm()
 			for t in _taps:
 				t.cancel())
 		_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -966,9 +989,30 @@ func _card_width() -> float:
 ## The building the plan suggests comes first, as a wide card that glows.
 ## The other buildings follow in groups. Two cards share a row, and a group
 ## with an odd number of cards ends with a wide card, so no row has a gap.
-## Built buildings are small cards, three to a row.
+## Built buildings are small cards, three to a row. While the page stays
+## open, the cards keep the order they had when it opened, so a build leaves
+## every card where it was.
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 	_cards_width = _card_width()
+	if _building_rows.is_empty():
+		_building_rows = _building_order(town)
+	for row in _building_rows:
+		match row[0]:
+			"next": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
+			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
+			"caption": v.add_child(_caption(row[1]))
+			"built": _fill_built(v, row[1])
+			"wide": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
+			"pairs":
+				var grid := _grid(2)
+				for k in row[1]:
+					_add_card(grid, k, _building_card(k, town))
+				v.add_child(grid)
+
+## The rows of the Buildings page, in order: ["next", key], ["hint"],
+## ["caption", text], ["pairs", keys], ["wide", key] and ["built", keys].
+func _building_order(town: Dictionary) -> Array:
+	var rows := []
 	var plan: Dictionary = Town.PLANS[town["plan"]]
 	var nb := Town.next_building(town)
 	var groups := {"ready": [], "waiting": [], "story": [], "built": []}
@@ -985,8 +1029,8 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 		else:
 			groups["waiting"].append(k)
 	if not nb.is_empty():
-		_add_card(v, nb["key"], _wide_card(nb["key"], town, true))
-	v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
+		rows.append(["next", nb["key"]])
+	rows.append(["hint"])
 	var titles := {"ready": "Also ready to build", "waiting": "Needs another building first", "story": "Restored by the story", "built": "Built"}
 	if nb.is_empty():
 		titles["ready"] = "Ready to build"
@@ -996,18 +1040,16 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 		if keys.is_empty():
 			continue
 		keys.sort_custom(func(a, b): return order.find(a) < order.find(b))
-		v.add_child(_caption(titles[g]))
+		rows.append(["caption", titles[g]])
 		if g == "built":
-			_fill_built(v, keys)
+			rows.append(["built", keys])
 			continue
 		var pairs := keys.size() - keys.size() % 2
 		if pairs > 0:
-			var grid := _grid(2)
-			for k in keys.slice(0, pairs):
-				_add_card(grid, k, _building_card(k, town))
-			v.add_child(grid)
+			rows.append(["pairs", keys.slice(0, pairs)])
 		if pairs < keys.size():
-			_add_card(v, keys[-1], _wide_card(keys[-1], town, false))
+			rows.append(["wide", keys[-1]])
+	return rows
 
 func _grid(columns: int) -> GridContainer:
 	var grid := GridContainer.new()
@@ -1036,10 +1078,13 @@ func _next_tag(town: Dictionary) -> String:
 func _building_card(key: String, town: Dictionary) -> PanelContainer:
 	var w := _card_width()
 	var look := Info.state(town, key, int(Game.state["gold"]))
+	# After a build the cards keep their places, so the plan's new next
+	# building can be a card in a group. It glows there.
+	var is_next: bool = Town.next_building(town).get("key", "") == key
 	var col := UI.vbox(6)
-	col.add_child(_card_picture(key, look, w - 20.0, false))
-	_card_text(col, key, town, look, false)
-	return _card_panel(key, col, w, false)
+	col.add_child(_card_picture(key, look, w - 20.0, is_next))
+	_card_text(col, key, town, look, is_next)
+	return _card_panel(key, col, w, is_next)
 
 ## A card as wide as the list: the picture on the left, the words and the
 ## Build button on the right. `is_next` marks the plan's next building.
@@ -1135,9 +1180,17 @@ func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String,
 				col.add_child(_needs_chip(r))
 		"story":
 			col.add_child(_text("No gold needed.", 16, UI.BLUE, 100))
+		"built":
+			# A building built while the page is open keeps its card, which
+			# now says so where its Build button was.
+			var done := _icon_fact("done", "Built", UI.GREEN)
+			done.name = "JustBuilt"
+			done.custom_minimum_size.y = UI.TOUCH
+			col.add_child(done)
 		"ready", "short":
 			var cost := int(b["cost"])
-			var btn := _build_button(cost, func(): request_build(key))
+			var btn := _spend_button("Build · %d" % cost, cost, func(): request_build(key),
+				func(): return Forecast.reserve_used(Game.state, cost) > 0)
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = look == "short"
 			col.add_child(btn)
@@ -1152,6 +1205,95 @@ func _build_button(cost: int, cb: Callable, min_w := 0) -> Button:
 	btn.icon = TownIcon.coin_texture(24)
 	btn.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	return btn
+
+## A button that spends gold, with a coin after the price. It takes two
+## taps, as Quick combat and End day do: the first arms it, and it turns
+## gold and reads "Tap again" with the price. The second tap buys. A tap
+## elsewhere, a scroll, Android Back, a new page or ARM_MS disarm it. When
+## `asks` returns true, the purchase uses the reserve: the first tap then
+## opens the reserve question, and the question is the second step. A tap
+## while `soon` returns true does nothing.
+func _spend_button(text: String, cost: int, buy: Callable, asks: Callable, soon := Callable()) -> Button:
+	var b := UI.button(text, func(): pass)
+	b.icon = TownIcon.coin_texture(24)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.set_meta("cost", cost)
+	b.pressed.connect(func():
+		if soon.is_valid() and soon.call():
+			return
+		_spend_tap(b, buy, asks))
+	return b
+
+func _spend_tap(b: Button, buy: Callable, asks: Callable) -> void:
+	if armed() == b:
+		if Time.get_ticks_msec() - _armed_at < ARM_BOUNCE_MS:
+			return
+		_disarm()
+		buy.call()
+	elif asks.call():
+		_disarm()
+		buy.call()
+	else:
+		_arm(b)
+
+## The purchase button that waits for its second tap, or null.
+func armed() -> Button:
+	return _armed if is_instance_valid(_armed) else null
+
+const _ARM_BOXES := ["normal", "hover", "pressed", "hover_pressed", "focus"]
+const _ARM_COLORS := ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]
+var _armed_min_w := 0.0
+
+func _arm(b: Button) -> void:
+	_disarm()
+	_armed = b
+	_armed_text = b.text
+	_armed_at = Time.get_ticks_msec()
+	# The button keeps its width, so the second tap lands where the first did.
+	_armed_min_w = b.custom_minimum_size.x
+	b.custom_minimum_size.x = maxf(_armed_min_w, b.size.x)
+	b.text = "Tap again · %d" % int(b.get_meta("cost", 0))
+	var box := UI.theme().get_stylebox("pressed", "Button").duplicate() as StyleBoxFlat
+	box.border_color = UI.GOLD
+	box.set_border_width_all(3)
+	for s in _ARM_BOXES:
+		b.add_theme_stylebox_override(s, box)
+	for c in _ARM_COLORS:
+		b.add_theme_color_override(c, UI.GOLD)
+	if is_inside_tree():
+		get_tree().create_timer(ARM_MS / 1000.0).timeout.connect(_disarm_if.bind(_armed_at))
+
+func _disarm_if(at: int) -> void:
+	if armed() != null and _armed_at == at:
+		_disarm()
+
+## Puts the armed button back as it was.
+func _disarm() -> void:
+	var b := armed()
+	_armed = null
+	if b == null:
+		return
+	b.text = _armed_text
+	b.custom_minimum_size.x = _armed_min_w
+	for s in _ARM_BOXES:
+		b.remove_theme_stylebox_override(s)
+	for c in _ARM_COLORS:
+		b.remove_theme_color_override(c)
+
+## A press anywhere but on the armed button disarms it.
+func _input(event: InputEvent) -> void:
+	var b := armed()
+	if b == null or not b.is_inside_tree():
+		return
+	var press: bool = (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed
+	if not press:
+		return
+	if event is InputEventMouseButton and event.button_index != MOUSE_BUTTON_LEFT:
+		_disarm()
+		return
+	var local: InputEvent = b.make_input_local(event)
+	if not Rect2(Vector2.ZERO, b.size).has_point(local.position):
+		_disarm()
 
 ## The card's frame. A tap on the card outside its pictures, names and
 ## buttons rings the building in Saltmere and leaves the list where it is.
@@ -1184,13 +1326,18 @@ func _card_box(key: String, focused: bool, is_next := false) -> StyleBoxFlat:
 		box.set_border_width_all(3)
 	return box
 
-## The benefit row. A creature in it shows its strengths when tapped. `back`
-## runs when the player leaves the creature's look.
+## The benefit row. A creature in it shows its strengths when tapped, and a
+## spell opens the spellbook at that spell. `back` runs when the player
+## leaves the creature's look or the spellbook.
 func _benefit(key: String, big := false, back := Callable()) -> Control:
 	var row := Info.benefit_row(key, big)
 	var unit := row.get_node_or_null("Unit")
 	if unit != null:
 		unit.tapped.connect(func(t): open_unit(t, -1, back))
+	for cell in row.get_children():
+		if cell.has_meta("spell"):
+			var sp: String = cell.get_meta("spell")
+			_tappable(cell, func(): _open_spellbook(sp, back))
 	return row
 
 ## "Needs" with the picture and the name of the building it waits for. The
@@ -1365,18 +1512,48 @@ func request_build(key: String, back := Callable()) -> void:
 			Town.BUILDINGS[key]["name"], cost, gold, int(Game.state["town"]["reserve"]), used, gold - cost],
 		"Build anyway", func(): _build(key), back)
 
-## Builds and rings the new building in the painting. The list opens at its
-## top, where the buildings still to build come first, so their Build buttons
-## are in view.
+## Builds and rings the new building in the painting. The list stays where
+## it was, and the building's card says Built in its place.
 func _build(key: String) -> void:
 	if Town.build(Game.state, key, false):
 		_built_at = Time.get_ticks_msec()
 		Sound.sfx("build")
 		Game.save()
 		Game.changed.emit()
-	_refresh()
+	_refresh_in_place(func(): return _cards.get(key))
 	# Only the buildings page has a card that explains the ring.
 	_set_focus(key if page == "buildings" else "")
+
+## Builds the open page again and keeps the list where it was. When `find`
+## returns a control, before and after, that control keeps its place on the
+## screen, so the card the player just used stays under the finger.
+func _refresh_in_place(find := Callable()) -> void:
+	var at := _scroll.scroll_vertical if _scroll != null else 0
+	var y0 := NAN
+	if find.is_valid():
+		var c = find.call()
+		if is_instance_valid(c) and c is Control and c.is_inside_tree():
+			y0 = c.global_position.y
+	_refresh()
+	if _scroll == null or not is_inside_tree():
+		return
+	var sc := _scroll
+	for i in range(3):
+		_sort_now(_panel)
+	_place_scroll(sc, at, y0, find)
+	# Wrapped labels settle their height a frame later.
+	for i in range(2):
+		await get_tree().process_frame
+	if is_instance_valid(sc) and sc == _scroll:
+		_place_scroll(sc, at, y0, find)
+
+func _place_scroll(sc: ScrollContainer, at: int, y0: float, find: Callable) -> void:
+	if not is_nan(y0):
+		var c = find.call()
+		if is_instance_valid(c) and c is Control and sc.is_ancestor_of(c):
+			sc.scroll_vertical += roundi(c.global_position.y - y0)
+			return
+	sc.scroll_vertical = at
 
 # --- Troops --------------------------------------------------------------
 
@@ -1414,7 +1591,8 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	# troops wait but there is nothing to hire. With nothing to do on either
 	# card, the recruits lead.
 	var lead := "hire" if can_hire else ""
-	if send_ready or not _last_hire.is_empty() or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
+	if send_ready or not _last_hire.is_empty() or not _last_sent.is_empty() \
+			or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
 		lead = "send"
 	var send := _troops_send_card(town, moved, can_send, lead == "send" and send_ready)
 	var hire: PanelContainer = _troops_hire_card(safe, all, lead == "hire") if can_hire else null
@@ -1517,6 +1695,10 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 			col.add_child(b)
 			if look == "short":
 				col.add_child(_missing_gold(int(info["cost"]) - int(st["gold"])))
+	if _last_hire.has(t):
+		var hired := _icon_fact("house", "%d hired, in Saltmere" % int(_last_hire[t]), UI.GREEN)
+		hired.name = "Hired"
+		col.add_child(hired)
 	var card := _troops_card_panel(col, w, false)
 	card.set_meta("troop", t)
 	if dw != "":
@@ -1661,7 +1843,8 @@ func _troops_hire_row(counts: Dictionary, what: String, cost: int, reserve: bool
 		var badge := _troops_reserve_badge()
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(badge)
-	var b := _troops_button("%s · %d" % [what, cost], cb)
+	var b := _spend_button("%s · %d" % [what, cost], cost, cb,
+		func(): return Forecast.reserve_used(Game.state, cost) > 0, _troops_soon)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_END
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.custom_minimum_size.x = 170
@@ -1727,13 +1910,18 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var preview := _send_preview()
 	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, preview["stays"])
 	var army: Array = preview["army"]
+	var before: Array = Game.state["army"]
+	if not _last_sent.is_empty():
+		# Just sent: the army as it is now, with the troops that joined.
+		army = Game.state["army"]
+		before = _last_sent["before"]
 	here.custom_minimum_size.x = _troops_split(waiting.size(), army.size(), here.get_combined_minimum_size().x)
 	rows.add_child(here)
 	var arrow := TownIcon.new("send", 30)
 	arrow.name = "Arrow"
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rows.add_child(arrow)
-	var there := _troops_army_row(army)
+	var there := _troops_army_row(before, army)
 	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(there)
 	col.add_child(rows)
@@ -1745,7 +1933,10 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	act.add_child(_troops_auto_switch())
 	col.add_child(act)
 	var note := troops_note(town, moved, can_send)
-	var line := _text(note, 16, UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK, 100)
+	var tone := UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK
+	if not _last_sent.is_empty():
+		tone = UI.GREEN
+	var line := _text(note, 16, tone, 100)
 	line.name = "Note"
 	col.add_child(line)
 	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
@@ -1791,11 +1982,12 @@ func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges
 	return box
 
 ## The hero's army as pictures with counts, in the order of its groups. Each
-## group that the troops would join carries a green note with the number it
-## gains, and a group that the troops would start is a new picture at the
-## end. `after` is the army after a send, from the rules, so the notes mark
-## the groups that really gain troops.
-func _troops_army_row(after: Array) -> Control:
+## group that gains troops from `before` to `after` carries a green note with
+## the number. Before a send, `before` is the army now and `after` comes from
+## the rules, so a group that the troops would start is a new picture at the
+## end. Just after a send, `before` is the army before it and `after` the
+## army now, as the map's "Joined the army" card shows it.
+func _troops_army_row(before: Array, after: Array) -> Control:
 	var box := UI.vbox(4)
 	box.add_child(_caption("With %s" % Game.state["hero"]["name"]))
 	var flow := HFlowContainer.new()
@@ -1806,7 +1998,8 @@ func _troops_army_row(after: Array) -> Control:
 	for i in range(maxi(now.size(), after.size())):
 		var t: String = (now[i] if i < now.size() else after[i])["type"]
 		var n := int(now[i]["count"]) if i < now.size() else 0
-		var gain := (int(after[i]["count"]) if i < after.size() else n) - n
+		var was := int(before[i]["count"]) if i < before.size() else 0
+		var gain := (int(after[i]["count"]) if i < after.size() else was) - was
 		var tile := UnitTile.new(t, n, SEND_TILE)
 		if n == 0:
 			tile.band_text = "new"
@@ -1854,6 +2047,7 @@ func _troops_auto_switch() -> Button:
 ## next tap on the same spot lands on the same switch.
 func _troops_change(key: String, value) -> void:
 	var at := _scroll.scroll_vertical if _scroll != null else 0
+	_last_sent = {}
 	Game.state["town"][key] = value
 	Game.save()
 	Game.changed.emit()
@@ -1868,10 +2062,12 @@ func _troops_change(key: String, value) -> void:
 ## The one line under the send card. It names why troops cannot leave, or who
 ## was just hired, or else what Auto-send does.
 func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
+	if not _last_sent.is_empty():
+		return joined_text(_last_sent["moved"])
 	var waiting := _troops_present(town["garrison"])
 	var spare := Town.reinforcements(town)
 	if not waiting.is_empty() and not can_send:
-		return "Send them at Saltmere or a signal post."
+		return away_text(town.get("auto_send", false))
 	if moved.size() < spare.size():
 		return "The army has 7 groups. New kinds stay here."
 	if not waiting.is_empty() and moved.is_empty():
@@ -1881,6 +2077,29 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 			return "Auto-send takes them as you pass Saltmere or a signal post."
 		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
 	return auto_send_text(town.get("auto_send", false))
+
+## The green line after a send. It names up to two kinds, in the order of the
+## army's pictures above it. More kinds get a head count, so the line stays
+## on one line, and the pictures carry each kind's "+N".
+func joined_text(moved: Dictionary) -> String:
+	if moved.size() > 2:
+		return "Joined the army: %d troops." % _troops_total(moved)
+	var ordered := {}
+	for g in Game.state["army"]:
+		if moved.has(g["type"]):
+			ordered[g["type"]] = moved[g["type"]]
+	for t in moved:
+		if not ordered.has(t):
+			ordered[t] = moved[t]
+	return "Joined the army: %s." % _troop_list(ordered)
+
+## The two lines under the send card when the hero is away: where she must
+## stand to send the troops, and that they wait. With Auto-send off, the
+## second line says that Auto-send can take them on the way.
+static func away_text(auto_send: bool) -> String:
+	var who: String = Game.state["hero"]["name"]
+	return "%s must stand at Saltmere's gate or a signal post.\n%s" % [who,
+		"They wait here. Auto-send takes them on the way." if auto_send else "They wait here. Auto-send can take them on the way."]
 
 static func _cap_first(s: String) -> String:
 	return s.substr(0, 1).to_upper() + s.substr(1)
@@ -1980,7 +2199,10 @@ func open_unit(t: String, count := -1, back := Callable()) -> void:
 	who.add_child(UI.label(Creatures.group_text(t, count) if count > 0 else String(info["name"]), 28, UI.GOLD))
 	if int(info["cost"]) > 0:
 		who.add_child(_icon_fact("coin", "%d gold each" % int(info["cost"]), UI.GOLD))
-	who.add_child(_text(info["blurb"], 18, UI.INK, 200))
+	# A blurb names a creature's traits in short, so it shows only when no
+	# trait line says the same, as on the hero sheet.
+	if info["traits"].is_empty():
+		who.add_child(_text(info["blurb"], 18, UI.INK, 200))
 	for tr in info["traits"]:
 		if HeroSheet.TRAITS.has(tr):
 			who.add_child(_text(HeroSheet.TRAITS[tr], 17, UI.BLUE, 200))
@@ -2015,27 +2237,46 @@ func _hire(respect_reserve: bool) -> void:
 	_after_hire(got)
 
 ## Saves after a manual hire and keeps the hired troops in the garrison. The
-## send card then comes first, with the hired troops marked in Saltmere.
-func _after_hire(got: Dictionary) -> void:
+## send card then comes first, with the hired troops marked in Saltmere, and
+## each hired kind's card says how many were hired. The list stays where it
+## was. After a hire of one kind, that kind's card stays under the finger.
+func _after_hire(got: Dictionary, kind := "") -> void:
 	if not got.is_empty():
 		Sound.sfx("build")
 		_last_hire = got
+		_last_sent = {}
 		_troops_at = Time.get_ticks_msec()
 	Game.save()
 	Game.changed.emit()
-	_refresh()
+	_refresh_in_place(func(): return _troop_card_node(kind) if kind != "" else null)
 
+## The card of troop kind `t` on the Troops page, or null.
+func _troop_card_node(t: String) -> Control:
+	if _scroll == null:
+		return null
+	var grid := _scroll.find_child("Recruits", true, false)
+	if grid == null:
+		return null
+	for c in grid.get_children():
+		if c.get_meta("troop", "") == t:
+			return c
+	return null
+
+## Sends the troops to the hero. The send card stays where it was and shows
+## the army with the troops that joined, and one green line names them.
 func call_troops() -> void:
 	if not (at_town or at_post):
 		return
+	var before: Array = Game.state["army"].duplicate(true)
 	var moved := Town.call_reinforcements(Game.state)
 	if not moved.is_empty():
 		Sound.sfx("pickup")
 		_troops_at = Time.get_ticks_msec()
+		_last_sent = {"moved": moved, "before": before}
 	_last_hire = {}
 	Game.save()
 	Game.changed.emit()
-	_refresh()
+	_refresh_in_place(func(): return _scroll.find_child("SendCard", true, false) if _scroll != null else null)
 
 # --- Quantity picker -----------------------------------------------------
 
@@ -2153,7 +2394,7 @@ func request_hire_some(t: String, count: int) -> void:
 			_show_picker())
 
 func _hire_some(t: String, count: int, respect_reserve: bool) -> void:
-	_after_hire({t: count} if Town.hire(Game.state, t, count, respect_reserve) else {})
+	_after_hire({t: count} if Town.hire(Game.state, t, count, respect_reserve) else {}, t)
 
 # --- Hero ----------------------------------------------------------------
 
@@ -2425,11 +2666,13 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	return card
 
 ## The spellbook as a guide. `at` names a spell to show first: its card is
-## lit, and its picture plays unless motion is reduced.
-func _open_spellbook(at := "") -> void:
+## lit, and its picture plays unless motion is reduced. Close and Android
+## Back close it and then run `back`, if given.
+func _open_spellbook(at := "", back := Callable()) -> void:
 	_close_dialog()
 	var book := Spellbook.new()
-	_dialog = book.guide(_close_dialog)
+	_dialog = book.guide(_dismiss)
+	_dialog_back = back
 	add_child(_dialog)
 	if book.cards.has(at):
 		var card: Button = book.cards[at]

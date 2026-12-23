@@ -14,7 +14,7 @@ const HINT := "Tap a picture to look closer."
 ## The hint line when a swap gains something and loses nothing. It names the
 ## card by the tag that its picture carries.
 const FREE_TAG := "Free gain"
-const FREE_HINT := "Swap the %s card to gain more and lose nothing." % FREE_TAG
+const FREE_HINT := "Swap the %s card to get more and lose nothing." % FREE_TAG
 
 ## Each hero strength: the stat in `Progression.stats()`, the icon, the word
 ## under the number and what one point does, for the closer look.
@@ -217,9 +217,10 @@ static func words(text: String, px: int, color: Color, min_w := 100) -> Label:
 	l.custom_minimum_size.x = min_w
 	return l
 
-## Before the first level-up: one quiet card with the two kinds of choice,
+## Before the first level-up: one quiet line with the two kinds of choice,
 ## an army upgrade or magic. The hero card above it shows the experience
-## still needed.
+## still needed. It takes no tap, so it has no frame and does not look like
+## a card to tap.
 static func first_pick_card(_state: Dictionary, w: float) -> PanelContainer:
 	var row := UI.hbox(12)
 	for k in ["attack", "power"]:
@@ -237,6 +238,12 @@ static func first_pick_card(_state: Dictionary, w: float) -> PanelContainer:
 	col.add_child(words("An army upgrade or magic.", 16, UI.DIM, 120))
 	row.add_child(col)
 	var card := card_panel(row, w)
+	var flat := StyleBoxEmpty.new()
+	flat.content_margin_left = 10
+	flat.content_margin_right = 10
+	flat.content_margin_top = 4
+	flat.content_margin_bottom = 4
+	card.add_theme_stylebox_override("panel", flat)
 	card.name = "FirstPick"
 	return card
 

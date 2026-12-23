@@ -123,12 +123,13 @@ func test_declining_the_reserve_question_spends_nothing() -> void:
 	eq(int(game.state["gold"]), 1200, "gold kept")
 	_close()
 
-## With gold to spare above the reserve, Build acts at once with no question.
+## With gold to spare above the reserve, Build asks no question. Its first
+## tap arms it, and the second tap builds.
 func test_build_above_the_reserve_needs_no_question() -> void:
 	_fresh(3000)
 	var ts := _screen()
 	ts.show_page("buildings")
-	_button(ts, "Build · 1000").pressed.emit()
+	await _two_taps(_button(ts, "Build · 1000"))
 	check(ts._dialog == null, "no question")
 	check(game.state["town"]["built"].has("inn") or game.state["town"]["built"].has("study"), "a 1000-gold building was built")
 	eq(int(game.state["gold"]), 2000, "gold after building")
@@ -415,6 +416,7 @@ func test_hero_page_offers_a_swap_that_loses_nothing_when_a_building_teaches_a_c
 	check(hint.ends_with(".") and hint.count(".") == 1 and not hint.contains(":"), "the hint is one plain sentence: " + hint)
 	check(hint.split(" ").size() <= 11, "the hint is short: " + hint)
 	check(hint.contains("the Free gain card"), "the hint names the card by its tag: " + hint)
+	eq(hint, "Swap the Free gain card to get more and lose nothing.", "the hint does not say gain twice")
 	check(text.contains("Also from the Lamp Study."), "the chosen card names the building")
 	var card: Control = ts._scroll.find_child("Pick_0", true, false)
 	eq(card.find_child("PickPicture", true, false).tag, "Free gain", "the picture carries the Free gain tag")
@@ -860,6 +862,13 @@ func test_hero_book_previews_every_spell_without_an_order() -> void:
 		await game.get_tree().process_frame
 	sound.reduced_motion = reduced
 	_close()
+
+## Taps a purchase button twice, as the player does: the first tap arms it,
+## and the second tap, after a pause, buys.
+func _two_taps(b: Button) -> void:
+	b.pressed.emit()
+	await _wait_ms(TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"] + 50)
+	b.pressed.emit()
 
 ## Waits `ms` of wall-clock time. A scene tree timer can run ahead of the
 ## clock in the first frames after loading.
@@ -1550,7 +1559,7 @@ func test_the_first_card_is_the_likely_action() -> void:
 	for tile in _tiles(first):
 		tiles.append([tile.type_key, tile.count])
 	eq(tiles, [["quay_guard", 8]], "the hire card shows who it hires")
-	_exact(first, "Hire all 8 · 480").pressed.emit()
+	await _two_taps(_exact(first, "Hire all 8 · 480"))
 	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "the guards wait in the garrison")
 	eq(int(game.state["gold"]), 1020, "gold after the hire")
 	first = _first_in_list(ts)
@@ -1569,12 +1578,14 @@ func test_the_first_card_is_the_likely_action() -> void:
 	check(not send.disabled, "the Send button is ready after the wait")
 	send.pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army + 8, "eight join the hero")
-	check(_first_in_list(ts) is Label, "nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	eq(_first_in_list(ts).name, "SendCard", "just after the send, the send card stays first and says who joined")
 	var after: Control = ts._scroll.find_child("SendCard", true, false)
 	check(after != null, "the send card stays on the page")
 	if after != null:
 		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
 	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
+	ts.show_page("troops")
+	check(_first_in_list(ts) is Label, "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
 	_close()
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
@@ -1598,7 +1609,7 @@ func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	check(ts._dialog != null and _all_text(ts._dialog).contains("uses 280 gold of the reserve"), "the reserve question")
 	_exact(ts._dialog, "Keep my reserve").pressed.emit()
 	eq(int(game.state["gold"]), 700, "nothing spent after no")
-	_exact(keep, "Hire 3 · 180").pressed.emit()
+	await _two_taps(_exact(keep, "Hire 3 · 180"))
 	check(ts._dialog == null, "no question above the reserve")
 	eq(int(game.state["gold"]), 520, "gold after the hire")
 	eq(game.state["town"]["garrison"], {"quay_guard": 3}, "three hired")
@@ -1613,7 +1624,7 @@ func test_the_send_card_says_why_nobody_leaves() -> void:
 	var ts := _screen(false)
 	ts.show_page("troops")
 	var card: Control = ts._scroll.find_child("SendCard", true, false)
-	check(_all_text(card).contains("Send them at Saltmere or a signal post."), _all_text(card))
+	check(_all_text(card).contains("must stand at Saltmere's gate or a signal post."), _all_text(card))
 	check(_exact(card, "Send troops to the hero").disabled, "away: the Send button is off")
 	_close()
 	ts = _screen(true)
@@ -1688,8 +1699,7 @@ func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 		ts.show_page("troops")
 		for i in range(4):
 			await game.get_tree().process_frame
-		var hire := _exact(ts, "Hire all 8 · 480")
-		hire.pressed.emit()
+		await _two_taps(_exact(ts, "Hire all 8 · 480"))
 		for i in range(3):
 			await game.get_tree().process_frame
 		var army := _tiles(ts._scroll.find_child("Army", true, false))
@@ -1719,9 +1729,10 @@ func _build_button_in_view(ts: Control) -> Button:
 			return b
 	return null
 
-## After a manual build, the Build buttons of the other affordable buildings
-## stay in view. A second tap at once, as in a double tap, builds nothing.
-func test_build_leaves_other_build_buttons_in_view() -> void:
+## After a manual build, the list stays where it was and the built card
+## says Built where its Build button was. A third tap at once on the same
+## spot, as at the end of a quick double tap, builds nothing and arms nothing.
+func test_a_tap_at_once_after_a_build_does_nothing() -> void:
 	for w in [1600, 1280]:
 		_fresh(6000)
 		var ts := _screen(true, false, w, 720)
@@ -1733,17 +1744,19 @@ func test_build_leaves_other_build_buttons_in_view() -> void:
 		if b == null:
 			_close()
 			continue
-		b.pressed.emit()
+		var spot := b.get_global_rect().get_center()
+		await _two_taps(b)
 		var built: int = game.state["town"]["built"].size()
 		var gold := int(game.state["gold"])
 		for i in range(6):
 			await game.get_tree().process_frame
-		var next := _build_button_in_view(ts)
-		check(next != null, "%d: a Build button is in view after the build" % w)
-		if next != null:
-			next.pressed.emit()
-			eq(game.state["town"]["built"].size(), built, "%d: buildings after a second tap at once" % w)
-			eq(int(game.state["gold"]), gold, "%d: gold after a second tap at once" % w)
+		_push(spot, true)
+		_push(spot, false)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(game.state["town"]["built"].size(), built, "%d: buildings after a tap at once on the same spot" % w)
+		eq(int(game.state["gold"]), gold, "%d: gold after a tap at once on the same spot" % w)
+		check(ts.armed() == null, "%d: the tap armed nothing" % w)
 		_close()
 
 ## The morning switches and the reserve keep their place when a switch
@@ -3002,3 +3015,360 @@ func test_the_attack_and_shots_icons_are_bold() -> void:
 		area += p.x * q.y - q.x * p.y
 	check(absf(area) * 0.5 >= 0.06, "the blade covers %.3f of the square" % (absf(area) * 0.5))
 	check(Icon.SHAFT_WIDTH >= 0.11, "the arrow shaft is %.2f of the square" % Icon.SHAFT_WIDTH)
+
+# --- Purchases take two taps (playtest F11) --------------------------------
+
+## Build and Hire all take two taps, as Quick combat and End day do. The
+## first tap arms the button: it reads "Tap again" with the price and spends
+## nothing. A tap elsewhere, a scroll, Android Back, a new page and a few
+## seconds each disarm it. A second tap that comes as fast as a bounce buys
+## nothing. A purchase that uses the reserve asks its question on the first
+## tap instead, so it too takes two taps.
+func test_a_purchase_takes_two_taps_and_disarms() -> void:
+	var bounce: int = TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"]
+	_fresh(3000)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	for i in range(3):
+		await game.get_tree().process_frame
+	var b := _button(ts, "Build · 1000")
+	var built: int = game.state["town"]["built"].size()
+	b.pressed.emit()
+	eq(b.text, "Tap again · 1000", "the first tap arms the button")
+	eq(ts.armed(), b, "the button waits for a second tap")
+	eq(int(game.state["gold"]), 3000, "the first tap spends nothing")
+	b.pressed.emit()
+	eq(int(game.state["gold"]), 3000, "a bounce at once spends nothing")
+	# A press on the painting, away from the button.
+	_push(Vector2(ts.size.x - 40, ts.size.y - 40), true)
+	_push(Vector2(ts.size.x - 40, ts.size.y - 40), false)
+	await game.get_tree().process_frame
+	eq(b.text, "Build · 1000", "a tap elsewhere disarms it")
+	check(ts.armed() == null, "nothing waits after a tap elsewhere")
+	b.pressed.emit()
+	ts._scroll.scroll_started.emit()
+	eq(b.text, "Build · 1000", "a scroll disarms it")
+	b.pressed.emit()
+	check(ts.handle_back(), "Back disarms it first")
+	eq(ts.page, "buildings", "Back leaves the page open")
+	eq(b.text, "Build · 1000", "Back disarmed it")
+	b.pressed.emit()
+	await _wait_ms(TownScreen.get_script_constant_map()["ARM_MS"] + 150)
+	eq(b.text, "Build · 1000", "it disarms by itself after a few seconds")
+	b.pressed.emit()
+	await _wait_ms(bounce + 50)
+	b.pressed.emit()
+	eq(game.state["town"]["built"].size(), built + 1, "the second tap builds")
+	eq(int(game.state["gold"]), 2000, "it builds once")
+	_close()
+	# Hire all arms the same way, and a new page disarms it.
+	_fresh(1500)
+	ts = _screen(true)
+	ts.show_page("troops")
+	var hire := _exact(ts, "Hire all 8 · 480")
+	hire.pressed.emit()
+	eq(hire.text, "Tap again · 480", "Hire all arms")
+	eq(int(game.state["gold"]), 1500, "nothing hired after one tap")
+	ts.show_page("buildings")
+	check(ts.armed() == null, "a new page disarms it")
+	ts.show_page("troops")
+	await _two_taps(_exact(ts, "Hire all 8 · 480"))
+	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "two taps hire")
+	_close()
+	# With the reserve in play, the first tap asks the question.
+	_fresh(1200)
+	ts = _screen(true)
+	ts.show_page("buildings")
+	_button(ts, "Build · 1000").pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("uses 300 gold of the reserve"), "the reserve question is the second step")
+	_exact(ts._dialog, "Build anyway").pressed.emit()
+	eq(int(game.state["gold"]), 200, "the answer builds")
+	_close()
+
+## After a build the list stays where it was. The built card keeps its place
+## and says Built where its Build button was, and the painting rings it.
+func test_a_build_keeps_the_list_and_marks_the_card_built() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(6000)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(4):
+			await game.get_tree().process_frame
+		ts._scroll.scroll_vertical = 260
+		for i in range(3):
+			await game.get_tree().process_frame
+		var b := _build_button_in_view(ts)
+		check(b != null, "%d: a Build button in view" % w)
+		if b == null:
+			_close()
+			continue
+		var key := ""
+		for k in ts._cards:
+			if ts._cards[k].is_ancestor_of(b):
+				key = k
+		var at: float = ts._cards[key].global_position.y
+		var scroll: int = ts._scroll.scroll_vertical
+		check(scroll > 0, "%d: the list is scrolled" % w)
+		await _two_taps(b)
+		check(game.state["town"]["built"].has(key), "%d: %s is built" % [w, key])
+		for i in range(4):
+			await game.get_tree().process_frame
+		var card: Control = ts._cards.get(key)
+		check(card != null, "%d: the card is still on the page" % w)
+		if card != null:
+			check(absf(card.global_position.y - at) <= 2.0, "%d: the card kept its place: %d to %d" % [w, int(at), int(card.global_position.y)])
+			check(card.find_child("JustBuilt", true, false) != null, "%d: the card says Built" % w)
+			check(_all_text(card).contains("Built"), "%d: the word Built: %s" % [w, _all_text(card)])
+			eq(card.find_child("Picture_" + key, true, false).state, "built", "%d: the picture carries the Built ribbon" % w)
+			var view: Rect2 = ts._scroll.get_global_rect()
+			check(view.intersects(card.get_global_rect()), "%d: the card is in view" % w)
+		eq(ts._focus, key, "%d: the painting rings the new building" % w)
+		check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%d: the list fits its panel" % w)
+		ts.show_page("steward")
+		ts.show_page("buildings")
+		check(ts._scroll.find_child("JustBuilt", true, false) == null, "%d: a new visit sorts the built building into Built" % w)
+		_close()
+
+## After a hire of one kind, that kind's card stays where it was and says how
+## many were hired. After Hire all, each hired kind's card says it too.
+func test_a_hire_keeps_the_card_and_says_how_many() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(1500)
+		Town.restore(game.state["town"], "briar")
+		game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 6}
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("troops")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var card := _troop_card_of(ts, "briar_scout")
+		ts._scroll.ensure_control_visible(card)
+		for i in range(3):
+			await game.get_tree().process_frame
+		var at: float = card.global_position.y
+		_hire_button(ts, "briar_scout").pressed.emit()
+		_exact(ts._dialog, "Hire 6 for 540 gold").pressed.emit()
+		for i in range(4):
+			await game.get_tree().process_frame
+		card = _troop_card_of(ts, "briar_scout")
+		check(absf(card.global_position.y - at) <= 2.0, "%d: the card kept its place: %d to %d" % [w, int(at), int(card.global_position.y)])
+		var hired: Control = card.find_child("Hired", true, false)
+		check(hired != null and _all_text(hired) == "6 hired, in Saltmere", "%d: the card says how many: %s" % [w, _all_text(card)])
+		if hired != null:
+			check(card.get_global_rect().encloses(hired.get_global_rect()), "%d: the line fits the card" % w)
+		check(_troop_card_of(ts, "quay_guard").find_child("Hired", true, false) == null, "%d: the other card says nothing" % w)
+		_close()
+
+# --- A send says who joined (playtest F12) ---------------------------------
+
+## After Send troops to the hero, the send card stays where it was. The
+## hero's army shows its new counts, each group that gained carries a green
+## "+N", and one green line names who joined. A new page or a change to Keep
+## in town ends the message.
+func test_a_send_says_who_joined_and_keeps_the_card() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(1500)
+		game.state["town"]["pool"] = {}
+		game.state["town"]["garrison"] = {"quay_guard": 6, "bell_warden": 2}
+		var ts := _screen(false, true, w, 720)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var card: Control = ts._scroll.find_child("SendCard", true, false)
+		var at: float = card.global_position.y
+		var guards := int(game.state["army"][0]["count"])
+		var groups: int = game.state["army"].size()
+		_exact(card, "Send troops to the hero").pressed.emit()
+		for i in range(4):
+			await game.get_tree().process_frame
+		card = ts._scroll.find_child("SendCard", true, false)
+		check(card != null, "%d: the send card stays" % w)
+		if card == null:
+			_close()
+			continue
+		check(absf(card.global_position.y - at) <= 2.0, "%d: the card kept its place" % w)
+		var note: Label = card.find_child("Note", true, false)
+		eq(note.text, "Joined the army: 6 Quay Guards, 2 Bell Wardens.", "%d: the line names who joined" % w)
+		eq(note.get_theme_color("font_color"), UI.GREEN, "%d: the line is green" % w)
+		eq(note.get_line_count(), 1, "%d: the line fits one line" % w)
+		var marks := []
+		for tile in _tiles(card.find_child("Army", true, false)):
+			if tile.badge != "":
+				marks.append([tile.type_key, tile.count, tile.badge])
+		eq(marks, [["quay_guard", guards + 6, "+6"], ["bell_warden", 2, "+2"]], "%d: the army's new counts with what joined" % w)
+		eq(game.state["army"].size(), groups + 1, "%d: the wardens are a new group" % w)
+		check(_exact(card, "Send troops to the hero").disabled, "%d: nobody is left to send" % w)
+		ts.show_page("steward")
+		ts.show_page("troops")
+		card = ts._scroll.find_child("SendCard", true, false)
+		check(card == null or not _all_text(card).contains("Joined the army"), "%d: a new visit drops the message" % w)
+		_close()
+	_fresh(1500)
+	game.state["town"]["garrison"] = {"quay_guard": 8}
+	game.state["town"]["keep"] = "quarter"
+	var ts := _screen(true)
+	ts.show_page("troops")
+	ts.call_troops()
+	var card: Control = ts._scroll.find_child("SendCard", true, false)
+	check(_all_text(card).contains("Joined the army: 6 Quay Guards."), "Keep in town: the line names who left: " + _all_text(card))
+	ts._troops_at = -100000
+	_exact(ts, "Half").pressed.emit()
+	card = ts._scroll.find_child("SendCard", true, false)
+	check(not _all_text(card).contains("Joined the army"), "a change to Keep in town ends the message")
+	_close()
+
+# --- Away from Saltmere, the send card says where to stand (playtest F10) ---
+
+## Away from Saltmere and the signal posts, the send card says in two lines
+## where the hero must stand, that the troops wait, and what Auto-send does.
+## Each line stays on one line at every phone and desktop width.
+func test_away_the_send_card_says_where_to_stand() -> void:
+	for w in [1280, 1560, 1600]:
+		for auto in [false, true]:
+			_fresh(1500)
+			game.state["town"]["garrison"] = {"quay_guard": 8}
+			game.state["town"]["auto_send"] = auto
+			var ts := _screen(false, false, w, 720)
+			ts.show_page("troops")
+			for i in range(3):
+				await game.get_tree().process_frame
+			var card: Control = ts._scroll.find_child("SendCard", true, false)
+			check(_exact(card, "Send troops to the hero").disabled, "%d: away, Send is off" % w)
+			var note: Label = card.find_child("Note", true, false)
+			var hero: String = game.state["hero"]["name"]
+			var lines := note.text.split("\n")
+			eq(lines[0], "%s must stand at Saltmere's gate or a signal post." % hero, "%d: where to stand" % w)
+			eq(lines[1], "They wait here. Auto-send %s them on the way." % ("takes" if auto else "can take"), "%d: they wait, and Auto-send %s" % [w, auto])
+			eq(note.get_line_count(), 2, "%d, Auto-send %s: two lines, each on one line: %s" % [w, auto, note.text])
+			check(card.get_global_rect().encloses(note.get_global_rect()), "%d: the lines fit the card" % w)
+			_close()
+
+# --- Pictures that look tappable answer a tap (playtest F18) ---------------
+
+## A spell's picture in a building's closer look opens the spellbook at that
+## spell: its card is lit. Close and Android Back return to the closer look.
+## The spell pictures on a building card in the list open the book too, and
+## the tap does not ring the building as well.
+func test_a_spell_picture_in_a_building_opens_the_book() -> void:
+	for w in [1280, 1600]:
+		_fresh(1500)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		ts.open_building("library")
+		for i in range(2):
+			await game.get_tree().process_frame
+		var cell: Control = ts._dialog.find_child("SpellCell_haste", true, false)
+		check(cell != null and cell.get_global_rect().size.y >= UI.TOUCH, "%d: the Tailwind picture is a touch target" % w)
+		await _tap_on(cell)
+		var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+		check(book != null, "%d: the tap opens the spellbook" % w)
+		if book != null:
+			check(book.cards["haste"].get_meta("shown", false), "%d: the book shows Tailwind first" % w)
+		check(ts.handle_back(), "%d: Back closes the book" % w)
+		eq(_look(ts), "CloserLook", "%d: Back returns to the closer look" % w)
+		check(_all_text(ts._dialog).contains("Star Library"), "%d: the same closer look" % w)
+		ts._dismiss()
+		ts._set_focus("")
+		var card: Control = ts._cards["study"]
+		ts._scroll.ensure_control_visible(card)
+		for i in range(3):
+			await game.get_tree().process_frame
+		await _tap_on(card.find_child("SpellCell_mend", true, false))
+		book = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+		check(book != null and book.cards["mend"].get_meta("shown", false), "%d: a card's spell picture opens the book at Mend" % w)
+		eq(ts._focus, "", "%d: the tap rings nothing" % w)
+		_exact(ts._dialog, "Close").pressed.emit()
+		check(ts._dialog == null, "%d: Close closes the book" % w)
+		_close()
+
+## In town, the spellbook's hint says what a tap does: the picture plays.
+## Before the first level-up, the level-up line has no frame, so it does not
+## look like a card to tap, and a tap on it opens nothing.
+func test_the_book_hint_and_the_first_level_up_line_promise_no_more_than_they_do() -> void:
+	_fresh()
+	var ts := _screen(true)
+	ts.show_page("hero")
+	_exact(ts, "Spellbook").pressed.emit()
+	await game.get_tree().process_frame
+	check(_all_text(ts._dialog).contains("Tap a picture to watch the spell."), "the hint says the picture plays: " + _all_text(ts._dialog))
+	check(not _all_text(ts._dialog).contains("to see the spell"), "no promise of more")
+	ts._dismiss()
+	var first: Control = ts._scroll.find_child("FirstPick", true, false)
+	check(first != null and first.get_theme_stylebox("panel") is StyleBoxEmpty, "the first level-up line has no frame")
+	ts._scroll.ensure_control_visible(first)
+	for i in range(3):
+		await game.get_tree().process_frame
+	await _tap_on(first)
+	eq(_look(ts), "none", "a tap on it opens nothing")
+	_close()
+
+# --- The unit look says each ability once (playtest F05) -------------------
+
+## The closer look at a troop says each special ability once, as the hero
+## sheet does. A creature with a trait shows the trait's line and not the
+## blurb that repeats it. A creature with no trait shows its blurb.
+func test_the_unit_look_says_each_ability_once() -> void:
+	for t in Creatures.TYPES:
+		_fresh()
+		var ts := _screen(true)
+		ts.open_unit(t)
+		var all := _all_text(ts._dialog)
+		var info: Dictionary = Creatures.t(t)
+		if info["traits"].is_empty():
+			check(all.contains(info["blurb"]), "%s: the blurb describes it: %s" % [t, all])
+		else:
+			check(not all.contains(info["blurb"]), "%s: the blurb repeats a trait line: %s" % [t, all])
+		eq(all.count("Strikes back after every melee attack"), 1 if Creatures.has_trait(t, "steadfast") else 0, "%s: lines about striking back" % t)
+		_close()
+
+# --- Review of the playtest fixes -------------------------------------------
+
+## The green line after a send stays on one line at every width. It names up
+## to two kinds, in the order of the army's pictures above it, and gives a
+## head count for more kinds, because the pictures carry each "+N".
+func test_the_joined_line_stays_on_one_line() -> void:
+	for w in [1280, 1560, 1600]:
+		for garrison in [{"bell_warden": 2, "hillrunner": 4, "briar_scout": 8, "quay_guard": 12}, {"briar_scout": 6, "quay_guard": 4}]:
+			_fresh(1500)
+			game.state["town"]["pool"] = {}
+			game.state["town"]["garrison"] = garrison.duplicate()
+			var ts := _screen(false, true, w, 720)
+			for i in range(4):
+				await game.get_tree().process_frame
+			_exact(ts._scroll.find_child("SendCard", true, false), "Send troops to the hero").pressed.emit()
+			for i in range(4):
+				await game.get_tree().process_frame
+			var note: Label = ts._scroll.find_child("SendCard", true, false).find_child("Note", true, false)
+			var want := "Joined the army: 26 troops." if garrison.size() > 2 else "Joined the army: 4 Quay Guards, 6 Briar Scouts."
+			eq(note.text, want, "%d: the line after a send of %d kinds" % [w, garrison.size()])
+			eq(note.get_line_count(), 1, "%d: one line: %s" % [w, note.text])
+			_close()
+
+## After the plan's next building is built, the list keeps its order, so the
+## plan's new next building stays where it was. Its card then glows and its
+## picture carries the plan's tag, so the player can find it without the list
+## moving.
+func test_the_new_next_building_glows_in_place() -> void:
+	for w in [1280, 1600]:
+		_fresh(9000)
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(4):
+			await game.get_tree().process_frame
+		var first: String = Town.next_building(game.state["town"])["key"]
+		ts._build(first)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var nb: Dictionary = Town.next_building(game.state["town"])
+		check(not nb.is_empty(), "%d: the plan has a next building" % w)
+		if nb.is_empty():
+			_close()
+			continue
+		var card: Control = ts._cards[nb["key"]]
+		check(card.get_meta("next", false), "%d: %s glows as the plan's next building" % [w, nb["key"]])
+		eq(card.find_child("Picture_" + nb["key"], true, false).tag, ts._next_tag(game.state["town"]), "%d: its picture carries the tag" % w)
+		var glowing := []
+		for k in ts._cards:
+			if ts._cards[k].get_meta("next", false):
+				glowing.append(k)
+		eq(glowing, [nb["key"]], "%d: one card glows" % w)
+		check(not ts._cards[first].get_meta("next", false), "%d: the built card no longer glows" % w)
+		_close()

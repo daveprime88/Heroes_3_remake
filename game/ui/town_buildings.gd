@@ -136,7 +136,9 @@ static func picture(key: String, look: String, w: float, h: float) -> Control:
 ## The benefit as a row: a picture or icon, then the number. Spell buildings
 ## show each spell's picture with its name. `big` is for the closer look.
 ## A creature picture in the row is a UnitTile, so the caller can connect its
-## `tapped` signal to show the creature's strengths. `small` gives the
+## `tapped` signal to show the creature's strengths. Each spell's picture and
+## name sit in a cell with the meta "spell", which the caller can make a tap
+## target. `small` gives the
 ## picture that height instead, for a card with little room. A small row
 ## shows spell paintings without their names.
 static func benefit_row(key: String, big := false, small := 0.0) -> HBoxContainer:
@@ -168,6 +170,8 @@ static func benefit_row(key: String, big := false, small := 0.0) -> HBoxContaine
 		"spells":
 			for sp in info["spells"]:
 				var cell := UI.vbox(2)
+				cell.name = "SpellCell_" + sp
+				cell.set_meta("spell", sp)
 				var pic: Control = SpellPicture.new(sp, true)
 				pic.custom_minimum_size = Vector2(px * 1.7, px * 0.9)
 				pic.name = "Spell_" + sp

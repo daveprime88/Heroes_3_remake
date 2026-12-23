@@ -1018,6 +1018,41 @@ func test_no_reach_outline_on_the_map() -> void:
 	check(adv.map.preview.is_empty(), "no route shows before a tap")
 	eq(int(adv._moves_bar.get_meta("value")), int(game.state["hero"]["mp"]), "the Moves bar shows today's moves")
 
+## The arrival day of a route that needs more than today stays in sight. With
+## the goal in the top row of the view, the label moves beside the goal, so the
+## objective bar never covers it. There it covers no camp moon on a tile next
+## to the goal. At the right edge it stays inside the map.
+func test_the_arrival_day_stays_clear_of_the_bars() -> void:
+	for width in [1600, 1280]:
+		await _make("guardian", World.START, func(): game.state["hero"]["mp"] = 3, width)
+		var goal := Vector2i(9, 9)
+		_tap_cell(goal)
+		await _frames(1)
+		check(not adv.map.preview.is_empty(), "%d: the route shows" % width)
+		var font: Font = adv.get_theme_default_font()
+		var top: Rect2 = adv._top.get_rect()
+		var bottom: Rect2 = adv._bottom.get_rect()
+		var area := Rect2(Vector2.ZERO, adv._route_marks.size)
+		var centre: Vector2 = adv.map._center(goal)
+		# The goal half under the objective bar, just below it, in the middle of
+		# the view and at the right edge just below the bar.
+		var spots := [Vector2(area.size.x / 2.0, top.end.y - 10), Vector2(area.size.x / 2.0, top.end.y + 25),
+			Vector2(area.size.x / 2.0, area.size.y / 2.0), Vector2(area.size.x - 20, top.end.y + 25)]
+		for i in range(spots.size()):
+			var at: Vector2 = spots[i]
+			adv.map.cam = centre - at
+			var r: Rect2 = adv._day_label_rect(goal, "Day 2", font)
+			check(r.has_area(), "%d, goal at %s: the label has a size" % [width, at])
+			check(not r.intersects(top) and not r.intersects(bottom), "%d, goal at %s: the label %s is clear of the bars" % [width, at, r])
+			check(area.encloses(r), "%d, goal at %s: the label %s is inside the map" % [width, at, r])
+			if i == 1 or i == 3:
+				# A camp moon is a circle of radius 15 at (30, -30) from its tile's
+				# middle, with the night number at its lower right.
+				for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]:
+					var moon: Vector2 = adv.map._center(goal + d) - adv.map.cam + Vector2(30, -30)
+					var mark := Rect2(moon - Vector2(16, 16), Vector2(40, 34))
+					check(not r.intersects(mark), "%d, goal at %s: the label %s covers no moon on the tile at %s" % [width, at, r, d])
+
 ## The change of day covers the screen, names the new day and ends by itself
 ## after about 1.5 seconds. The Moves bar is then full and the hint bar still
 ## holds the night's news.

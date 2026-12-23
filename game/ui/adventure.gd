@@ -1377,14 +1377,28 @@ func _draw_route_marks() -> void:
 		_route_marks.draw_circle(c + Vector2(2, -2), 7, Color(0.12, 0.14, 0.3))
 		_route_marks.draw_string(font, c + Vector2(8, 16), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.95, 0.8))
 	if sched["days"] > 0:
-		var g: Vector2 = map._center(map.preview_goal if map.preview_goal.x >= 0 else path.back()) - map.cam + Vector2(0, -46)
 		var text := "Day %d" % (day + int(sched["days"]))
-		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 16
-		var r := Rect2(g - Vector2(w / 2, 11), Vector2(w, 22))
+		var r := _day_label_rect(map.preview_goal if map.preview_goal.x >= 0 else path.back(), text, font)
 		_route_marks.draw_rect(Rect2(r.position + Vector2(1, 2), r.size), Color(0, 0, 0, 0.4))
 		_route_marks.draw_rect(r, Color(0.95, 0.88, 0.7))
 		_route_marks.draw_rect(r, FRAME_DARK, false, 1.5)
 		_route_marks.draw_string(font, r.position + Vector2(8, 16), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.27, 0.17, 0.08))
+
+## The arrival label for the goal `cell`, in screen coordinates. It sits over
+## the goal. Where the objective bar would cover it, it sits beside the goal,
+## on the right or, at the right edge of the map, on the left. A camp moon on
+## the tile before the goal is never under it there.
+func _day_label_rect(cell: Vector2i, text: String, font: Font) -> Rect2:
+	var c: Vector2 = map._center(cell) - map.cam
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 16
+	var r := Rect2(c + Vector2(-w / 2, -57), Vector2(w, 22))
+	var below_bar := _top.get_rect().end.y + 4
+	if r.position.y < below_bar:
+		r.position = Vector2(c.x + 38, maxf(c.y - 11, below_bar))
+		if r.end.x > _route_marks.size.x - 4:
+			r.position.x = c.x - 38 - w
+	r.position.x = clampf(r.position.x, 4.0, maxf(4.0, _route_marks.size.x - w - 4.0))
+	return r
 
 # --- Candle memories -----------------------------------------------------------
 

@@ -345,6 +345,37 @@ func test_the_flotilla_holds_still_with_reduced_motion() -> void:
 	sound.reduced_motion = before
 	_done(mv)
 
+## At the homecoming the view glides to the point it holds, and keeps that
+## point in the middle when the view changes size. With reduced motion it
+## jumps there at once.
+func test_the_homecoming_view_glides_or_jumps() -> void:
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	if sound == null:
+		return
+	var before: bool = sound.reduced_motion
+	var px := Vector2(34.0, 5.0) * MapView.TILE
+	for still in [false, true]:
+		sound.reduced_motion = still
+		var mv := _view()
+		var start: Vector2 = mv.cam
+		mv.hold_view_on(px)
+		var target: Vector2 = mv.clamp_cam(px - mv.size / 2.0)
+		check(start.distance_to(target) > 50.0, "the view starts away from the harbour")
+		mv._process(0.03)
+		if still:
+			eq(mv.cam, target, "with reduced motion the view jumps to the harbour")
+		else:
+			check(mv.cam != start and mv.cam != target, "the view glides towards the harbour")
+			for i in 60:
+				mv._process(0.03)
+			check(mv.cam.distance_to(target) < 1.0, "the glide ends on the harbour")
+		mv.size = Vector2(980, 720)
+		for i in 60:
+			mv._process(0.03)
+		check(mv.cam.distance_to(mv.clamp_cam(px - mv.size / 2.0)) < 1.0, "still=%s: a narrower view keeps the harbour in the middle" % still)
+		_done(mv)
+	sound.reduced_motion = before
+
 ## At the homecoming every candle flame is gold, seen or not. The memories in
 ## the save stay as they are, so the recap still counts the ones seen.
 func test_every_flame_turns_gold_at_the_homecoming() -> void:

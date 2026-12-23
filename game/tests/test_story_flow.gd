@@ -221,6 +221,64 @@ func test_the_families_page_fits_the_longest_lines() -> void:
 	check(d._text.visible and d.find_children("Family_*", "HBoxContainer", true, false).is_empty(), "the next page shows text again")
 	_kill()
 
+## After the last choice the view moves up to the lighthouse. The boat that
+## the flotilla's moth lights lead in, the lamp and the lights between them
+## then sit between the goal bar and the story box, even on the tall families
+## page. Continue during the homecoming frames the harbour the same way.
+func test_the_homecoming_shows_above_the_story_box() -> void:
+	for resume in [false, true]:
+		for width in [1600, 1280]:
+			_new_save("guardian", 29)
+			for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman"]:
+				game.set_flag(f)
+			game.state["lanterns"] = 3
+			game.state["companion"] = "bram"
+			game.state["hero"]["pos"] = [34, 6]
+			for c in [Vector2i(34, 6), Vector2i(33, 2), Vector2i(30, 4)]:
+				game._reveal_around(c)
+			if resume:
+				game.state["ending"] = "flotilla"
+				game.state["pending_story"] = "ending"
+			else:
+				game.state["pending_story"] = "lantern3_after"
+			game.save()
+			await _continue_game()
+			main.size = Vector2(width, 720)
+			await _frames(3)
+			var d := _dialogue()
+			if d != null and not resume:
+				# The lantern moment leaves the view on the breakwater lantern.
+				main.adventure.map.cam = main.adventure.map.cam_for(Vector2i(35, 6))
+				await _wait(0.7)
+				d._choose("ending_flotilla")
+				await _frames(2)
+				d = _dialogue()
+			check(d != null, "resume=%s width=%d: the homecoming shows" % [resume, width])
+			if d == null:
+				_kill()
+				continue
+			# The view glides for 0.3 seconds.
+			await _wait(0.5)
+			for i in d.pages.size():
+				if d.pages[i].has("families"):
+					d.index = i
+			d._show()
+			await _frames(3)
+			var mv: Control = main.adventure.map
+			var origin: Vector2 = mv.get_global_rect().position
+			var top: Rect2 = main.adventure._top.get_global_rect()
+			var box: Rect2 = d._box.get_global_rect()
+			var band := Rect2(Vector2(origin.x, top.end.y), Vector2(mv.size.x, box.position.y - top.end.y))
+			var foot: Vector2 = mv.HOMECOMING[mv.FLOTILLA_BOAT] * mv.TILE - mv.cam + origin
+			check(band.encloses(Rect2(foot - Vector2(30, 60), Vector2(60, 62))),
+				"resume=%s width=%d: the flotilla's boat at %s shows between the goal bar and the story box %s" % [resume, width, foot, band])
+			var lamp: Vector2 = mv._prop_point(mv._prop_by_kind("lighthouse"), 0.4, 0.15) + origin
+			check(band.has_point(lamp), "resume=%s width=%d: the lighthouse lamp at %s shows" % [resume, width, lamp])
+			for l in mv.flotilla_lights():
+				var at: Vector2 = l["at"] - mv.cam + origin
+				check(band.has_point(at), "resume=%s width=%d: a moth light at %s shows" % [resume, width, at])
+			_kill()
+
 ## A save from before this change, with three lanterns and no ending, asks for
 ## the ending on Continue.
 func test_three_lanterns_without_an_ending_asks_again() -> void:

@@ -117,6 +117,7 @@ func _process(delta: float) -> void:
 	var still := _still()
 	if not still:
 		_anim += delta
+	_follow_held(delta, still)
 	if absf(hero_px.x - _last_hero.x) > 0.5:
 		_facing = signf(hero_px.x - _last_hero.x)
 	if hero_px != _last_hero:
@@ -132,6 +133,27 @@ func _process(delta: float) -> void:
 		_dirty = false
 		queue_redraw()
 		_top.queue_redraw()
+
+## A point in big-map pixels that the view keeps in its middle, as during
+## the homecoming, or (-1, -1) for none. The view glides there, or jumps
+## there with reduced motion, and keeps it in the middle when its size changes.
+var held_px := Vector2(-1, -1)
+
+func hold_view_on(px: Vector2) -> void:
+	held_px = px
+	_dirty = true
+
+func _follow_held(delta: float, still: bool) -> void:
+	if held_px.x < 0.0 or size.y <= 0.0:
+		return
+	var target := _clamp_cam(held_px - size / 2.0)
+	if cam == target:
+		return
+	if still or cam.distance_to(target) < 0.5:
+		cam = target
+	else:
+		cam = cam.lerp(target, minf(1.0, delta * 10.0))
+	_dirty = true
 
 func _center(p: Vector2i) -> Vector2:
 	return Vector2(p.x + 0.5, p.y + 0.5) * TILE

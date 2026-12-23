@@ -71,13 +71,13 @@ func _draw() -> void:
 		var fit := band_fit()
 		var px: int = fit[1]
 		draw_string(font, band.position + Vector2(0, band_h * 0.5 + px * 0.36), fit[0], HORIZONTAL_ALIGNMENT_CENTER, band.size.x, px, UI.INK)
+	if keep > 0:
+		_draw_keep(r, band_h, font)
 	if badge != "":
 		var bw := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 10
 		var br := Rect2(Vector2(r.end.x - bw, r.position.y), Vector2(bw, 21))
 		draw_rect(br, UI.GREEN.darkened(0.45))
 		draw_string(font, br.position + Vector2(5, 16), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.9, 1, 0.88))
-	if keep > 0:
-		_draw_keep(r, band_h, font)
 	draw_rect(r, Color(FRAME_GOLD, 0.7), false, 1.5)
 
 ## A house and the number that stays, on a dark chip in the left corner just

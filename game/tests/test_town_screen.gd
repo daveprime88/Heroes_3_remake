@@ -266,6 +266,43 @@ func test_the_send_card_shows_who_stays() -> void:
 	eq(marks.call(), {"quay_guard": [8, 0], "briar_scout": [3, 0]}, "none: nobody stays")
 	_close()
 
+## When troops wait in Saltmere, the send card comes first but stays short:
+## at both phones and the desktop, the top half of the first row of recruit
+## pictures is in view when the tab opens, even with four kinds in Saltmere
+## and an army of seven groups.
+func test_the_send_card_leaves_the_recruits_in_view() -> void:
+	# The case, the garrison and the army.
+	var cases := [
+		["four kinds", {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}, []],
+		["full army", {"quay_guard": 6, "bell_warden": 2, "briar_scout": 3, "hillrunner": 1},
+			[{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "hillrunner", "count": 3},
+			{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "briar_scout", "count": 2},
+			{"type": "hillrunner", "count": 1}]],
+	]
+	for w in [1280, 1560, 1600]:
+		for c in cases:
+			_fresh(4200)
+			for k in Town.BUILDINGS:
+				Town.restore(game.state["town"], k)
+			game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
+			game.state["town"]["garrison"] = c[1].duplicate()
+			if not c[2].is_empty():
+				game.state["army"] = c[2].duplicate(true)
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("troops")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var first: Control = _first_in_list(ts)
+			eq(String(first.name), "SendCard", "%d %s: the send card leads" % [w, c[0]])
+			var pic: Control = ts._scroll.find_child("Troop_quay_guard", true, false)
+			var view: Rect2 = ts._scroll.get_global_rect()
+			var r: Rect2 = pic.get_global_rect()
+			check(r.position.y + r.size.y * 0.5 <= view.end.y, "%d %s: the first recruit picture's top half is in view: %s in %s" % [w, c[0], str(r), str(view)])
+			for t in _tiles(first):
+				check(t.size.y >= UI.TOUCH, "%d %s: a picture is %d tall" % [w, c[0], int(t.size.y)])
+			check(first.get_global_rect().size.x <= view.size.x, "%d %s: the card fits the list" % [w, c[0]])
+			_close()
+
 ## The hero page says what a swap would change before the player commits:
 ## Swap on a choice card opens both choices of that level, and the look says
 ## what the swap changes. The swap is free and immediate.
@@ -1343,9 +1380,9 @@ func test_the_unit_look_shows_a_large_picture() -> void:
 		_close()
 
 ## After Hire all, the send card takes the place of the hire card, so the
-## second tap of a double tap lands on a picture of the hero's army. That tap
-## opens nothing, and Keep in town ignores a tap that soon too. After the
-## short wait the same picture opens its look.
+## second tap of a double tap can land on a picture of the hero's army. A tap
+## on that picture so soon opens nothing, and Keep in town ignores a tap that
+## soon too. After the short wait the same picture opens its look.
 func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 	for w in [1280, 1600]:
 		_fresh(1500)
@@ -1354,15 +1391,12 @@ func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 		for i in range(4):
 			await game.get_tree().process_frame
 		var hire := _exact(ts, "Hire all · 480")
-		var at := hire.get_global_rect().get_center()
 		hire.pressed.emit()
 		for i in range(3):
 			await game.get_tree().process_frame
-		var under: Control = null
-		for tile in _tiles(ts._scroll.find_child("Army", true, false)):
-			if tile.get_global_rect().has_point(at):
-				under = tile
-		check(under != null, "%d: a picture of the army lies under the finger" % w)
+		var army := _tiles(ts._scroll.find_child("Army", true, false))
+		check(not army.is_empty(), "%d: the army's pictures are on the card" % w)
+		var at: Vector2 = army[-1].get_global_rect().get_center()
 		_push(at, true)
 		_push(at, false)
 		for i in range(2):

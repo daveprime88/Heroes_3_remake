@@ -1384,6 +1384,8 @@ const TroopsInfo := preload("res://ui/town_troops_info.gd")
 var _troops_at := -BUILD_REPEAT_MS
 ## The card width the troops list was built for.
 var _troops_width := 0.0
+## The size of a troop picture on the send card: a touch target.
+const SEND_TILE := 56.0
 
 ## The Troops tab, laid out like the Buildings tab. The action the player most
 ## likely wants comes first, as a wide card that glows: sending the troops
@@ -1685,8 +1687,13 @@ func _troops_tiles(counts: Dictionary, px: float, badges := {}, keeps := {}) -> 
 func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow: bool) -> PanelContainer:
 	var col := UI.vbox(10)
 	var rows := UI.hbox(8)
-	var here := _troops_row(_caption("In Saltmere"), _troops_present(town["garrison"]), "Garrison", _last_hire, _send_preview()["stays"])
-	here.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var waiting := _troops_present(town["garrison"])
+	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, _send_preview()["stays"])
+	var army := (Game.state["army"] as Array).size()
+	for t in moved:
+		if not Game.state["army"].any(func(a): return a["type"] == t):
+			army += 1
+	here.custom_minimum_size.x = _troops_split(waiting.size(), army, here.get_combined_minimum_size().x)
 	rows.add_child(here)
 	var arrow := TownIcon.new("send", 30)
 	arrow.name = "Arrow"
@@ -1711,6 +1718,28 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	card.name = "SendCard"
 	return card
 
+## The width of the Saltmere column on the send card. The troops in Saltmere
+## and the hero's army share the card's width in whole pictures, split so that
+## the taller of the two takes the fewest rows. A short card leaves the recruit
+## pictures in view below it. `least` is the column's own narrowest width.
+func _troops_split(here: int, army: int, least: float) -> float:
+	var cell := SEND_TILE + 8.0
+	var inner := 2.0 * _troops_width + 10.0 - 20.0
+	# The arrow between the columns and the two gaps beside it.
+	var room := inner - 30.0 - 16.0
+	var best := least
+	var fewest := 1 << 20
+	for cols in range(1, 8):
+		var w := maxf(least, cols * cell - 8.0)
+		var army_cols := floori((room - w + 8.0) / cell)
+		if army_cols < 1:
+			break
+		var lines := maxi(ceili(maxi(here, 1) / float(cols)), ceili(maxi(army, 1) / float(army_cols)))
+		if lines < fewest:
+			fewest = lines
+			best = w
+	return best
+
 ## A caption over troops as pictures with counts, or "Nobody".
 func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges := {}, keeps := {}) -> Control:
 	var box := UI.vbox(4)
@@ -1722,7 +1751,7 @@ func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges
 		for t in badges:
 			if counts.has(t):
 				given[t] = badges[t]
-		var row := _troops_tiles(counts, 64, given, keeps)
+		var row := _troops_tiles(counts, SEND_TILE, given, keeps)
 		row.name = node_name
 		box.add_child(row)
 	return box
@@ -1740,7 +1769,7 @@ func _troops_army_row(moved: Dictionary) -> Control:
 	for a in Game.state["army"]:
 		var t: String = a["type"]
 		var n := int(a["count"])
-		var tile := UnitTile.new(t, n, 64)
+		var tile := UnitTile.new(t, n, SEND_TILE)
 		if moved.has(t) and not shown.has(t):
 			tile.badge = "+%d" % int(moved[t])
 		shown[t] = true
@@ -1750,7 +1779,7 @@ func _troops_army_row(moved: Dictionary) -> Control:
 	for t in moved:
 		if shown.has(t):
 			continue
-		var tile := UnitTile.new(t, 0, 64)
+		var tile := UnitTile.new(t, 0, SEND_TILE)
 		tile.band_text = "new"
 		tile.badge = "+%d" % int(moved[t])
 		var look_closer := _troops_tap(func(): open_unit(t))

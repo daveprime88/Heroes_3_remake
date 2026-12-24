@@ -113,7 +113,8 @@ var picker_type := ""
 var picker_count := 0
 ## The purchase button that waits for its second tap, or null.
 var _armed: Button = null
-var _armed_text := ""
+## The verb the armed button had before "Tap again", such as "Build".
+var _armed_verb := ""
 var _armed_at := 0
 # The groups of building cards while the Buildings page stays open, as
 # `_building_groups_now` returns them. A build keeps every card in its group
@@ -1428,8 +1429,8 @@ func _build_button(cost: int, cb: Callable, min_w := 0) -> Button:
 	return btn
 
 ## Writes a price onto a purchase button. This is the one place that does:
-## every Build and Hire button, the armed "Tap again" and the picker's Hire
-## go through it. The short form is the verb, a dot and the gold, with a
+## every Build and Hire button, the armed "Tap again", the price that comes
+## back when the button disarms, and the picker's Hire go through it. The short form is the verb, a dot and the gold, with a
 ## coin after it, such as "Build · 1500". The long form, for the picker,
 ## says "Hire 4 for 240 gold". A cost in other materials belongs here too,
 ## as small icons with numbers after the gold: the card buttons keep room
@@ -1485,7 +1486,7 @@ var _armed_min_w := 0.0
 func _arm(b: Button) -> void:
 	_disarm()
 	_armed = b
-	_armed_text = b.text
+	_armed_verb = String(b.get_meta("verb", ""))
 	_armed_at = Time.get_ticks_msec()
 	# The button keeps its width, so the second tap lands where the first did.
 	_armed_min_w = b.custom_minimum_size.x
@@ -1511,7 +1512,7 @@ func _disarm() -> void:
 	_armed = null
 	if b == null:
 		return
-	b.text = _armed_text
+	show_cost(b, _armed_verb, int(b.get_meta("cost", 0)))
 	b.custom_minimum_size.x = _armed_min_w
 	for s in _ARM_BOXES:
 		b.remove_theme_stylebox_override(s)

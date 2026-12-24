@@ -3745,3 +3745,35 @@ func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
 	ts.open_hire_picker("quay_guard", 4)
 	check(_exact(ts._dialog, "Hire 4 for 240 gold") != null, "the picker's long form")
 	_close()
+
+## A purchase button that goes back from "Tap again" gets its price again
+## through `show_cost`, so its verb, its cost and its text agree, as they did
+## before the first tap. Back, the timeout and a disarm all put it back.
+func test_a_disarmed_price_comes_back_through_one_place() -> void:
+	_fresh(9000)
+	game.state["town"]["pool"] = {"quay_guard": 8}
+	var ts := _screen(true, false, 1280, 720)
+	for pg in ["buildings", "troops"]:
+		for way in ["back", "timeout", "disarm"]:
+			ts.show_page(pg)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var b: Button = _build_button_in_view(ts) if pg == "buildings" else _button(ts._scroll, "Hire all")
+			check(b != null, "%s: a priced button" % pg)
+			if b == null:
+				continue
+			var verb: String = b.get_meta("verb")
+			var cost := int(b.get_meta("cost"))
+			b.pressed.emit()
+			check(ts.armed() == b, "%s %s: armed" % [pg, way])
+			match way:
+				"back": ts.handle_back()
+				"timeout": ts._disarm_if(ts._armed_at)
+				"disarm": ts._disarm()
+			var at := "%s %s" % [pg, way]
+			check(ts.armed() == null, "%s: disarmed" % at)
+			eq(b.get_meta("verb"), verb, "%s: the verb comes back" % at)
+			eq(int(b.get_meta("cost")), cost, "%s: the cost stays" % at)
+			eq(b.text, "%s · %d" % [verb, cost], "%s: the text matches the verb and the cost" % at)
+			check(b.icon != null, "%s: the coin stays" % at)
+	_close()

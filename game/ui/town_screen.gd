@@ -2291,12 +2291,16 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 ## picture and how many more are needed. A tap anywhere on it opens the panel
 ## of gold and materials, which names the site that sends it and holds the
 ## market. The row stays one line, so the card keeps its Hire button in view.
+## The type size of that row: as large as the other lines a phone player
+## must read on the card.
+const TROOP_LACK_PX := 18
+
 func _troops_missing_material(m: String, n: int) -> Control:
 	var row := UI.hbox(8)
 	row.name = "Missing_" + m
 	row.custom_minimum_size.y = UI.TOUCH
 	row.add_child(_material_pic(m, 30))
-	var l := _text(_more_needed(m, n), 16, UI.DIM, 90)
+	var l := _text(_more_needed(m, n), TROOP_LACK_PX, UI.DIM, 90)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)

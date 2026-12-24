@@ -321,10 +321,13 @@ func test_the_recruits_show_whole_with_their_hire_buttons() -> void:
 		{"type": "hillrunner", "count": 1}]
 	# The case: its name, the gold, the garrison, the army, at the town.
 	var cases := [["four kinds", 4200, four, [], true], ["full army", 4200, four, seven, true],
-		["just hired", 4200, {}, [], true], ["short of gold", 40, four, [], true], ["away", 4200, four, [], false]]
+		["just hired", 4200, {}, [], true], ["short of gold", 40, four, [], true], ["away", 4200, four, [], false],
+		["short of bronze", 4200, four, [], true]]
 	for w in [1280, 1560, 1600]:
 		for c in cases:
 			_fresh(c[1])
+			if c[0] == "short of bronze":
+				game.state["stock"] = {"timber": 4, "stone": 4, "bronze": 0}
 			for k in Town.BUILDINGS:
 				Town.restore(game.state["town"], k)
 			game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
@@ -355,6 +358,14 @@ func test_the_recruits_show_whole_with_their_hire_buttons() -> void:
 				var pic: Control = card.find_child("Troop_" + t, true, false)
 				check(pic.size.y >= 60.0, "%s: the %s picture is %d tall" % [at, t, int(pic.size.y)])
 			eq(hires, 4, "%s: each kind has its Hire button" % at)
+			if c[0] == "short of bronze":
+				for t in ["hillrunner", "bell_warden"]:
+					var lack: Control = _troop_card_of(ts, t).find_child("Missing_bronze", true, false)
+					check(lack != null, "%s: the %s card names the bronze it lacks" % [at, t])
+					if lack != null:
+						var l: Label = lack.find_children("*", "Label", true, false)[0]
+						check(l.get_theme_font_size("font_size") >= 18, "%s: the %s lack is in %d-unit type" % [at, t, l.get_theme_font_size("font_size")])
+						eq(l.get_line_count(), 1, "%s: the %s lack is one line: %s" % [at, t, l.text])
 			if c[0] == "just hired":
 				check(_troop_card_of(ts, "briar_scout").find_child("Hired", true, false) != null, "%s: the hired line is on the card" % at)
 			_close()

@@ -166,7 +166,7 @@ func test_longer_detour_waits_for_the_player() -> void:
 	await adv.walk_on()
 	eq(game.hero_pos(), Vector2i(12, 9), "the hero waits for consent")
 	eq(adv._action_btn.text, "Take the new way", "the action asks about the detour")
-	check(adv._info.text.contains("The way round is longer: arrival tomorrow, day %d, not today." % (day + 2)), "the hint names the later arrival: " + adv._info.text)
+	check(adv._info.text.contains("You arrive on day %d, not today." % (day + 2)), "the hint names the later arrival: " + adv._info.text)
 	check(adv.map.preview_goal == goal and not adv.map.preview.is_empty(), "the new route is shown")
 	await adv.walk_on()
 	eq(int(game.state["day"]), day + 1, "consent does not end another day")
@@ -843,7 +843,7 @@ func test_walk_stops_when_the_way_round_a_new_guard_is_longer() -> void:
 	_tap_cell(goal)
 	_tap_cell(goal)
 	await _frames(1)
-	check(adv._info.text.contains("You spot a pack of reed drakes ahead"), "the hint names the new guard: " + adv._info.text)
+	check(adv._info.text.contains("A pack of reed drakes ahead."), "the hint names the new guard: " + adv._info.text)
 	check(adv._action.visible and adv._action_btn.text == "Walk on", "the action offers the way round: " + adv._action_btn.text)
 	check(reached_log.is_empty(), "no guard question yet: %s" % [reached_log])
 	await adv.walk_on()
@@ -1415,7 +1415,7 @@ func test_detour_hint_names_the_shown_button() -> void:
 	_tap_cell(goal)
 	_tap_cell(goal)
 	await _frames(1)
-	check(adv._info.text.contains("The way round is "), "the walk stops for a detour: " + adv._info.text)
+	check(adv._info.text.contains("The way round ") or adv._info.text.contains("You arrive on day "), "the walk stops for a detour: " + adv._info.text)
 	var btn: String = adv._action_btn.text
 	check(adv._info.text.contains("Tap %s" % btn), "the hint names the button '%s': %s" % [btn, adv._info.text])
 
@@ -1436,7 +1436,7 @@ func test_detour_hint_counts_the_extra_moves() -> void:
 	var mp := int(game.state["hero"]["mp"])
 	eq(Journey.schedule(adv._route()["costs"], mp, int(game.stats()["max_mp"]))["days"],
 		Journey.schedule(rest["costs"], mp, int(game.stats()["max_mp"]))["days"], "both ways arrive on the same day")
-	check(adv._info.text.contains("You spot a pack of reed drakes ahead. The way round is %d moves longer. Tap " % extra), "the hint counts the moves: " + adv._info.text)
+	check(adv._info.text.contains("A pack of reed drakes ahead. The way round is %d moves longer. Tap " % extra), "the hint counts the moves: " + adv._info.text)
 
 ## With 1 move left the hero cannot take even a road step. The sidebar says
 ## 1 move, so the hint line counts the moves instead of saying "Out of moves",
@@ -1605,13 +1605,55 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		await adv.walk_on()
 		await _frames(2)
 		var l: Label = adv._info
-		check(l.text.begins_with("You spot a pack of storm spirits ahead. The way round is "), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		check(l.text.begins_with("A pack of storm spirits ahead. "), "width=%d: the detour hint comes first: %s" % [width, l.text])
 		check(l.text.contains("\nDay 6"), "width=%d: the day's news follows: %s" % [width, l.text])
 		await _frames(1)
 		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction and the news need %d lines: %s" % [width, l.get_line_count(), l.text])
 		l.text = l.text.split("\n")[0]
 		await _frames(1)
-		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction needs %d lines: %s" % [width, l.get_line_count(), l.text])
+		eq(l.get_line_count(), 1, "width=%d: the instruction is one line: %s" % [width, l.text])
+
+## Every detour line that the code can build fits one line of the hint at
+## 1280, 1560 and 1600 wide, so the day's news after a camp shows on the
+## line below it: each guard that can come into view at each strength, or
+## none, each way that the way round is longer, and each button.
+func test_every_detour_line_fits_one_line_beside_the_news() -> void:
+	await _make("guardian", World.START)
+	var kinds := {}
+	for o in World.OBJECTS:
+		if o["type"] == "guard":
+			kinds[o["army"][0]["type"]] = true
+	var seen := [""]
+	for k in kinds:
+		for n in [1, 10, 20, 30]:
+			seen.append(adv.map.describe({"type": "guard", "army": [{"type": k, "count": n}]}))
+	var longer := ["The way round is longer."]
+	for n in [1, 9, 48, 88, 99]:
+		longer.append("The way round is %d moves longer." % n)
+	for day in [1, 9, 28, 98]:
+		for d0 in [0, 1, 2]:
+			longer.append(Adventure.later_arrival_text(d0 + 1, d0, day))
+	var lines := []
+	for s in seen:
+		for w in longer:
+			for take in Adventure.DETOUR_TAKES:
+				lines.append(Adventure.detour_line(s, w, take))
+	eq(lines.size(), seen.size() * longer.size() * 3, "every line")
+	for width in [1280, 1560, 1600]:
+		await _make("guardian", World.START, func(): pass, width)
+		var l: Label = adv._info
+		var font := l.get_theme_font("font")
+		var px := l.get_theme_font_size("font_size")
+		var widest := ""
+		for line in lines:
+			if font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > font.get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x:
+				widest = line
+			check(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= l.size.x, "width=%d: '%s' fits one line" % [width, line])
+		# The widest line, with the day's news after a camp below it, as the
+		# label wraps it.
+		l.text = widest + "\nDay 6: +500 gold. A new week. Fresh recruits wait at the dwellings."
+		await _frames(1)
+		eq(l.get_line_count(), 2, "width=%d: the widest line and the news show: %s" % [width, l.text])
 
 ## A swipe that starts on an army card in the hero sheet scrolls the army
 ## list: a press on a card reaches the list's scroll container.

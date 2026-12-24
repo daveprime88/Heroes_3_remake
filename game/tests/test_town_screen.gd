@@ -465,10 +465,11 @@ func test_the_painting_stays_in_view_at_phone_and_desktop_sizes() -> void:
 		var art: Rect2 = ts.vista.paint_rect()
 		check(art.encloses(Rect2(0, 0, w, 720).grow(-1)), "%d: the painting covers the screen" % w)
 		check(absf(art.size.x / art.size.y - 2.0) < 0.01, "%d: the painting keeps its shape" % w)
+		# Buildings, Troops and Hero cover the painting from margin to margin.
 		for pg in ["buildings", "troops", "hero"]:
 			ts.show_page(pg)
 			await game.get_tree().process_frame
-			check(ts._panel.size.x + 16 <= w * 0.5, "%d %s: panel width %d" % [w, pg, int(ts._panel.size.x)])
+			check(absf(ts._panel.size.x - (w - 32)) < 1.0, "%d %s: the page spans the screen: %d" % [w, pg, int(ts._panel.size.x)])
 		_close()
 
 ## Restoration shows in the painting: each building, family home and lantern
@@ -1057,8 +1058,9 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 	var ts := _screen()
 	ts.show_page("hero")
 	var picks: Array = game.state["hero"]["picks"]
-	var grid: Control = ts._scroll.find_child("Picks", true, false)
-	eq(grid.get_child_count(), 6, "three rows of two")
+	var grid: GridContainer = ts._scroll.find_child("Picks", true, false)
+	eq(grid.columns, ts._columns(), "a row of %d" % ts._columns())
+	eq(grid.get_child_count() % grid.columns, 0, "whole rows")
 	for i in range(picks.size()):
 		var card: Control = ts._scroll.find_child("Pick_%d" % i, true, false)
 		check(card != null, "card %d" % i)
@@ -1068,8 +1070,9 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 		eq(pic.key, picks[i]["pick"], "card %d: the picture of the choice" % i)
 		eq(pic.ribbon, "Level %d" % int(picks[i]["level"]), "card %d: the level ribbon" % i)
 		check(_all_text(card).contains(Progression.UPGRADES[picks[i]["pick"]]["name"]), "card %d: the name" % i)
+	# Seven cards in rows of four: the last row of three shares the width.
 	var last: Control = ts._scroll.find_child("Pick_6", true, false)
-	check(last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the seventh card is wide")
+	check(last.get_parent() != grid and last.custom_minimum_size.x > ts._card_width(), "the seventh card shares the last row")
 	# Knowledge at level 4: the mana without it and with it.
 	var sim: Dictionary = game.state.duplicate(true)
 	sim["hero"]["picks"][2]["pick"] = ""
@@ -1228,7 +1231,8 @@ func test_spell_cards_are_large_and_keep_the_painting_clear() -> void:
 			var lines := {}
 			for c in cards:
 				var r: Rect2 = c.get_global_rect()
-				lines[int(r.position.y)] = lines.get(int(r.position.y), 0.0) + r.size.x
+				# Each card after the first in a row adds the gap before it.
+				lines[int(r.position.y)] = lines.get(int(r.position.y), -ts.CARD_GAP) + r.size.x + ts.CARD_GAP
 				var pic: Control = c.find_child("SpellPicture", true, false)
 				# The tiles they replace were 118 by 70.
 				check(pic.size.x >= 140.0 and pic.size.y >= 74.0, "%s: %s's painting is %s" % [at, c.name, str(pic.size)])
@@ -1285,7 +1289,7 @@ func test_hero_page_fits_at_every_size() -> void:
 				var root: Node = ts._panel if step == "page" else ts._dialog
 				var at := "%d %s %s" % [w, setup, step]
 				if step == "page":
-					check(ts._panel.size.x + 16 <= w * 0.5, "%s: panel width %d" % [at, int(ts._panel.size.x)])
+					check(absf(ts._panel.size.x - (w - 32)) < 1.0, "%s: the page spans the screen: %d" % [at, int(ts._panel.size.x)])
 					check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%s: the page is wider than its panel" % at)
 					var rects := []
 					for c in ts._scroll.find_children("Pick_*", "PanelContainer", true, false):
@@ -1356,10 +1360,21 @@ func test_swap_buttons_line_up_in_each_row() -> void:
 		ts.show_page("hero")
 		for i in range(4):
 			await game.get_tree().process_frame
-		for pair in [[0, 1], [2, 3]]:
-			var a := _exact(ts._scroll.find_child("Pick_%d" % pair[0], true, false), "Swap")
-			var b := _exact(ts._scroll.find_child("Pick_%d" % pair[1], true, false), "Swap")
-			eq(int(a.get_global_rect().position.y), int(b.get_global_rect().position.y), "%d: Swap buttons of cards %d and %d" % [w, pair[0], pair[1]])
+		# The cards of one row start at the same height.
+		var rows := {}
+		for i in range(game.state["hero"]["picks"].size()):
+			var card: Control = ts._scroll.find_child("Pick_%d" % i, true, false)
+			var y := int(card.get_global_rect().position.y)
+			if not rows.has(y):
+				rows[y] = []
+			rows[y].append(i)
+		check(rows.size() < game.state["hero"]["picks"].size(), "%d: cards share rows" % w)
+		for y in rows:
+			var first := _exact(ts._scroll.find_child("Pick_%d" % rows[y][0], true, false), "Swap")
+			for i in rows[y]:
+				var b := _exact(ts._scroll.find_child("Pick_%d" % i, true, false), "Swap")
+				if first != null and b != null:
+					eq(int(b.get_global_rect().position.y), int(first.get_global_rect().position.y), "%d: Swap buttons of cards %d and %d" % [w, rows[y][0], i])
 		_close()
 
 ## Every part of the hero's card that opens the closer look is a full touch
@@ -1381,17 +1396,18 @@ func test_hero_card_taps_are_full_touch_targets() -> void:
 		await game.get_tree().process_frame
 	_close()
 
-## An odd last piece of equipment is as wide as the list, as an odd last
-## choice card is.
-func test_an_odd_last_equipment_card_is_wide() -> void:
+## A short last row of equipment shares the list's width, as a short last
+## row of choice cards does, so no row ends in a gap.
+func test_a_short_last_row_of_equipment_shares_the_width() -> void:
 	_wren_high()
 	game.state["hero"]["artifacts"] = ["compass", "cloak", "lamp"]
 	var ts := _screen()
 	ts.show_page("hero")
+	# Three cards in a list of four columns share one row and its width.
 	var grid: Control = ts._scroll.find_child("Equipment", true, false)
 	var last: Control = ts._scroll.find_child("Equipment_lamp", true, false)
-	eq(grid.get_child_count(), 2, "two cards share a row")
-	check(last != null and last.get_parent() != grid and last.custom_minimum_size.x > 2.0 * ts._card_width(), "the third card is wide")
+	eq(grid.get_child_count(), 3, "three cards share a row")
+	check(last != null and last.get_parent() == grid and last.custom_minimum_size.x > ts._card_width(), "the cards share the width")
 	_close()
 
 ## The equipment card on the Hero page, the map's hero sheet and the toast of
@@ -1479,7 +1495,7 @@ func test_troop_cards_show_each_state() -> void:
 	for i in range(4):
 		await game.get_tree().process_frame
 	var grid: GridContainer = ts._scroll.find_child("Recruits", true, false)
-	eq(grid.columns, 2, "two cards to a row")
+	eq(grid.columns, 4, "the four kinds share a row")
 	var order := []
 	var looks := {}
 	for card in grid.get_children():
@@ -1585,7 +1601,8 @@ func test_the_first_card_is_the_likely_action() -> void:
 		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
 	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
 	ts.show_page("troops")
-	check(_first_in_list(ts) is Label, "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	# The recruits' head row, with the hint, comes first.
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
 	_close()
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
@@ -1669,7 +1686,7 @@ func test_troops_settings_keep_the_scroll_and_cards_follow_the_width() -> void:
 	for i in range(4):
 		await game.get_tree().process_frame
 	check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "the list fits its panel: %d > %d" % [int(ts._panel.get_combined_minimum_size().x), int(ts._panel.size.x)])
-	eq(ts._troops_width, ts._card_width(), "cards built for the new width")
+	eq(ts._troops_width, ts._troop_card_width(), "cards built for the new width")
 	_close()
 
 ## The unit look shows the creature large, in front of its dwelling, with
@@ -2095,7 +2112,7 @@ func test_picture_pages_fit_at_every_size() -> void:
 				var box: Control = ts._dialog.get_child(1).get_child(0)
 				check(screen.encloses(box.get_global_rect()), "%d %s: inside the screen %s" % [w, step, str(box.get_global_rect())])
 			else:
-				check(ts._panel.size.x + 16 <= w * 0.5, "%d %s: panel width %d" % [w, step, int(ts._panel.size.x)])
+				check(absf(ts._panel.size.x - (w - 32)) < 1.0, "%d %s: the page spans the screen: %d" % [w, step, int(ts._panel.size.x)])
 				check(ts._panel.get_combined_minimum_size().x <= ts._panel.size.x + 1, "%d %s: the page is wider than its panel" % [w, step])
 			for n in root.find_children("*", "Button", true, false):
 				var b := n as Button
@@ -2203,8 +2220,13 @@ func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
 			eq(ts._scroll.scroll_vertical, moved, "%d: the list stays where the swipe from the %s left it" % [w, c.name])
 			if ts._dialog != null:
 				ts.handle_back()
-			# A tap on the same control still works after the swipe.
+			# A tap on the same control still works after the swipe. The list
+			# is shorter than the page under the garrison strip, so it scrolls
+			# the control into view first.
 			ts._scroll.scroll_vertical = 0
+			for i in range(3):
+				await game.get_tree().process_frame
+			ts._scroll.ensure_control_visible(c)
 			for i in range(3):
 				await game.get_tree().process_frame
 			if c.name != "Benefit":
@@ -3372,3 +3394,386 @@ func test_the_new_next_building_glows_in_place() -> void:
 		eq(glowing, [nb["key"]], "%d: one card glows" % w)
 		check(not ts._cards[first].get_meta("next", false), "%d: the built card no longer glows" % w)
 		_close()
+
+# --- Version 0.6.0: the town fills the screen --------------------------------
+
+## The green "+N" on the hero's row promises troops that a send gives now.
+## Away from Saltmere and the signal posts the send cannot happen, so the row
+## shows the army as it is, with no "+N" and no new picture. At the town the
+## same troops carry their "+N".
+func test_the_army_row_shows_gains_only_when_a_send_can_happen() -> void:
+	for at in [[false, false], [true, false], [false, true]]:
+		_fresh(1500)
+		game.state["town"]["garrison"] = {"quay_guard": 8, "bell_warden": 2}
+		var ts := _screen(at[0], at[1], 1280, 720)
+		ts.show_page("troops")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var card: Control = ts._scroll.find_child("SendCard", true, false)
+		var army: Control = card.find_child("Army", true, false)
+		var badges := []
+		var news := 0
+		for tile in _tiles(army):
+			if tile.badge != "":
+				badges.append(tile.badge)
+			if tile.band_text == "new":
+				news += 1
+		var can_send: bool = at[0] or at[1]
+		var where := "town" if at[0] else ("post" if at[1] else "away")
+		eq(_exact(card, "Send troops to the hero").disabled, not can_send, "%s: Send is %s" % [where, "on" if can_send else "off"])
+		if can_send:
+			check(not badges.is_empty(), "%s: the joining troops carry their +N" % where)
+			eq(news, 1, "%s: the Bell Wardens would start a new group" % where)
+		else:
+			eq(badges, [], "%s: no +N while the send cannot happen" % where)
+			eq(news, 0, "%s: no new picture while the send cannot happen" % where)
+			eq(_tiles(army).size(), game.state["army"].size(), "%s: the army as it is" % where)
+		_close()
+
+## A build that unlocks another building moves that building's card up to
+## the ready group at once, at the end of the group, with its Build button.
+## The card the player built stays under the finger, so the list does not
+## jump. Library waits for the study, and stables wait for the briar range.
+func test_a_build_moves_the_buildings_it_unlocks_to_the_ready_group() -> void:
+	for w in [1280, 1600]:
+		for c in [["study", "library"], ["briar", "stables"]]:
+			_fresh(9000)
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("buildings")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var built: String = c[0]
+			var unlocked: String = c[1]
+			check(ts._building_groups["waiting"].has(unlocked), "%d: %s waits at first" % [w, unlocked])
+			var card: Control = ts._cards[built]
+			ts._scroll.ensure_control_visible(card)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var y0: float = card.get_global_rect().position.y
+			ts._build(built)
+			for i in range(4):
+				await game.get_tree().process_frame
+			check(ts._building_groups["ready"].has(unlocked), "%d: %s is ready at once" % [w, unlocked])
+			check(not ts._building_groups["waiting"].has(unlocked), "%d: %s left the waiting group" % [w, unlocked])
+			var after: Control = ts._cards[built]
+			check(absf(after.get_global_rect().position.y - y0) <= 1.0, "%d: the %s card stays under the finger: %d then %d" % [w, built, int(y0), int(after.get_global_rect().position.y)])
+			check(after.find_child("JustBuilt", true, false) != null, "%d: the %s card says Built in place" % [w, built])
+			var b := _button(ts._cards[unlocked], "Build ·")
+			check(b != null and not b.disabled, "%d: %s has its Build button" % [w, unlocked])
+			# Its card sits above the caption of the waiting group, if that
+			# group still has a card.
+			var waiting_y := INF
+			for l in ts._scroll.find_children("*", "Label", true, false):
+				if (l as Label).text == "Needs another building first":
+					waiting_y = (l as Label).get_global_rect().position.y
+			check(ts._cards[unlocked].get_global_rect().position.y < waiting_y, "%d: %s is above the waiting group" % [w, unlocked])
+			_close()
+
+## Buildings, Troops and Hero cover the painting from the left margin to the
+## right margin under the top bar, at both phones, the desktop and a phone
+## with a cutout on one side (1540). The Steward page leaves the painting in
+## view. Each full page shows its cards in rows of three or more, with
+## pictures larger than the old half-width list gave (about 250 wide), and
+## nothing on it is clipped or off the page.
+func test_full_pages_cover_the_painting_and_show_more_cards() -> void:
+	for w in [1280, 1540, 1560, 1600]:
+		_fresh(3200)
+		for k in ["hall", "briar", "stables", "study"]:
+			Town.restore(game.state["town"], k)
+		game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4}
+		game.state["hero"]["xp"] = 300
+		game.state["hero"]["picks"] = [{"level": 2, "offers": ["attack", "leadership"], "pick": "attack"},
+			{"level": 3, "offers": ["spell:haste", "fortune"], "pick": "fortune"}]
+		var ts := _screen(true, false, w, 720)
+		for i in range(3):
+			await game.get_tree().process_frame
+		check(ts._panel.size.x < w * 0.6, "%d: the steward panel leaves the painting in view" % w)
+		for pg in ["buildings", "troops", "hero"]:
+			ts.show_page(pg)
+			for i in range(4):
+				await game.get_tree().process_frame
+			var at := "%d %s" % [w, pg]
+			var r: Rect2 = ts._panel.get_global_rect()
+			eq(r.position, Vector2(ts.MARGIN, ts.TOP_BAR), "%s: the page starts under the top bar" % at)
+			eq(r.end.x, w - ts.MARGIN, "%s: the page reaches the right margin" % at)
+			check(r.end.y <= 720 - ts.MARGIN + 0.5, "%s: the page ends above the bottom margin" % at)
+			check(ts._panel.get_combined_minimum_size().x <= r.size.x + 1, "%s: the page fits its panel" % at)
+			check(not ts._pin.visible, "%s: no pin over the page" % at)
+			var grid: GridContainer = null
+			for g in ts._scroll.find_children("*", "GridContainer", true, false):
+				if (g as GridContainer).columns >= 3:
+					grid = g
+					break
+			check(grid != null, "%s: a row of three or more cards" % at)
+			for n in ts._panel.find_children("*", "Button", true, false):
+				var b := n as Button
+				if b.is_visible_in_tree():
+					check(b.get_combined_minimum_size().x <= b.size.x + 1, "%s: button '%s' clipped" % [at, b.text])
+					check(b.get_global_rect().end.x <= r.end.x, "%s: button '%s' off the page" % [at, b.text])
+		ts.show_page("buildings")
+		for i in range(3):
+			await game.get_tree().process_frame
+		eq(ts._columns(), 3 if w < 1500 else 4, "%d: building cards to a row" % w)
+		var pic: Control = ts._cards["inn"].find_child("Picture_inn", true, false)
+		check(pic.size.x >= 330.0, "%d: a building picture is %d wide" % [w, int(pic.size.x)])
+		_close()
+
+## The kinds in the strip and their counts, as "type:count" in tier order.
+func _strip_counts(ts: Control) -> Array:
+	var out := []
+	for tile in ts._strip.tiles():
+		out.append("%s:%d" % [tile.type_key, tile.count])
+	return out
+
+## The garrison strip shows on every page, about a fifth of the screen high,
+## with the word "Garrison" and one picture with its count for each kind that
+## waits in Saltmere. Under a full page it is as wide as the page. Beside the
+## steward panel it sits along the bottom of the painting. It never covers the
+## page, the top bar or the pin. With nobody in the garrison it says so and
+## keeps its height. Widths: both phones, the desktop, and a phone with a
+## cutout on one side (1540).
+func test_the_garrison_strip_shows_on_every_page() -> void:
+	var Garrison: Script = load("res://ui/town_garrison.gd")
+	var cases := {"empty": {}, "two": {"briar_scout": 8, "quay_guard": 12},
+		"four": {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}}
+	check(Garrison.HEIGHT >= 0.17 * 720 and Garrison.HEIGHT <= 0.21 * 720, "the strip is about a fifth of the screen: %d" % int(Garrison.HEIGHT))
+	for w in [1280, 1540, 1560, 1600]:
+		for c in cases:
+			_fresh(1500)
+			game.state["town"]["garrison"] = cases[c].duplicate()
+			var ts := _screen(true, false, w, 720)
+			for pg in ["steward", "buildings", "troops", "hero"]:
+				ts.show_page(pg)
+				for i in range(4):
+					await game.get_tree().process_frame
+				var at := "%d %s %s" % [w, c, pg]
+				var strip: Control = ts._strip
+				var r: Rect2 = strip.get_global_rect()
+				var p: Rect2 = ts._panel.get_global_rect()
+				check(strip.is_visible_in_tree(), "%s: the strip shows" % at)
+				eq(r.size.y, Garrison.HEIGHT, "%s: the strip keeps its height" % at)
+				check(Rect2(0, ts.TOP_BAR, w, 720 - ts.TOP_BAR).encloses(r), "%s: the strip is on the screen under the top bar: %s" % [at, str(r)])
+				check(not r.intersects(p), "%s: the strip and the page do not overlap: %s %s" % [at, str(r), str(p)])
+				check(not ts._pin.visible or not r.intersects(ts._pin.get_global_rect()), "%s: the pin is clear of the strip" % at)
+				eq(r.end.y, 720 - ts.MARGIN, "%s: the strip sits at the bottom" % at)
+				if pg == "steward":
+					check(r.position.x >= p.end.x + 8, "%s: the strip is beside the steward panel" % at)
+					eq(r.end.x, w - ts.MARGIN, "%s: the strip reaches the right margin" % at)
+					check(r.size.x >= 400, "%s: the strip is %d wide" % [at, int(r.size.x)])
+				else:
+					eq(r.position.x, ts.MARGIN, "%s: the strip starts at the left margin" % at)
+					eq(r.size.x, p.size.x, "%s: the strip is as wide as the page" % at)
+					check(p.end.y < r.position.y, "%s: the page ends above the strip" % at)
+				var text := _all_text(strip)
+				check(text.contains("Garrison"), "%s: the strip says Garrison" % at)
+				var want := []
+				for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden"]:
+					if cases[c].has(t):
+						want.append("%s:%d" % [t, cases[c][t]])
+				eq(_strip_counts(ts), want, "%s: a picture for each kind, in tier order" % at)
+				eq(text.contains("No troops wait here"), c == "empty", "%s: an empty garrison says so" % at)
+				for tile in ts._strip.tiles():
+					check(tile.size.y >= UI.TOUCH and tile.size.x >= UI.TOUCH, "%s: a picture is %s" % [at, str(tile.size)])
+					check(r.encloses(tile.get_global_rect()), "%s: a picture fits the strip" % at)
+					eq(tile.label_text(), str(tile.count), "%s: the count in the band" % at)
+				for n in strip.find_children("*", "Label", true, false):
+					var l := n as Label
+					if l.is_visible_in_tree():
+						check(l.get_minimum_size().x <= l.size.x + 1, "%s: label '%s' clipped" % [at, l.text])
+			_close()
+
+## The strip follows each change to the garrison at once: a hire marks the
+## kind with a green "+N", a send empties it, troops that Auto-send takes on
+## the way leave it, and Hester's hire on a new day fills it.
+func test_the_garrison_strip_follows_each_change() -> void:
+	_fresh(1500)
+	game.state["town"]["pool"] = {"quay_guard": 8}
+	var ts := _screen(true, false, 1600, 720)
+	ts.show_page("troops")
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "nobody waits at first")
+	ts._hire_some("quay_guard", 4, true)
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), ["quay_guard:4"], "a hire shows at once")
+	eq(ts._strip.tiles()[0].badge, "+4", "the hired troops carry +4")
+	ts.call_troops()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "a send empties the strip")
+	check(_all_text(ts._strip).contains("No troops wait here"), "and it says so")
+	# Auto-send takes troops on the way. The map saves and tells the game.
+	game.state["town"]["garrison"] = {"briar_scout": 6}
+	game.changed.emit()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), ["briar_scout:6"], "the strip follows the save")
+	game.state["town"]["auto_send"] = true
+	Town.call_reinforcements(game.state)
+	game.changed.emit()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "troops that Auto-send took are gone")
+	# Hester hires on the new day, into the garrison.
+	game.state["town"]["auto_recruit"] = true
+	game.state["town"]["pool"] = {"quay_guard": 5}
+	game.state["gold"] = 3000
+	game.end_day()
+	await game.get_tree().process_frame
+	var hired: int = int(game.state["town"]["garrison"].get("quay_guard", 0))
+	check(hired > 0, "Hester hired on the new day")
+	eq(_strip_counts(ts), ["quay_guard:%d" % hired], "the new day's hire shows at once")
+	_close()
+
+## A tap on a picture in the garrison strip opens that group's closer look
+## with its count, and Back closes it. A tap on "Garrison" opens the Troops
+## page, and on the Troops page it brings the send card into view. No tap on
+## the strip spends gold or moves troops, and a tap on it disarms an armed
+## Build button without building.
+func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
+	for w in [1280, 1600]:
+		_fresh(5000)
+		game.state["town"]["garrison"] = {"quay_guard": 12, "briar_scout": 8}
+		var ts := _screen(true, false, w, 720)
+		for i in range(3):
+			await game.get_tree().process_frame
+		var gold := int(game.state["gold"])
+		var army: Array = game.state["army"].duplicate(true)
+		var tile: Control = ts._strip.tiles()[1]
+		await _tap_on(tile)
+		eq(_look(ts), "UnitLook", "%d: a tap on a picture opens its look" % w)
+		check(_all_text(ts._dialog).contains("8 Briar Scouts"), "%d: the look names the group: %s" % [w, _all_text(ts._dialog)])
+		check(ts.handle_back(), "%d: Back closes the look" % w)
+		eq(ts.page, "steward", "%d: and stays on the page" % w)
+		await game.get_tree().process_frame
+		await _tap_on(ts._strip.find_child("Word", true, false))
+		eq(ts.page, "troops", "%d: a tap on Garrison opens the Troops page" % w)
+		if ts._scroll == null:
+			_close()
+			continue
+		ts._scroll.scroll_vertical = 100000
+		for i in range(3):
+			await game.get_tree().process_frame
+		await _tap_on(ts._strip.find_child("Word", true, false))
+		for i in range(3):
+			await game.get_tree().process_frame
+		var send: Control = ts._scroll.find_child("SendCard", true, false)
+		check(ts._scroll.get_global_rect().intersects(send.get_global_rect()), "%d: on the Troops page it shows the send card" % w)
+		ts.show_page("buildings")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var b := _build_button_in_view(ts)
+		b.pressed.emit()
+		check(ts.armed() == b, "%d: Build is armed" % w)
+		var built: int = game.state["town"]["built"].size()
+		await _tap_on(ts._strip.tiles()[0])
+		check(ts.armed() == null, "%d: a tap on the strip disarms Build" % w)
+		eq(game.state["town"]["built"].size(), built, "%d: and builds nothing" % w)
+		ts.handle_back()
+		eq(int(game.state["gold"]), gold, "%d: the strip spent no gold" % w)
+		eq(game.state["town"]["garrison"], {"quay_guard": 12, "briar_scout": 8}, "%d: the garrison stays" % w)
+		eq(game.state["army"], army, "%d: the army stays" % w)
+		_close()
+
+## The top bar keeps room for four more counters beside the gold, each a
+## small icon with a number, at the desktop's 1280 units and with a cutout
+## on one side. With them the bar still fits: nothing is clipped, Back to the
+## map stays on the screen, and the words about the lanterns give way first.
+func test_the_top_bar_has_room_for_four_more_counters() -> void:
+	var TownIcon: Script = load("res://ui/town_icon.gd")
+	for w in [1280, 1540, 1600]:
+		_fresh(12345)
+		var ts := _screen(true, false, w, 720)
+		await game.get_tree().process_frame
+		var gold: Control = ts._purse.get_node("Counter_gold")
+		eq(_all_text(gold), "12345\n+500 a day", "%d: the gold as a number and the income" % w)
+		check(gold.get_child(0) is Control and gold.get_child(0).get_script() == TownIcon, "%d: a coin before the gold" % w)
+		for k in ["timber", "stone", "salt", "glass"]:
+			ts.add_counter(TownIcon.new("hammer", 22), "999", k)
+		ts._layout()
+		for i in range(3):
+			await game.get_tree().process_frame
+		var bar: Control = ts._bar
+		check(bar.get_combined_minimum_size().x <= w - 2 * ts.MARGIN + 0.5, "%d: the bar fits: %d" % [w, int(bar.get_combined_minimum_size().x)])
+		var back := _exact(ts, "Back to the map")
+		check(Rect2(0, 0, w, 720).encloses(back.get_global_rect()), "%d: Back to the map is on the screen" % w)
+		check(back.get_global_rect().size.y >= UI.TOUCH, "%d: Back is a touch target" % w)
+		for n in bar.find_children("*", "Label", true, false):
+			var l := n as Label
+			if l.is_visible_in_tree():
+				check(l.get_minimum_size().x <= l.size.x + 1, "%d: label '%s' clipped" % [w, l.text])
+		var chip: Rect2 = ts._purse.get_global_rect()
+		check(chip.position.x > ts._pips.get_global_rect().end.x, "%d: the purse is clear of the lanterns" % w)
+		check(not chip.intersects(back.get_global_rect()), "%d: the purse is clear of Back" % w)
+		check(not chip.intersects(ts._panel.get_global_rect()), "%d: the purse is clear of the page" % w)
+		_close()
+
+## Every Build and Hire button gets its price from one place: the verb, a
+## dot, the gold and a coin. On the cards at 1280 units a Build button keeps
+## room for three more small icons with numbers, and a Hire button on a
+## troop card keeps 80 pixels, room for two short ones.
+func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
+	_fresh(9000)
+	for k in ["hall", "briar", "stables"]:
+		Town.restore(game.state["town"], k)
+	game.state["town"]["pool"] = {"quay_guard": 12, "briar_scout": 9, "hillrunner": 6}
+	var ts := _screen(true, false, 1280, 720)
+	for pg in ["buildings", "troops"]:
+		ts.show_page(pg)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var seen := 0
+		for n in ts._scroll.find_children("*", "Button", true, false):
+			var b := n as Button
+			if not b.has_meta("cost"):
+				check(not b.text.contains(" · "), "%s: '%s' has a price but no cost" % [pg, b.text])
+				continue
+			seen += 1
+			eq(b.text, "%s · %d" % [b.get_meta("verb"), int(b.get_meta("cost"))], "%s: the price on '%s'" % [pg, b.text])
+			check(b.icon != null, "%s: '%s' has a coin" % [pg, b.text])
+			# The room beside the text and the coin, whatever width the card
+			# gives the button.
+			var spare: float = b.size.x - b.get_minimum_size().x
+			if b.text.begins_with("Build"):
+				check(spare >= 3 * ts.COST_PAIR, "%s: '%s' keeps %d px, room for three more costs" % [pg, b.text, int(spare)])
+			elif b.name.begins_with("Hire_"):
+				check(spare >= 80.0, "%s: '%s' keeps %d px, room for two short costs" % [pg, b.text, int(spare)])
+		check(seen >= 3, "%s: %d priced buttons" % [pg, seen])
+	ts.show_page("buildings")
+	await game.get_tree().process_frame
+	var b := _build_button_in_view(ts)
+	b.pressed.emit()
+	eq(b.text, "Tap again · %d" % int(b.get_meta("cost")), "the armed price")
+	ts._disarm()
+	eq(b.text, "Build · %d" % int(b.get_meta("cost")), "the price comes back")
+	ts.open_hire_picker("quay_guard", 4)
+	check(_exact(ts._dialog, "Hire 4 for 240 gold") != null, "the picker's long form")
+	_close()
+
+## A purchase button that goes back from "Tap again" gets its price again
+## through `show_cost`, so its verb, its cost and its text agree, as they did
+## before the first tap. Back, the timeout and a disarm all put it back.
+func test_a_disarmed_price_comes_back_through_one_place() -> void:
+	_fresh(9000)
+	game.state["town"]["pool"] = {"quay_guard": 8}
+	var ts := _screen(true, false, 1280, 720)
+	for pg in ["buildings", "troops"]:
+		for way in ["back", "timeout", "disarm"]:
+			ts.show_page(pg)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var b: Button = _build_button_in_view(ts) if pg == "buildings" else _button(ts._scroll, "Hire all")
+			check(b != null, "%s: a priced button" % pg)
+			if b == null:
+				continue
+			var verb: String = b.get_meta("verb")
+			var cost := int(b.get_meta("cost"))
+			b.pressed.emit()
+			check(ts.armed() == b, "%s %s: armed" % [pg, way])
+			match way:
+				"back": ts.handle_back()
+				"timeout": ts._disarm_if(ts._armed_at)
+				"disarm": ts._disarm()
+			var at := "%s %s" % [pg, way]
+			check(ts.armed() == null, "%s: disarmed" % at)
+			eq(b.get_meta("verb"), verb, "%s: the verb comes back" % at)
+			eq(int(b.get_meta("cost")), cost, "%s: the cost stays" % at)
+			eq(b.text, "%s · %d" % [verb, cost], "%s: the text matches the verb and the cost" % at)
+			check(b.icon != null, "%s: the coin stays" % at)
+	_close()

@@ -14,9 +14,13 @@ from __future__ import annotations
 import configparser
 import importlib
 import math
+import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pyloudnorm
@@ -27,6 +31,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
+import acoustic  # noqa: E402
+import analyse  # noqa: E402
+import chamber  # noqa: E402
 import engine  # noqa: E402
 from notation import Chord, chord, chord_at, pitch, seq, voice  # noqa: E402
 from render import EFFECTS, ENDINGS, MUSIC  # noqa: E402
@@ -73,6 +80,89 @@ def build(name: str) -> engine.Piece:
 
 def rms_db(y: np.ndarray) -> float:
     return 20 * math.log10(math.sqrt(float((y ** 2).mean())))
+
+
+class AcousticMix(unittest.TestCase):
+
+    def test_review_measures_the_repeat_even_before_godot_imports_an_ending(self):
+        """Both exports and game files skip the opening so the review checks the join players hear."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ENDINGS:
+                expected = engine.loop_start_frame(build(name))
+                for folder in (Path(tmp), AUDIO):
+                    self.assertEqual(analyse.loop_frame(folder / f"{name}.ogg", engine.SR), expected)
+
+    def test_mix_uses_only_scored_parts_and_keeps_the_source_balance(self):
+        """Every fader has a recorded part and mixing twice cannot accumulate level changes."""
+        self.assertEqual(set(acoustic.TRIMS), set(LOOPS))
+        for name in LOOPS:
+            with self.subTest(name):
+                piece = build(name)
+                names = {p.name for p in piece.parts}
+                self.assertLessEqual(set(acoustic.TRIMS[name]), names)
+                self.assertLessEqual(set(acoustic.RIDES.get(name, {})), names)
+                mixed = acoustic.balance(piece)
+                self.assertEqual(piece, build(name))
+                self.assertEqual(mixed, acoustic.balance(piece))
+
+    def test_recorded_instruments_cover_the_score(self):
+        """Each pitch has a recorded region so switching players cannot silently drop a note."""
+        self.assertEqual(set(chamber.INSTRUMENTS), set(LOOPS))
+        self.assertEqual(set(chamber.TRIMS), set(LOOPS))
+        root = engine.TOOLCHAIN / "chamber"
+        for name in LOOPS:
+            piece = build(name)
+            parts = {p.name for p in piece.parts}
+            self.assertLessEqual(set(chamber.INSTRUMENTS[name]), parts)
+            self.assertLessEqual(set(chamber.TRIMS[name]), parts)
+            for part in piece.parts:
+                instrument = chamber.instrument(name, part.name)
+                if instrument:
+                    with self.subTest(track=name, part=part.name, patch=instrument):
+                        sfz = chamber.playback_path(root, instrument).read_text()
+                        self.assertNotIn("lorand=", sfz)
+                        # The Kawai patch comments out some regions and
+                        # maps release noise separately from key strikes.
+                        attacks = re.sub(r"//.*", "", sfz).split("trigger=release")[0]
+                        keys = set()
+                        for region in attacks.split("<region>")[1:]:
+                            lo = int(re.search(r"^lokey=(\d+)", region, re.M)[1])
+                            hi = int(re.search(r"^hikey=(\d+)", region, re.M)[1])
+                            keys.update(range(lo, hi + 1))
+                        self.assertLessEqual({n.p for n in part.notes}, keys)
+
+    def test_sfizz_must_repeat_a_take_before_it_reaches_the_mix(self):
+        """A one-off playback error cannot change a loop on the next build."""
+        piece = build("map")
+        part = next(p for p in piece.parts if p.name == "violins")
+        reference = np.array([-1.0, 1.0])
+        for sequence in ((1, 1), (1, 2, 1), (1, 2, 2), (1, 2, 3)):
+            takes = iter(sequence)
+
+            def player(command, **kwargs):
+                output = Path(command[command.index("--wav") + 1])
+                take = next(takes)
+                sf.write(output, np.array([[take, -1]], dtype=np.int16), engine.SR)
+                return subprocess.CompletedProcess(command, 0)
+
+            with self.subTest(sequence=sequence), patch("chamber.subprocess.run", side_effect=player):
+                if len(set(sequence)) == 3:
+                    with self.assertRaisesRegex(RuntimeError, "map/violins"):
+                        chamber.substitute(part, piece, reference)
+                else:
+                    result = chamber.substitute(part, piece, reference)
+                    self.assertAlmostEqual(np.std(result), 1.0)
+                self.assertEqual(list(takes), [])
+
+    def test_stings_bypass_the_music_mix(self):
+        """A sting can share the music's instruments without changing its level or release."""
+        part = next(p for p in build("map").parts if p.name == "violins")
+        sting = engine.Piece("sting", bpm=100, beats=4, parts=[part], loop=False)
+        self.assertIsNone(chamber.instrument(sting.name, part.name))
+        self.assertIs(acoustic.balance(sting), sting)
+        samples = np.ones((engine.SR, 2))
+        acoustic.phrase(samples, sting, part, engine.SR)
+        np.testing.assert_array_equal(samples, 1.0)
 
 
 class MusicFiles(unittest.TestCase):

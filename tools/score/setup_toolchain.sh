@@ -7,12 +7,14 @@
 #   mamba/       a micromamba binary and its package cache
 #   env/         Python 3.12, FluidSynth, libsndfile and the Python libraries
 #   soundfont/   MuseScore_General.sf2 (MIT licence) and its licence files
+#   chamber/     sfizz_render, VSCO 2 CE and VCSL (CC0 recordings)
 #   cache/       rendered stems, reused when a part has not changed
 #
 # The script is safe to rerun. It verifies the soundfont's SHA-256, because
 # a different soundfont version would change the sound of every asset.
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
 root="${LANTERN_AUDIO_TOOLCHAIN:-$HOME/.local/share/three-lanterns-toolchain/audio}"
 sf_url="https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General"
 sf_sha256="ee51d2c4b1525e70f19a45909c4fd7a2e26d91d115fa89dbf5a6bc413d8b9bf3"
@@ -38,6 +40,25 @@ for f in MuseScore_General_License.md MuseScore_General_Readme.md MuseScore_Gene
 done
 [ -f MuseScore_General.sf2 ] || curl -sSfO "$sf_url/MuseScore_General.sf2"
 echo "$sf_sha256  MuseScore_General.sf2" | shasum -a 256 -c -
+
+# The upstream macOS binary is Intel-only. Apple Silicon runs it through
+# Rosetta. Other systems can supply their own sfizz_render 1.2.3.
+mkdir -p "$root/chamber"
+cd "$root/chamber"
+if [ -n "${SFIZZ_RENDER:-}" ]; then
+  player="$SFIZZ_RENDER"
+elif [ "$(uname -s)" = Darwin ]; then
+  player="$root/chamber/sfizz-1.2.3-macos/usr/local/bin/sfizz_render"
+  if [ ! -x "$player" ]; then
+    curl -fsSL --retry 3 https://github.com/sfztools/sfizz/releases/download/1.2.3/sfizz-1.2.3-macos.tar.gz -o sfizz.tar.gz
+    echo "f3c2b4c562abfb1d182fb950503285637e7dee6c9b45baa2a06172923c76a4c7  sfizz.tar.gz" | shasum -a 256 -c -
+    tar -xzf sfizz.tar.gz
+  fi
+else
+  player=sfizz_render
+fi
+"$player" --help >/dev/null
+"$root/env/bin/python" -B "$here/fetch_samples.py" "$root/chamber"
 
 echo "Toolchain ready in $root"
 echo "Python: $root/env/bin/python"

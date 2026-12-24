@@ -1,13 +1,11 @@
-"""Render scored parts to audio with FluidSynth, then mix and master them.
+"""Render dry parts with FluidSynth and sfizz, then mix and master them.
 
-Each part becomes its own MIDI file, and FluidSynth renders it dry with its
-own reverb and chorus off. Python then pans, filters, mixes, adds a
-synthetic concert-hall reverb and masters the result. Rendering each part
-dry keeps every mixing decision in this file, where it can be reviewed.
+FluidSynth provides a level reference for each part. For an instrument
+listed in chamber.py, sfizz plays the same MIDI file and supplies the
+recording for the mix. Stings use the FluidSynth recording directly.
 
-The toolchain lives outside the repository. ``TOOLCHAIN`` defaults to
-``~/.local/share/three-lanterns-toolchain/audio`` and holds ``env/`` (Python,
-FluidSynth) and ``soundfont/MuseScore_General.sf2``. See ``README.md``.
+The toolchain lives outside the repository. See README.md for the player,
+instrument libraries and stem cache under LANTERN_AUDIO_TOOLCHAIN.
 """
 
 from __future__ import annotations
@@ -28,6 +26,8 @@ import pyloudnorm
 import soundfile as sf
 from scipy import ndimage, signal
 
+import acoustic
+import chamber
 from notation import Note
 
 SR = 44100
@@ -218,14 +218,14 @@ def write_midi(part: Part, piece: Piece, path: Path) -> None:
 
 
 def render_part(part: Part, piece: Piece) -> np.ndarray:
-    """Render one part dry to a stereo float array, with its layers mixed in."""
+    """Return a stereo stem at the level of the original layered part."""
     audio = _render_preset(part, piece)
     for program, gain_db, *cents in part.layers:
         layer = replace(part, program=program, layers=[], detune=cents[0] if cents else 0.0)
         layer = _render_preset(layer, piece) * db(gain_db)
         n = max(len(audio), len(layer))
         audio = np.pad(audio, ((0, n - len(audio)), (0, 0))) + np.pad(layer, ((0, n - len(layer)), (0, 0)))
-    return audio
+    return chamber.substitute(part, piece, audio)
 
 
 def _render_preset(part: Part, piece: Piece) -> np.ndarray:
@@ -297,6 +297,7 @@ def stereo_reverb(x: np.ndarray, ir: np.ndarray) -> np.ndarray:
 
 def mix(piece: Piece, workers: int = 6) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Render every part, mix them and return (stereo mix, dry stems)."""
+    piece = acoustic.balance(piece)
     with futures.ThreadPoolExecutor(workers) as pool:
         stems = list(pool.map(lambda p: render_part(p, piece), piece.parts))
     n = max(len(s) for s in stems)
@@ -313,11 +314,14 @@ def mix(piece: Piece, workers: int = 6) -> tuple[np.ndarray, dict[str, np.ndarra
             mid, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2 * part.width
             x = np.stack([mid + side, mid - side], axis=1)
         x *= db(part.gain_db)
+        acoustic.phrase(x, piece, part, SR)
         named[part.name] = x
         dry += x
         send += x * part.reverb
     wet = stereo_reverb(send, hall_ir(piece.rt60, seed=piece.seed))
-    return dry + piece.wet * wet, named
+    full = dry + piece.wet * wet
+    acoustic.ride(full, piece, acoustic.LOOP_BALANCE.get(piece.name, []), SR)
+    return full, named
 
 
 # --- Mastering --------------------------------------------------------------

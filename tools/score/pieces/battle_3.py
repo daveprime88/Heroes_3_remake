@@ -242,6 +242,6 @@ def build() -> Piece:
         kt.add([Note(beat(bar), 2.0, 57, v=82 if bar != 33 else 66)])
 
     parts = [low, spic, cb, vc, vla, vln2, vln, trem, bsn, clr, ob, hn, tpt, tbn, tb, tp, bd, kt]
-    # At this target the climax in bars 37-40 measures -14.67 LUFS after normalisation.
-    return Piece("battle_3", bpm=116, beats=44 * B, parts=orchestra(parts), rt60=1.9, wet=0.26, lufs=-16.94,
+    # Reserve headroom for the peaks of the short bows after Vorbis encoding.
+    return Piece("battle_3", bpm=116, beats=44 * B, parts=orchestra(parts), rt60=1.9, wet=0.26, lufs=-16.94, ceiling_db=-2.0,
                  chords=allc)

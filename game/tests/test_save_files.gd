@@ -234,6 +234,7 @@ func test_a_battle_saved_by_an_earlier_build_resumes_as_it_was() -> void:
 		var g := _game("old_battle")
 		_write(g.save_path, _read(dir + f))
 		check(g.load_game(), f + " loads")
+		eq(Progression.unseen_spells(g.state), [], f + " shows no new spell")
 		var r: Battle = g.resume_battle()
 		eq(r.outcome, want["outcome"], f + " outcome")
 		eq(r.commands.size(), g.state["battle"]["commands"].size(), f + " orders that replay")

@@ -19,7 +19,9 @@ const TABLE := {
 }
 
 ## The stock of a new adventure, and of a save from before materials existed.
-const START := {"timber": 3, "stone": 3, "bronze": 1}
+## It pays for the Briar Range and then the Hill Stables, so a player who
+## claims no site can still raise Hillrunners.
+const START := {"timber": 4, "stone": 3, "bronze": 1}
 
 ## What the Moonlit Market charges in gold for one unit, once it is open.
 const MARKET := {"timber": 200, "stone": 200, "bronze": 350}

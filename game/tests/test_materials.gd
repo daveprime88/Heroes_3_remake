@@ -25,13 +25,13 @@ static func _new_objects() -> Array:
 
 # --- Stock and prices ---------------------------------------------------------
 
-## A new adventure starts with 3 timber, 3 stone and 1 bell bronze, and a
+## A new adventure starts with 4 timber, 3 stone and 1 bell bronze, and a
 ## save keeps them through the JSON round trip.
 func test_a_new_adventure_has_the_start_stock() -> void:
 	game.new_game("guardian", 21)
-	eq(game.state["stock"], {"timber": 3, "stone": 3, "bronze": 1}, "start stock")
+	eq(game.state["stock"], {"timber": 4, "stone": 3, "bronze": 1}, "start stock")
 	game.restore_snapshot(game.snapshot())
-	eq(game.state["stock"], {"timber": 3, "stone": 3, "bronze": 1}, "stock after a round trip")
+	eq(game.state["stock"], {"timber": 4, "stone": 3, "bronze": 1}, "stock after a round trip")
 	eq(typeof(game.state["stock"]["timber"]), TYPE_INT, "whole numbers after a round trip")
 
 ## A save from before materials existed has the start stock. It gets it
@@ -41,8 +41,8 @@ func test_an_old_save_gets_the_start_stock_once() -> void:
 	eq(Materials.stock(s), Materials.START, "stock of a save without the key")
 	check(not s.has("stock"), "reading adds no key")
 	Materials.add(s, "timber", -2)
-	eq(s["stock"], {"timber": 1, "stone": 3, "bronze": 1}, "the first change writes the start stock")
-	Materials.add(s, "timber", -1)
+	eq(s["stock"], {"timber": 2, "stone": 3, "bronze": 1}, "the first change writes the start stock")
+	Materials.add(s, "timber", -2)
 	eq(Materials.have(s, "timber"), 0, "no second gift of the start stock")
 	Materials.add(s, "timber", -5)
 	eq(Materials.have(s, "timber"), 0, "stock never goes below zero")

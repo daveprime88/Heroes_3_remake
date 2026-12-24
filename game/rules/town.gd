@@ -324,8 +324,9 @@ static func reinforcements(town: Dictionary) -> Dictionary:
 			out[t] = have - stay
 	return out
 
-## Moves reinforcements into the hero's army. Joins existing stacks of the same
-## kind. The army holds at most 7 stacks, so extra kinds stay in the garrison.
+## Moves reinforcements into the hero's army. They join the first stack of
+## the same kind, once, even when the army has two stacks of that kind. The
+## army holds at most 7 stacks, so extra kinds stay in the garrison.
 static func call_reinforcements(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var moved := {}
@@ -336,6 +337,7 @@ static func call_reinforcements(state: Dictionary) -> Dictionary:
 			if a["type"] == t:
 				a["count"] = int(a["count"]) + r[t]
 				joined = true
+				break
 		if not joined:
 			if state["army"].size() >= 7:
 				continue

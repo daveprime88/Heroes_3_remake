@@ -401,6 +401,19 @@ func test_morning_report_items() -> void:
 	check(not DayChange.has_news([{"kind": "gold", "amount": 500}]), "a night with only gold has no other news")
 	check(DayChange.has_news(DayChange.items(news, {})), "a busy night has news")
 
+## What Hester did comes before what the sites sent, and each material is
+## one short item. A line that does not fit keeps whole items and ends with
+## "and more".
+func test_news_summary_puts_hester_first_and_fits_whole_items() -> void:
+	var s := Journey.news_summary(["Day 11: +1050 gold.", "The Sawmill sent 2 timber.", "The Quarry sent 2 stone.",
+		"The Bell Foundry sent 1 bell bronze.", "Hester built the Seaside Inn. +1 morale for the army. Travellers bring news.",
+		"Hester hired 8 Quay Guards for the garrison."], 11)
+	eq(s, "Day 11  ·  +1050 gold  ·  Hester built the Seaside Inn.  ·  Hester hired 8 Quay Guards.  ·  +2 timber  ·  +2 stone  ·  +1 bell bronze", "summary")
+	eq(Journey.fit_news(s, func(t: String) -> bool: return true), s, "a line that fits stays whole")
+	var short := Journey.fit_news(s, func(t: String) -> bool: return t.length() <= 70)
+	eq(short, "Day 11  ·  +1050 gold  ·  Hester built the Seaside Inn.  ·  and more", "a long line ends with whole items")
+	eq(Journey.fit_news(s, func(t: String) -> bool: return false), "Day 11  ·  and more", "the day always stays")
+
 ## The hint line puts all of Hester's hires in one sentence, so a busy night
 ## fits.
 func test_news_summary_joins_the_hires() -> void:

@@ -235,6 +235,65 @@ func test_preview_hint_is_renewed_after_a_rest() -> void:
 	adv._end_day()
 	check(adv._info.text.contains("arrival today"), "after the rest: " + adv._info.text)
 
+## With a route planned, a tap on the blue candle next to the hero uses the
+## candle and clears the route. The hint line then gives its idle words, not
+## the words of the route that is gone. A route that Goal planned goes the
+## same way.
+func test_a_cleared_route_takes_its_hint_with_it() -> void:
+	await _make("guardian", Vector2i(28, 11), func(): game.state["hero"]["mp"] = 20)
+	var candle: Vector2i = World.object_by_id("candle_quill")["pos"]
+	var goal := Vector2i(-1, -1)
+	for c in [Vector2i(26, 11), Vector2i(26, 10), Vector2i(26, 12), Vector2i(28, 9), Vector2i(27, 13)]:
+		if game.is_explored(c) and game.object_at(c).is_empty() and adv.map.preview_to(c)["ok"]:
+			goal = c
+			break
+	adv.map.clear_preview()
+	check(goal.x >= 0, "a free place two steps away")
+	_tap_cell(goal)
+	check(adv._info.text.begins_with("Walk here: "), "the route's hint: " + adv._info.text)
+	_tap_cell(candle)
+	eq(reached_log.size(), 1, "the tap uses the candle")
+	check(adv.map.preview.is_empty(), "the route is gone")
+	eq(adv._info.text, Adventure.HINT, "the hint line gives its idle words")
+	adv.look_at_goal()
+	if not adv.map.preview.is_empty():
+		check(adv._info.text.begins_with("Goal: "), "Goal's hint: " + adv._info.text)
+		_tap_cell(candle)
+		eq(adv._info.text, Adventure.HINT, "after Goal's route goes, the hint line gives its idle words")
+	# A hint that is not about the route stays when the route goes.
+	_tap_cell(goal)
+	adv._info.text = "Something else."
+	adv.map.clear_preview()
+	eq(adv._info.text, "Something else.", "other words stay")
+
+## After a rest with a route planned, the hint line gives the route's words
+## and the day's news below them. When a tap on the candle next to the hero
+## clears the route, the route's words go and the news stays.
+func test_a_cleared_route_takes_its_hint_with_it_after_a_rest() -> void:
+	await _make("guardian", Vector2i(28, 11), func(): game.state["hero"]["mp"] = 20)
+	var candle: Vector2i = World.object_by_id("candle_quill")["pos"]
+	var goal := Vector2i(-1, -1)
+	for c in [Vector2i(26, 11), Vector2i(26, 10), Vector2i(26, 12), Vector2i(28, 9), Vector2i(27, 13)]:
+		if game.is_explored(c) and game.object_at(c).is_empty() and adv.map.preview_to(c)["ok"]:
+			goal = c
+			break
+	adv.map.clear_preview()
+	check(goal.x >= 0, "a free place two steps away")
+	_tap_cell(goal)
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	await _frames(2)
+	var lines: PackedStringArray = adv._info.text.split("\n")
+	check(lines[0].contains("moves, arrival today") and lines.size() == 2, "the route's words and the news: " + adv._info.text)
+	var news: String = lines[lines.size() - 1]
+	check(news.begins_with("Day "), "the news: " + news)
+	_tap_cell(candle)
+	eq(reached_log.size(), 1, "the tap uses the candle")
+	check(adv.map.preview.is_empty(), "the route is gone")
+	check(not adv._info.text.contains(lines[0]), "the route's words go: " + adv._info.text)
+	check(adv._info.text.begins_with(Adventure.HINT), "the hint line gives its idle words: " + adv._info.text)
+	check(adv._info.text.ends_with(news), "the news stays: " + adv._info.text)
+
 ## While a story or a level-up covers the map, Walk on does nothing, so a
 ## story event is never skipped.
 func test_walk_on_waits_while_a_story_is_open() -> void:
@@ -1638,6 +1697,51 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		l.text = l.text.split("\n")[0]
 		await _frames(1)
 		eq(l.get_line_count(), 1, "width=%d: the instruction is one line: %s" % [width, l.text])
+
+## The same camp on a busy night: the three sites send their materials, and
+## Hester builds and hires. The news line below the detour hint names the
+## building and ends with a whole item or with "and more", at each width.
+func test_a_busy_night_after_a_camp_fits_beside_the_detour() -> void:
+	for width in [1280, 1560, 1600]:
+		await _make("guardian", Vector2i(22, 8), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2
+			game.state["day"] = 5
+			game.state["gold"] = 2500
+			game.state["town"]["last_day"] = 5
+			for site in ["sawmill", "quarry", "foundry"]:
+				game.state["done"][site] = true
+			game.state["town"]["auto_build"] = true
+			game.state["town"]["auto_recruit"] = true
+			game.state["town"]["reserve"] = 0
+			game.state["hero"]["mp"] = 0, width)
+		var goal: Vector2i = World.object_by_id("ferryman")["pos"]
+		_tap_cell(goal)
+		_tap_cell(goal)
+		await adv.walk_on()
+		await _frames(2)
+		var l: Label = adv._info
+		var full: String = adv._night_news
+		for part in ["Hester built the Town Hall.", "Hester hired ", "+2 timber", "+2 stone", "+1 bell bronze"]:
+			check(full.contains(part), "width=%d: the night's news has '%s': %s" % [width, part, full])
+		check(l.text.begins_with("A pack of storm spirits ahead. "), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		await _frames(1)
+		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the hint and the news need %d lines: %s" % [width, l.get_line_count(), l.text])
+		var lines := l.text.split("\n")
+		eq(lines.size(), 2, "width=%d: the news has its own line" % width)
+		if lines.size() < 2:
+			continue
+		var news := lines[1]
+		check(news.contains("Hester built the Town Hall."), "width=%d: the news names the building: %s" % [width, news])
+		var items := news.split("  ·  ")
+		var whole: Array = Array(full.split("  ·  "))
+		for i in items.size():
+			var last := i == items.size() - 1
+			check(items[i] in whole or (last and items[i] == "and more" and items.size() < whole.size() + 1),
+				"width=%d: '%s' is a whole item of the news or the closing 'and more': %s" % [width, items[i], news])
+		l.text = lines[1]
+		await _frames(1)
+		eq(l.get_line_count(), 1, "width=%d: the news is one line: %s" % [width, l.text])
 
 ## Every detour line that the code can build fits one line of the hint at
 ## 1280, 1560 and 1600 wide, so the day's news after a camp shows on the

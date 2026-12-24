@@ -727,8 +727,16 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 		shown = nb["key"]
 		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size()))
 	else:
-		# Every building left in the plan lacks a material.
-		col.add_child(_next_building_card(plan_next["key"], "Needs materials", true))
+		# Every building left in the plan lacks a material. The card names
+		# the building and the material that the morning report names
+		# (`Town.steward_waits`): the first one whose gold she has. When she
+		# has the gold for none, it names the plan's next building and what
+		# it lacks.
+		var wait := Town.steward_waits(Game.state)
+		if wait.is_empty():
+			var key: String = plan_next["key"]
+			wait = {"key": key, "missing": Materials.materials_of(Materials.shortfall(Game.state, Town.price(key), false, Town.kept_for(Game.state, key)))}
+		col.add_child(_next_building_card(wait["key"], "Needs materials", false, wait["missing"]))
 	var mats := _steward_materials(out, shown)
 	if mats != null:
 		col.add_child(mats)
@@ -866,13 +874,18 @@ func _steward_picture_size() -> Vector2:
 ## page and a tag that says when, then its name and its cost, and what it
 ## gives as a picture and a number, as on the Buildings page. When the player
 ## builds it by hand (`manual`), a second line says how much gold is missing
-## or that it uses the reserve, as on the Buildings page. A tap anywhere on
-## the card opens the building's closer look.
-func _next_building_card(key: String, tag: String, manual := false) -> PanelContainer:
+## or that it uses the reserve, as on the Buildings page. When Hester waits
+## for materials, `lack` holds what must arrive by material, and the second
+## line names the first of them. A tap anywhere on the card opens the
+## building's closer look.
+func _next_building_card(key: String, tag: String, manual := false, lack := {}) -> PanelContainer:
 	var cost := int(Town.BUILDINGS[key]["cost"])
 	var look := Info.state(Game.state, key)
 	var note: Control = null
-	if manual and look == "short":
+	if not lack.is_empty():
+		var m: String = lack.keys()[0]
+		note = _material_fact(m, _more_needed(m, int(lack[m])), UI.DIM)
+	elif manual and look == "short":
 		var short := Materials.shortfall(Game.state, Town.price(key), false)
 		if short.has("gold"):
 			note = _steward_fact("coin", "%d more gold needed" % int(short["gold"]), UI.DIM)

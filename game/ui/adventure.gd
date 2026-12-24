@@ -107,6 +107,11 @@ var _toast_icon: TextureRect
 ## The size of the picture in a toast.
 const TOAST_ICON := 34.0
 var _toast_at := Vector2(-1, -1)
+## `Engine.get_process_frames()` when the toast could last be seen, or -1
+## while a page covers the map. The toast's time runs from the second frame
+## after that. The first frame draws the map and the toast, and on a slow
+## phone a new map's first frame is long, so its time does not count.
+var _toast_seen := -1
 ## How far above its point a toast's plate ends, so it clears the hero.
 const TOAST_ABOVE := 58.0
 var _route_marks: Control
@@ -213,6 +218,12 @@ var _gold_flash := 0.0
 var _night := false
 ## The last night's news as one line for the hint line, or "".
 var _night_news := ""
+## The hint line's words for the route that the map shows, or "". When the
+## route goes and the line still says them, the line goes back to HINT.
+var _route_hint := ""
+## The last `_say()`: its news, its text and the words it showed, so that a
+## new width of the hint line can fit the news again. [] when none shows.
+var _said: Array = []
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -248,6 +259,7 @@ func _ready() -> void:
 	_info = UI.label(HINT, 18, UI.INK, true)
 	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info.max_lines_visible = 2
+	_info.resized.connect(_on_info_resized)
 	_bottom.add_child(_info)
 	add_child(_bottom)
 
@@ -712,10 +724,19 @@ func _process(delta: float) -> void:
 		_hide_bars_in_scenes()
 		_mark_new_crossing()
 	if _toast_t > 0.0:
-		_toast_t -= delta
-		_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
-		_toast_plate.visible = _toast_t > 0.0
-		_place_toast()
+		# While a story page, a level-up page or the town covers the map, the
+		# toast waits, and its time starts again once the map shows.
+		var frames := Engine.get_process_frames()
+		if _overlay_open() or not map.is_visible_in_tree():
+			_toast_seen = -1
+		elif _toast_seen < 0:
+			_toast_seen = frames
+			_place_toast()
+		elif frames >= _toast_seen + 2:
+			_toast_t -= delta
+			_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
+			_toast_plate.visible = _toast_t > 0.0
+			_place_toast()
 	_advance_coins(delta)
 	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
@@ -751,8 +772,10 @@ func _process(delta: float) -> void:
 ## Shows `text` on a small plate for `seconds`. With `at`, a point on the
 ## big map such as the hero, the plate floats just above that point and
 ## follows it as the view moves. Without it, the plate sits at the top of
-## the map.
+## the map. The time counts only while the map shows and has drawn the
+## toast, so a page over the map or a slow first frame takes none of it.
 func toast(text: String, at := Vector2(-1, -1), icon: Texture2D = null, seconds := 3.2) -> void:
+	_toast_seen = -1
 	_toast.text = text
 	_toast_icon.texture = icon
 	_toast_icon.visible = icon != null
@@ -1029,6 +1052,7 @@ func look_at_goal() -> void:
 	look_at_world(focus)
 	_goal_cam = map.clamp_cam(focus - map.size / 2.0)
 	_info.text = "Goal: %s %s" % [ob["text"], hint]
+	_route_hint = _info.text if not map.preview.is_empty() else ""
 	_goal_use = String(_goal_neighbour(p).get("id", ""))
 	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
 
@@ -1189,10 +1213,20 @@ func _on_hero_tapped() -> void:
 func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> void:
 	_end_day_armed = false
 	_info.text = _preview_text(what)
+	_route_hint = _info.text
 	_refresh()
 
 func _on_preview_changed() -> void:
 	_goal_armed = false
+	# A tap on an object, a walk or a new plan clears the route. Words about
+	# the old route would then ask for a tap that does nothing. After a rest
+	# the words share the line with the day's news, which stays.
+	if map.preview.is_empty():
+		if _route_hint != "" and _info.text == _route_hint:
+			_info.text = HINT
+		elif _route_hint != "" and _said.size() == 3 and _info.text == _said[2] and _said[1] == _route_hint:
+			_say(_said[0], HINT)
+		_route_hint = ""
 	_update_action()
 	if minimap:
 		minimap.queue_redraw()
@@ -1235,7 +1269,8 @@ func _end_day() -> void:
 		tail = "Walk on to %s when you are ready." % journey["label"]
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
-	_info.text = (tail + "\n" if tail != "" else "") + summary
+		_route_hint = tail
+	_say(summary, tail)
 	# Without a change of day on screen, the morning is now.
 	if not day_changing():
 		_morning_troops()
@@ -1704,10 +1739,46 @@ func walk_on() -> void:
 	_busy = false
 	_refresh()
 
-## The hint shows two lines. The instruction comes first, so a long day's
-## news can never push it out of view.
+## The hint shows two lines: `text`, the instruction, and below it the day's
+## news `summary`. The instruction comes first, so a long day's news can
+## never push it out of view. The news is cut to whole items and "and more"
+## (`Journey.fit_news`), so that both fit the lines at the hint's width. With
+## no `text`, the news may use both lines.
 func _say(summary: String, text: String) -> void:
-	_info.text = (text + "\n" + summary) if summary != "" else text
+	if summary == "":
+		_info.text = text
+		_said = []
+		return
+	var head := (text + "\n") if text != "" else ""
+	_info.text = head + _fit_news(summary, head)
+	_said = [summary, text, _info.text]
+
+func _fit_news(summary: String, head: String) -> String:
+	var w := _info.size.x
+	if w <= 0.0:
+		return summary
+	var font := _info.get_theme_font("font")
+	var px := _info.get_theme_font_size("font_size")
+	var most := _info.max_lines_visible
+	return Journey.fit_news(summary, func(s: String) -> bool: return lines_at(head + s, w, font, px) <= most)
+
+## The lines that `text` takes in a wrapping label `w` wide, as the hint
+## line breaks it.
+static func lines_at(text: String, w: float, font: Font, px: int) -> int:
+	var n := 0
+	for part in text.split("\n"):
+		var p := TextParagraph.new()
+		p.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+		p.width = w
+		p.add_string(part, font, px)
+		n += maxi(1, p.get_line_count())
+	return n
+
+## A new width of the hint line fits the news of the last `_say()` again, if
+## the line still shows it.
+func _on_info_resized() -> void:
+	if _said.size() == 3 and _info.text == _said[2]:
+		_say(_said[0], _said[1])
 
 ## True while the town screen is open over this screen.
 func _town_open() -> bool:

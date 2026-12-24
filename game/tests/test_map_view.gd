@@ -102,6 +102,73 @@ func test_tap_previews_then_walks() -> void:
 		eq(walks[0], game.find_path(game.hero_pos(), goal)["path"], "the walked path")
 	_done(mv)
 
+## A tap on the top of a tall object's picture, just above its tile, uses
+## the object as a tap on its tile does: a candle's flame, a lantern's post,
+## a scholar's book, a site's pennant, the glow round the standing stones and
+## a relic. A tap higher up is for the tile above. Where the tile above has an
+## object of its own, as the foundry camp stands over the foundry, the tap is
+## for that object.
+func test_a_tap_on_a_tall_object_reaches_it() -> void:
+	# How far above its tile each picture reaches: the flame's glow, the
+	# lantern's post, the book, the pennant, the glow and a fingertip.
+	var tops := {"candle_quill": 6.0, "lantern_market": 18.0, "scholar_road": 12.0, "quarry": 10.0, "shrine_star": 5.0, "relic_cloak": 4.0}
+	for id in tops:
+		var mv := _view()
+		var o := World.object_by_id(id)
+		var p: Vector2i = o["pos"]
+		var hero := p + Vector2i(-1, 1)
+		game.state["hero"]["pos"] = [hero.x, hero.y]
+		game._reveal_around(p)
+		check(game.object_at(p) == o, "%s stands on its tile" % id)
+		check(game.object_at(p + Vector2i(0, -1)).is_empty(), "%s: the tile above is empty" % id)
+		mv.center_on(mv._center(p), true)
+		var used: Array = []
+		mv.object_tapped.connect(func(t): used.append(t["id"]))
+		var top: Vector2 = Vector2(p.x + 0.5, p.y) * mv.TILE - mv.cam
+		# Inside the tile, then above it up to the top of the picture.
+		for up in [-30.0, -2.0, 2.0, float(tops[id])]:
+			used.clear()
+			mv.clear_preview()
+			mv._tap(top + Vector2(0, -up))
+			eq(used, [id], "%s: a tap %d px above its tile's top uses it" % [id, up])
+		used.clear()
+		mv._tap(top + Vector2(0, -40.0))
+		eq(used, [], "%s: a tap 40 px above its tile is for the tile above" % id)
+		_done(mv)
+	# The foundry's picture reaches into the tile of its camp, and a tap
+	# there is for the camp.
+	var mv := _view()
+	var site := World.object_by_id("foundry")
+	var camp := World.object_by_id("foundry_camp")
+	eq(camp["pos"], site["pos"] + Vector2i(0, -1), "the camp stands over the foundry")
+	game.state["hero"]["pos"] = [site["pos"].x - 1, site["pos"].y]
+	game._reveal_around(site["pos"])
+	check(game.object_at(camp["pos"]) == camp, "the camp is on the map")
+	mv.center_on(mv._center(site["pos"]), true)
+	var hit: Array = []
+	mv.object_tapped.connect(func(t): hit.append(t["id"]))
+	var edge: Vector2 = Vector2(site["pos"].x + 0.5, site["pos"].y) * mv.TILE - mv.cam
+	mv._tap(edge + Vector2(0, -6))
+	eq(hit, ["foundry_camp"], "a tap on the camp's own tile is for the camp")
+	hit.clear()
+	mv._tap(edge + Vector2(0, 6))
+	eq(hit, ["foundry"], "a tap on the foundry's tile is for the foundry")
+	_done(mv)
+	# The hero's own tile keeps its tap.
+	mv = _view()
+	var candle: Vector2i = World.object_by_id("candle_quill")["pos"]
+	game.state["hero"]["pos"] = [candle.x, candle.y - 1]
+	game._reveal_around(candle)
+	mv.center_on(mv._center(candle), true)
+	var heroes := [0]
+	hit.clear()
+	mv.hero_tapped.connect(func(): heroes[0] += 1)
+	mv.object_tapped.connect(func(t): hit.append(t["id"]))
+	mv._tap(Vector2(candle.x + 0.5, candle.y) * mv.TILE - mv.cam + Vector2(0, -6))
+	eq(heroes[0], 1, "a tap on the hero's tile over the candle is for the hero")
+	eq(hit, [], "and not for the candle")
+	_done(mv)
+
 ## The fog mask holds exactly the explored tiles, and it follows a reveal.
 func test_fog_mask_matches_explored() -> void:
 	var mv := _view()

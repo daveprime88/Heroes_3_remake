@@ -457,6 +457,7 @@ func _tap(pos: Vector2) -> void:
 	var cell := Vector2i(((pos + cam) / TILE).floor())
 	if cell.x < 0 or cell.y < 0 or cell.x >= World.WIDTH or cell.y >= World.HEIGHT:
 		return
+	cell = tap_cell(pos + cam)
 	var hero := Game.hero_pos()
 	# Objects in the fog stay hidden. The hero can still walk into the fog.
 	var obj := Game.object_at(cell) if Game.is_explored(cell) else {}
@@ -481,6 +482,32 @@ func _tap(pos: Vector2) -> void:
 		return
 	route_planned.emit(preview, preview_goal, plan["what"])
 	Sound.sfx("tap")
+
+## How far the picture of a tall object reaches above the top edge of its
+## tile, in pixels, as `_draw_object()` draws it: the lantern's post, the
+## book over a scholar's tent, a site's pennant, a candle's flame and the
+## glow round the standing stones. A relic draws inside its tile, so only
+## the room for a fingertip counts above it.
+const PICTURE_ABOVE := {"lantern": 18.0, "scholar": 12.0, "site": 10.0, "shrine": 5.0, "candle": 4.0, "artifact": 0.0}
+## Room for a fingertip above the top of a tall object's picture, in pixels.
+const TAP_SLACK := 14.0
+
+## The tile that a tap at `at`, a point on the big map, is for. A tap on an
+## empty tile just above a tall object, within the reach of its picture
+## (PICTURE_ABOVE and TAP_SLACK), is for the object's tile, so a tap on a
+## lantern's top or a candle's flame uses the lantern or the candle. A tile
+## with an object of its own, the hero's tile and a tile in the fog keep the
+## tap.
+func tap_cell(at: Vector2) -> Vector2i:
+	var cell := Vector2i((at / TILE).floor())
+	var below := cell + Vector2i(0, 1)
+	if below.y >= World.HEIGHT or cell == Game.hero_pos() or not Game.is_explored(cell) \
+			or not Game.is_explored(below) or not Game.object_at(cell).is_empty():
+		return cell
+	var o := Game.object_at(below)
+	if o.is_empty() or not PICTURE_ABOVE.has(o["type"]):
+		return cell
+	return below if at.y >= below.y * TILE - float(PICTURE_ABOVE[o["type"]]) - TAP_SLACK else cell
 
 func _why_blocked(cell: Vector2i) -> String:
 	match World.tile(cell):

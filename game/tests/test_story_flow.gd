@@ -2325,3 +2325,38 @@ func test_a_planned_journey_is_there_after_continue() -> void:
 		check(main.adventure.journey.is_empty(), "%s: no journey" % [bad])
 		check(not game.state.has("journey"), "%s: the game drops the key" % [bad])
 		_kill()
+
+## A level-up saved at the ending is named in words beside View hero, not
+## only by the gold dot. The words fit beside the button at every phone width
+## and go once no level-up waits.
+func test_a_level_up_at_the_ending_is_named_beside_view_hero() -> void:
+	_new_save("guardian", 57)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	await _finish(_dialogue())
+	for width in [1600, 1560, 1280]:
+		main.size = Vector2(width, 720)
+		await _frames(2)
+		var note: Label = main.screen.find_child("LevelUpWaits", true, false)
+		var hero := _control("View hero")
+		check(note != null and note.is_visible_in_tree(), "%d: the words show" % width)
+		check(hero != null and hero.size.y >= 56, "%d: View hero is a full touch target" % width)
+		if note == null or hero == null:
+			break
+		eq(note.text, "Level-up waiting", "%d: the words" % width)
+		var n := note.get_global_rect()
+		var h := hero.get_global_rect()
+		check(n.end.x <= h.position.x and absf(n.get_center().y - h.get_center().y) < 2.0,
+			"%d: the words stand beside the button" % width)
+		check(Rect2(Vector2.ZERO, main.size).encloses(h) and n.position.x >= 0, "%d: both on the screen" % width)
+	check(main.screen.find_child("SavedDot", true, false) != null, "the gold dot stays")
+	game.state["hero"]["xp"] = 0
+	main.show_ending()
+	await _frames(2)
+	check(main.screen.find_child("LevelUpWaits", true, false) == null, "no words when no level-up waits")
+	check(_control("View hero") != null, "View hero is still there")
+	_kill()

@@ -2073,8 +2073,13 @@ func _draw_tracker() -> void:
 	for o in World.OBJECTS:
 		if o["type"] != "candle":
 			continue
-		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, Game.flag("memory_" + o["id"]))
+		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, candle_burns(o["id"]))
 		seen += 1
+
+## True if the sidebar shows candle `id` burning gold: the player saw its
+## memory, or the story has ended and every candle burns for the lit coast.
+func candle_burns(id: String) -> bool:
+	return Game.flag("memory_" + id) or String(Game.state.get("ending", "")) != ""
 
 ## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows
 ## gold. A dark one keeps a pale frame, so it still reads as a lantern.

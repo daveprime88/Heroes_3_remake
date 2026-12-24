@@ -2884,3 +2884,23 @@ func test_troops_hired_on_day_one_can_join_at_the_start() -> void:
 	eq(game.station_near(), "", "three tiles from Saltmere is not at the town")
 	game.state["hero"]["pos"] = [4, 12]
 	eq(game.station_near(), "town", "two tiles off the road still counts")
+
+# --- Small points after the 0.5.0 playtest --------------------------------------
+
+## At the ending every candle in the sidebar burns gold, as on the map, also
+## a candle whose memory the player never saw. Before the ending an unseen
+## candle stands unlit.
+func test_every_sidebar_candle_burns_at_the_ending() -> void:
+	await _make("guardian", World.START)
+	var ids := []
+	for o in World.OBJECTS:
+		if o["type"] == "candle":
+			ids.append(o["id"])
+	check(ids.size() > 1, "the map has candles")
+	game.set_flag("memory_" + ids[0])
+	check(adv.candle_burns(ids[0]), "a seen candle burns")
+	check(not adv.candle_burns(ids[1]), "an unseen candle stands unlit before the ending")
+	game.state["ending"] = "beacon"
+	for id in ids:
+		check(adv.candle_burns(id), id + " burns at the ending")
+	game.state["ending"] = ""

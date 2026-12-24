@@ -213,6 +213,9 @@ var _gold_flash := 0.0
 var _night := false
 ## The last night's news as one line for the hint line, or "".
 var _night_news := ""
+## The last `_say()`: its news, its text and the words it showed, so that a
+## new width of the hint line can fit the news again. [] when none shows.
+var _said: Array = []
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -248,6 +251,7 @@ func _ready() -> void:
 	_info = UI.label(HINT, 18, UI.INK, true)
 	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info.max_lines_visible = 2
+	_info.resized.connect(_on_info_resized)
 	_bottom.add_child(_info)
 	add_child(_bottom)
 
@@ -1235,7 +1239,7 @@ func _end_day() -> void:
 		tail = "Walk on to %s when you are ready." % journey["label"]
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
-	_info.text = (tail + "\n" if tail != "" else "") + summary
+	_say(summary, tail)
 	# Without a change of day on screen, the morning is now.
 	if not day_changing():
 		_morning_troops()
@@ -1704,10 +1708,46 @@ func walk_on() -> void:
 	_busy = false
 	_refresh()
 
-## The hint shows two lines. The instruction comes first, so a long day's
-## news can never push it out of view.
+## The hint shows two lines: `text`, the instruction, and below it the day's
+## news `summary`. The instruction comes first, so a long day's news can
+## never push it out of view. The news is cut to whole items and "and more"
+## (`Journey.fit_news`), so that both fit the lines at the hint's width. With
+## no `text`, the news may use both lines.
 func _say(summary: String, text: String) -> void:
-	_info.text = (text + "\n" + summary) if summary != "" else text
+	if summary == "":
+		_info.text = text
+		_said = []
+		return
+	var head := (text + "\n") if text != "" else ""
+	_info.text = head + _fit_news(summary, head)
+	_said = [summary, text, _info.text]
+
+func _fit_news(summary: String, head: String) -> String:
+	var w := _info.size.x
+	if w <= 0.0:
+		return summary
+	var font := _info.get_theme_font("font")
+	var px := _info.get_theme_font_size("font_size")
+	var most := _info.max_lines_visible
+	return Journey.fit_news(summary, func(s: String) -> bool: return lines_at(head + s, w, font, px) <= most)
+
+## The lines that `text` takes in a wrapping label `w` wide, as the hint
+## line breaks it.
+static func lines_at(text: String, w: float, font: Font, px: int) -> int:
+	var n := 0
+	for part in text.split("\n"):
+		var p := TextParagraph.new()
+		p.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+		p.width = w
+		p.add_string(part, font, px)
+		n += maxi(1, p.get_line_count())
+	return n
+
+## A new width of the hint line fits the news of the last `_say()` again, if
+## the line still shows it.
+func _on_info_resized() -> void:
+	if _said.size() == 3 and _info.text == _said[2]:
+		_say(_said[0], _said[1])
 
 ## True while the town screen is open over this screen.
 func _town_open() -> bool:

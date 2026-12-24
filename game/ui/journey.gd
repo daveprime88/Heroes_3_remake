@@ -162,11 +162,20 @@ static func reassess(game: Node, journey: Dictionary) -> Dictionary:
 		return {"verdict": "detour", "found": found}
 	return {"verdict": "go", "found": found}
 
-## A short summary of the news from `Game.end_day()`, for the hint bar.
-## Income lines are added up, so a long rest reads as one figure.
+## The separator between the items of `news_summary()`.
+const NEWS_GAP := "  ·  "
+## The last item of a news line that `fit_news()` shortened.
+const NEWS_MORE := "and more"
+
+## A short summary of the news from `Game.end_day()`, for the hint bar, as
+## items joined by NEWS_GAP. Income lines are added up, so a long rest reads
+## as one figure. What Hester did comes before what the sites sent, and each
+## material is one short item, such as "+2 timber".
 static func news_summary(news: Array, day: int) -> String:
 	var gold := 0
+	var hester: Array = []
 	var other: Array = []
+	var stock := {}
 	var rx := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
 	var hired := RegEx.create_from_string("^Hester hired (.+) for the garrison\\.$")
@@ -181,6 +190,10 @@ static func news_summary(news: Array, day: int) -> String:
 		if m:
 			gold += int(m.get_string(1))
 			continue
+		var sent := Materials.parse_news(line)
+		if not sent.is_empty():
+			stock[sent["key"]] = int(stock.get(sent["key"], 0)) + int(sent["amount"])
+			continue
 		# "Hester built the Town Hall. +250 gold each day." keeps its first sentence.
 		if line.begins_with("Hester built"):
 			line = line.split(". ")[0] + "."
@@ -190,14 +203,34 @@ static func news_summary(news: Array, day: int) -> String:
 		if m:
 			troops.append(m.get_string(1))
 			continue
-		other.append(line)
+		if line.begins_with("Hester "):
+			hester.append(line)
+		else:
+			other.append(line)
 	if not troops.is_empty():
-		other.append("Hester hired %s." % ", ".join(troops))
+		hester.append("Hester hired %s." % ", ".join(troops))
 	var parts: Array = ["Day %d" % day]
 	if gold > 0:
 		parts.append("+%d gold" % gold)
+	parts.append_array(hester)
+	for k in Materials.keys():
+		if int(stock.get(k, 0)) > 0:
+			parts.append("+" + Materials.amount_text(k, int(stock[k])))
 	parts.append_array(other)
-	return "  ·  ".join(parts)
+	return NEWS_GAP.join(parts)
+
+## `summary`, a line from `news_summary()`, cut to the items that `fits`
+## accepts. A cut line ends with NEWS_MORE, so it never ends inside an item.
+## The first item, the day, always stays.
+static func fit_news(summary: String, fits: Callable) -> String:
+	if fits.call(summary):
+		return summary
+	var items := summary.split(NEWS_GAP)
+	for n in range(items.size() - 1, 0, -1):
+		var line := NEWS_GAP.join(items.slice(0, n)) + NEWS_GAP + NEWS_MORE
+		if fits.call(line):
+			return line
+	return items[0] + NEWS_GAP + NEWS_MORE
 
 ## The troops that would join the army now, without changing the state.
 ## The garrison setting decides how many stay, and the army holds at most

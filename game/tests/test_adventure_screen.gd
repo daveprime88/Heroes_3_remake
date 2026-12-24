@@ -1639,6 +1639,51 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		await _frames(1)
 		eq(l.get_line_count(), 1, "width=%d: the instruction is one line: %s" % [width, l.text])
 
+## The same camp on a busy night: the three sites send their materials, and
+## Hester builds and hires. The news line below the detour hint names the
+## building and ends with a whole item or with "and more", at each width.
+func test_a_busy_night_after_a_camp_fits_beside_the_detour() -> void:
+	for width in [1280, 1560, 1600]:
+		await _make("guardian", Vector2i(22, 8), func():
+			_bram_on_the_mill_road()
+			game.state["lanterns"] = 2
+			game.state["day"] = 5
+			game.state["gold"] = 2500
+			game.state["town"]["last_day"] = 5
+			for site in ["sawmill", "quarry", "foundry"]:
+				game.state["done"][site] = true
+			game.state["town"]["auto_build"] = true
+			game.state["town"]["auto_recruit"] = true
+			game.state["town"]["reserve"] = 0
+			game.state["hero"]["mp"] = 0, width)
+		var goal: Vector2i = World.object_by_id("ferryman")["pos"]
+		_tap_cell(goal)
+		_tap_cell(goal)
+		await adv.walk_on()
+		await _frames(2)
+		var l: Label = adv._info
+		var full: String = adv._night_news
+		for part in ["Hester built the Town Hall.", "Hester hired ", "+2 timber", "+2 stone", "+1 bell bronze"]:
+			check(full.contains(part), "width=%d: the night's news has '%s': %s" % [width, part, full])
+		check(l.text.begins_with("A pack of storm spirits ahead. "), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		await _frames(1)
+		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the hint and the news need %d lines: %s" % [width, l.get_line_count(), l.text])
+		var lines := l.text.split("\n")
+		eq(lines.size(), 2, "width=%d: the news has its own line" % width)
+		if lines.size() < 2:
+			continue
+		var news := lines[1]
+		check(news.contains("Hester built the Town Hall."), "width=%d: the news names the building: %s" % [width, news])
+		var items := news.split("  ·  ")
+		var whole: Array = Array(full.split("  ·  "))
+		for i in items.size():
+			var last := i == items.size() - 1
+			check(items[i] in whole or (last and items[i] == "and more" and items.size() < whole.size() + 1),
+				"width=%d: '%s' is a whole item of the news or the closing 'and more': %s" % [width, items[i], news])
+		l.text = lines[1]
+		await _frames(1)
+		eq(l.get_line_count(), 1, "width=%d: the news is one line: %s" % [width, l.text])
+
 ## Every detour line that the code can build fits one line of the hint at
 ## 1280, 1560 and 1600 wide, so the day's news after a camp shows on the
 ## line below it: each guard that can come into view at each strength, or

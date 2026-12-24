@@ -2314,17 +2314,19 @@ func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:
 		eq(ts._scroll.scroll_vertical, top, "the list did not jump")
 	_close()
 
-## The look of a building that waits for two buildings says it needs both.
+## The look of a building that waits for one building says it needs it, in
+## the singular. The Bell Tower waits only for the Hill Stables.
 func test_a_locked_look_counts_the_buildings_it_needs() -> void:
 	_fresh(1500)
 	var ts := _screen(true)
 	ts.open_building("belltower")
 	var text := _all_text(ts._dialog)
-	check(text.contains("Build the buildings it needs first."), text)
-	game.state["town"]["built"]["hall"] = true
+	check(text.contains("Build the building it needs first."), text)
+	check(not text.contains("Build the buildings it needs first."), "the Bell Tower needs only the Hill Stables: " + text)
+	game.state["town"]["built"]["stables"] = true
 	ts.open_building("belltower")
 	text = _all_text(ts._dialog)
-	check(text.contains("Build the building it needs first."), text)
+	check(not text.contains("it needs first."), "with the Hill Stables the Bell Tower is not locked: " + text)
 	_close()
 
 ## The count band on a unit picture always fits: a long count in the small
@@ -2646,6 +2648,8 @@ func test_steward_next_purchase_follows_the_jobs() -> void:
 	_fresh(5000)
 	game.state["town"]["auto_recruit"] = true
 	game.state["town"]["pool"] = {"quay_guard": 2, "briar_scout": 2, "hillrunner": 2, "bell_warden": 2}
+	# Hillrunners and Bell Wardens cost bell bronze too.
+	game.state["stock"] = {"timber": 9, "stone": 9, "bronze": 9}
 	ts = _screen()
 	var hire: Control = ts._panel.find_child("NextHire", true, false)
 	eq(_tiles(hire).size(), 3, "at most three kinds as pictures")

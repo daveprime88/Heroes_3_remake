@@ -1467,7 +1467,7 @@ func test_an_old_save_past_day_one_still_names_a_candle() -> void:
 ## A save from before hints existed loads. A player on day 5 of it knows the
 ## map, so no hint shows and the Town button does not glow. On day 1 every
 ## hint is still to come, and the first one it shows is recorded. The saves
-## of earlier builds load with no hint state. A hint state that is not a
+## of builds before hints load with no hint state. A hint state that is not a
 ## dictionary is refused.
 func test_an_old_save_without_hints_loads() -> void:
 	_new_save("guardian", 43)
@@ -1499,17 +1499,22 @@ func test_an_old_save_without_hints_loads() -> void:
 	eq(_saved().get("hints", {}).get("town", false), true, "day 1: the first hint is saved")
 	_kill()
 	var dir := "res://tests/old_saves/"
+	var without := 0
 	for f in DirAccess.get_files_at(dir):
 		if not f.ends_with(".json"):
 			continue
 		var text := FileAccess.get_file_as_string(dir + f)
-		check(not text.contains("\"hints\""), f + " has no hint state")
+		# Version 0.5.0 and later write their hint state.
+		if text.contains("\"hints\""):
+			continue
+		without += 1
 		var w := FileAccess.open(game.save_path, FileAccess.WRITE)
 		w.store_string(text)
 		w.close()
 		check(game.load_game(), f + " loads")
 		var played := int(game.state["day"]) > 1 or int(game.state["lanterns"]) > 0
 		eq(game.hint_shown("town"), played, f + ": the hints count as shown once a day has ended or a lantern is lit")
+	eq(without, 4, "old saves without a hint state")
 	var bad: Dictionary = game.state.duplicate(true)
 	bad["hints"] = []
 	eq(game._check_state(bad), "hints", "a hint state that is not a dictionary")

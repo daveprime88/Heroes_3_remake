@@ -45,11 +45,10 @@ static func growth(town: Dictionary, t: String) -> int:
 static func line(t: String) -> String:
 	return LINES.get(t, String(Creatures.t(t)["blurb"]))
 
-## How many of a kind the player can hire with the gold above the reserve.
+## How many of a kind the player can hire with the gold above the reserve
+## and the materials in stock.
 static func safe_count(state: Dictionary, t: String) -> int:
-	var waiting := int(state["town"]["pool"].get(t, 0))
-	var each := int(Creatures.t(t)["cost"])
-	return waiting if each <= 0 else mini(waiting, Town.spendable(state) / each)
+	return Town.most_units(state, t, true)
 
 ## The state of a kind's card:
 ## ready    some are waiting and the gold above the reserve buys at least one

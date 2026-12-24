@@ -15,8 +15,10 @@ static func daily_income(state: Dictionary) -> int:
 
 ## What the steward does on each of the next `count` days if the player does
 ## nothing else. Each entry has: day, income, built (keys), build_cost,
-## hired ({type: count}), hire_cost, gold (after the day) and week (true when
-## new recruits arrive that morning).
+## hired ({type: count}), hire_cost, gold (after the day), stock (materials
+## after the day, by key) and week (true when new recruits arrive that
+## morning). The rules pay each claimed site, so the forecast agrees with
+## them on when a site pays.
 static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 	var sim: Dictionary = state.duplicate(true)
 	var out := []
@@ -51,19 +53,22 @@ static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 			"hired": hired,
 			"hire_cost": hire_cost,
 			"gold": gold,
+			"stock": Materials.stock(sim).duplicate(),
 			"week": news.any(func(n): return String(n).begins_with("A new week")),
 		})
 	return out
 
 ## The steward's outlook: the next building, the day she can afford it and
-## whether she spends anything tomorrow. Keys: next (Town.next_building),
+## whether she spends anything tomorrow. Keys: next (Town.steward_next: the
+## next building whose materials are in stock), skipped
+## (Town.steward_skipped: the buildings she passes over and why),
 ## build_day (-1 if not within the preview), tomorrow (first entry of days()),
 ## spends_tomorrow, paused (true when Auto-build and Auto-hire are both off)
 ## and forecast (the full list).
 static func outlook(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var fc := days(state)
-	var nb := Town.next_building(town)
+	var nb := Town.steward_next(state)
 	var build_day := -1
 	if not nb.is_empty():
 		for e in fc:
@@ -73,6 +78,7 @@ static func outlook(state: Dictionary) -> Dictionary:
 	var t: Dictionary = fc[0]
 	return {
 		"next": nb,
+		"skipped": Town.steward_skipped(state),
 		"build_day": build_day,
 		"tomorrow": t,
 		"spends_tomorrow": not t["built"].is_empty() or not t["hired"].is_empty(),
@@ -113,8 +119,6 @@ static func home_ready(state: Dictionary, key: String) -> bool:
 	return v != null
 
 ## The most of one kind the player can hire now with all their gold,
-## reserve included.
+## reserve included, and the materials in stock.
 static func hire_max(state: Dictionary, type_key: String) -> int:
-	var waiting := int(state["town"]["pool"].get(type_key, 0))
-	var each := int(Creatures.t(type_key)["cost"])
-	return waiting if each <= 0 else mini(waiting, maxi(0, int(state["gold"])) / each)
+	return Town.most_units(state, type_key, false)

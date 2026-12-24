@@ -49,6 +49,29 @@ const STYLES := {
 	"bot_second_pick": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "second", "combat": "auto"},
 	"bot_defence_plan": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto", "plan": "defence"},
 	"bot_magic_plan": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto", "plan": "magic"},
+	# Styles for timber, stone and bell bronze. Each keeps a route above and
+	# adds one habit with the materials.
+	# A beginner who explores a little: takes the loose finds within a short
+	# walk and claims the sawmill by Saltmere.
+	"modest": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto",
+		"finds": "near", "sites": ["sawmill"]},
+	# The bot's route, plus the one site that sends bell bronze.
+	"one_site": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto",
+		"sites": ["foundry"]},
+	# The bot's route, plus every site and every loose find.
+	"all_sites": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto",
+		"finds": "all", "sites": ["all"]},
+	# The hand builder, who buys at the market what the next building lacks.
+	"market_buyer": {"town": "manual", "build": "plan", "plan": "defence", "chest": "xp", "reinforce": "before_lantern",
+		"pickups": "none", "level": "first", "combat": "auto", "market": "missing"},
+	# A player who aims for a Bell Warden: builds the dwellings by hand, takes
+	# the finds, claims the foundry, buys what is missing and fetches the
+	# Warden at once.
+	"warden": {"town": "manual", "plan": "defence", "chest": "xp", "reinforce": "before_lantern", "pickups": "none",
+		"level": "first", "combat": "auto", "finds": "near", "sites": ["foundry", "quarry"], "market": "missing", "aim": "warden"},
+	# The same aim with the steward on the Defence plan, every site and the finds.
+	"warden_steward": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto",
+		"plan": "defence", "finds": "all", "sites": ["all"]},
 }
 
 func _args() -> Dictionary:
@@ -102,5 +125,9 @@ func _one(game: Node, hero: String, comp: String, style: String, seed_value: int
 		"passing_calls": p.passing_calls, "troops_passing": p.troops_passing,
 		"picks": p.picked, "pickups": p.pickups_taken, "army_end": game.state["army"],
 		"gold_end": int(game.state["gold"]), "built": game.state["town"]["built"].keys(),
+		"stock_end": Materials.stock(game.state).duplicate(), "claims": p.claims, "abandoned": p.abandoned,
+		"trades": p.trades, "level_days": p.level_days, "first_join": p.first_join,
+		"steward_stuck_days": p.steward_stuck_days, "steward_skip_days": p.steward_skip_days,
+		"by_hand": p.bought_by_hand, "finds": p.pickups_taken.filter(func(id): return World.object_by_id(id).get("type", "") == "find"),
 		"log": p.log_lines if not ok else [],
 	}

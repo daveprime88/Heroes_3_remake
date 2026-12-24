@@ -266,6 +266,8 @@ func test_no_help_offer_when_nothing_would_join() -> void:
 ## building without troops brings none, and a second build is refused.
 func test_a_new_dwelling_brings_its_first_week_at_once() -> void:
 	var s := _state(10000)
+	# Enough materials for every building, so that only the recruits count.
+	s["stock"] = {"timber": 20, "stone": 20, "bronze": 20}
 	var t: Dictionary = s["town"]
 	eq(Town.recruits_when_built(t, "briar"), 6, "the Briar Range promises a week of scouts")
 	eq(Town.recruits_when_built(t, "barracks"), 0, "the barracks already stand")
@@ -302,6 +304,7 @@ func test_first_recruits_arrive_once_after_a_reload() -> void:
 ## the news names them. Ending the same day again adds nothing.
 func test_steward_dwelling_brings_its_first_recruits_once() -> void:
 	var s := _state(1000)
+	s["stock"] = {"timber": 20, "stone": 20, "bronze": 20}
 	var t: Dictionary = s["town"]
 	t["plan"] = "defence"
 	t["auto_build"] = true
@@ -324,6 +327,9 @@ func test_steward_dwelling_brings_its_first_recruits_once() -> void:
 	news = Town.process_days(s, 3)
 	check(t["built"].has("stables"), "Hester built the Hill Stables")
 	check(news.has("Hester built the Hill Stables, and 4 Hillrunners arrived. +4 Hillrunners each week."), "the news names the Hillrunners: " + str(news))
+	# The Defence plan builds the Bell Tower next. With the Tower standing,
+	# the Anchor Forge comes next and houses no troops.
+	t["built"]["belltower"] = true
 	s["gold"] = 3000
 	news = Town.process_days(s, 4)
 	check(news.size() > 1 and String(news[1]).begins_with("Hester built the Anchor Forge. "), "a building without troops keeps the old news: " + str(news))
@@ -336,7 +342,7 @@ func test_old_saves_keep_their_recruits() -> void:
 	var dir := "res://tests/old_saves/"
 	var files := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.ends_with(".json"))
 	files.sort()
-	eq(files.size(), 4, "old saves")
+	eq(files.size(), 5, "old saves")
 	for f in files:
 		var text := FileAccess.get_file_as_string(dir + f)
 		var saved: Dictionary = JSON.parse_string(text)["town"]

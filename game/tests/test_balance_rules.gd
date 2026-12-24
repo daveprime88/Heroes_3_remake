@@ -100,29 +100,37 @@ func test_a_new_dwelling_strengthens_the_army_before_day_eight() -> void:
 
 ## The balance style that builds by hand follows the Defence plan with the
 ## steward off, so the simulation measures dwellings that the player builds.
-## The start stock pays for the Briar Range and then the Hill Stables, so
-## both hand builders build the Stables without a trade. With 2 timber less,
-## the Stables lack timber after the Briar Range. Then the hand builder who
-## never trades stops at the Briar Range, and the one who buys at the market
-## buys the timber and builds the Stables too.
+## The start stock pays for the Briar Range and the Hill Stables, so both hand
+## builders build the Stables. Only the one who buys at the market trades.
 func test_the_hand_building_style_builds_dwellings_itself() -> void:
 	const Player := preload("res://tests/balance_player.gd")
 	const Run := preload("res://tests/balance_run.gd")
-	for short in [false, true]:
-		for style in ["manual_build", "market_buyer"]:
-			game.new_game("spellcaster", 3)
-			var what: String = style
-			if short:
-				game.state["stock"]["timber"] = int(game.state["stock"]["timber"]) - 2
-				what += " with 2 timber less"
-			var p = Player.new(game, "bram", Run.STYLES[style])
-			check(p.play(), what + " reaches the ending: " + p.stuck_reason)
-			for task in ["auto_build", "auto_recruit", "auto_send"]:
-				eq(game.state["town"][task], false, what + ": " + task + " stays off")
-			var built: Dictionary = game.state["town"]["built"]
-			check(built.has("briar"), what + " built " + str(built.keys()))
-			eq(built.has("stables"), not short or style == "market_buyer", what + " built the Stables")
-			eq(p.trades.is_empty(), not short or style == "manual_build", what + " traded " + str(p.trades))
+	for style in ["manual_build", "market_buyer"]:
+		game.new_game("spellcaster", 3)
+		var p = Player.new(game, "bram", Run.STYLES[style])
+		check(p.play(), style + " reaches the ending: " + p.stuck_reason)
+		for task in ["auto_build", "auto_recruit", "auto_send"]:
+			eq(game.state["town"][task], false, style + ": " + task + " stays off")
+		var built: Dictionary = game.state["town"]["built"]
+		check(built.has("briar"), style + " built " + str(built.keys()))
+		check(built.has("stables"), style + " built the Stables")
+		eq(p.trades.is_empty(), style == "manual_build", style + " traded " + str(p.trades))
+
+## The steward styles leave the town to Hester and claim each site that the
+## hero's way passes near. On the Growth plan the start stock and the sites
+## pay for the Hill Stables, and Hillrunners hired in town join the army.
+func test_a_steward_style_claims_the_sites_it_passes_and_fields_hillrunners() -> void:
+	const Player := preload("res://tests/balance_player.gd")
+	const Run := preload("res://tests/balance_run.gd")
+	game.new_game("guardian", 3)
+	var p = Player.new(game, "bram", Run.STYLES["steward_growth"])
+	check(p.play(), "the adventure reaches the ending: " + p.stuck_reason)
+	for task in ["auto_build", "auto_recruit", "auto_send"]:
+		eq(game.state["town"][task], true, task + " is on")
+	eq(p.claims.map(func(c): return c["site"]), ["sawmill", "quarry", "foundry"], "the sites it passed")
+	check(p.built_days.has("stables"), "Hester built the Hill Stables: " + str(p.built_days))
+	check(int(p.town_joined.get("hillrunner", 0)) > 0, "Hillrunners joined from town: " + str(p.town_joined))
+	eq(p.waits, [], "Hester never waited for a material")
 
 ## The simulator counts Hillrunners that join from the town, although the
 ## start army already holds Hillrunners. Before, the measure of the first

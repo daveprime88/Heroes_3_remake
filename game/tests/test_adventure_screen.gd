@@ -3195,6 +3195,57 @@ func test_the_morning_report_shows_the_materials_that_arrived() -> void:
 		check("+2" in _labels(row), "the numbers show: %s" % [_labels(row)])
 	dc.free()
 
+## On a morning when Hester has the gold for her next building but waits for
+## a material, the morning report says so in one line that names the place
+## the material comes from.
+func test_the_morning_report_says_what_hester_waits_for() -> void:
+	game.new_game("guardian", 5)
+	var s: Dictionary = game.state.duplicate(true)
+	s["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	s["gold"] = 5000
+	s["town"]["auto_build"] = true
+	var news := Town.process_days(s, int(s["town"]["last_day"]) + 1)
+	var report := DayChange.items(news, {}, s)
+	var line := "Hester waits for 1 timber and 2 stone. The sawmill and the quarry have them."
+	eq(report.filter(func(e): return e["kind"] == "waits").map(func(e): return e["text"]), [line], "the report's line")
+	var dc: Control = DayChange.new()
+	dc.setup(2, report, false, false, false)
+	holder.add_child(dc)
+	await tree.process_frame
+	check(line in _labels(dc), "the line shows: %s" % [_labels(dc)])
+	dc.free()
+
+## Every line that a waiting morning can bring fits one line of the morning
+## report at 1280 by 720: one material or two, each site owned or not, and
+## the market open or closed.
+func test_each_waiting_line_fits_one_line_at_1280() -> void:
+	holder.size = Vector2(1280, 720)
+	var lacks := [{"timber": 2}, {"stone": 3}, {"bronze": 2}, {"timber": 1, "stone": 2}, {"stone": 3, "bronze": 1}]
+	var lines := 0
+	for missing in lacks:
+		var keys: Array = missing.keys()
+		for owned in range(1 << keys.size()):
+			for market in [false, true]:
+				var s := {"town": {"built": {"market": true} if market else {}}, "done": {}}
+				for i in keys.size():
+					if owned & (1 << i):
+						s["done"][Materials.TABLE[keys[i]]["site"]] = true
+				var text := DayChange.waits_line(missing, s)
+				var dc: Control = DayChange.new()
+				dc.setup(2, [{"kind": "waits", "key": "briar", "missing": missing, "text": text}], false, false, true)
+				holder.add_child(dc)
+				dc.set_process(false)
+				await _frames(2)
+				var found := false
+				for l in dc._report.find_children("*", "Label", true, false):
+					if (l as Label).text == text:
+						found = true
+						eq((l as Label).get_line_count(), 1, "one line: " + text)
+				check(found, "the line shows: " + text)
+				dc.free()
+				lines += 1
+	eq(lines, 28, "every case")
+
 ## The first time the plan's next building has its gold but lacks a
 ## material, the hint line says what it lacks and where it comes from. It
 ## shows once.
@@ -3206,11 +3257,11 @@ func test_the_materials_hint_names_the_lack_once() -> void:
 		game.state["town"]["built"]["briar"] = true
 		game.state["gold"] = 5000
 		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
-	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere.", "the hint")
+	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill by Saltmere.", "the hint")
 	game.state["town"]["built"]["market"] = true
-	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere or buy it at the market.", "the hint with the market")
+	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill by Saltmere or buy it at the market.", "the hint with the market")
 	adv._offer_hint("")
-	check(adv._info.text.contains("needs 2 timber more"), "the hint shows: " + adv._info.text)
+	check(adv._info.text.contains("needs 1 timber more"), "the hint shows: " + adv._info.text)
 	check(game.hint_shown("materials"), "the hint is marked")
 	adv._info.text = ""
 	adv._offer_hint("")

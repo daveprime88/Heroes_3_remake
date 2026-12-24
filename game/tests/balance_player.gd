@@ -37,6 +37,10 @@ const Tactics := preload("res://tests/balance_tactics.gd")
 ##   sites:      ids of the sites to claim, or ["all"]. The player walks to a
 ##               site once its region is open and fights its camp. After
 ##               SITE_TRIES losses at one camp she leaves that site alone.
+##   site_reach: 0, or the most moves that a wanted site may cost from where
+##               the hero stands. With a reach, the player claims a site only
+##               when she passes near it: she checks after each step and
+##               turns aside to a wanted site within the reach.
 ##   finds:      "none", "near" or "all": take each loose find within
 ##               FIND_REACH[finds] moves of the hero, again and again. "all"
 ##               walks to every find that no guard blocks.
@@ -51,6 +55,7 @@ var profile := {
 	"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first",
 	"plan": "growth", "combat": "auto", "max_attempts": 8, "town": "assisted",
 	"build": "none", "sites": [], "finds": "none", "market": "never", "aim": "",
+	"site_reach": 0,
 }
 
 ## Losses at one camp after which a player leaves its site alone.
@@ -88,6 +93,9 @@ var start_kinds: Array = []    # Kinds in the army when the adventure starts.
 var steward_stuck_days := 0    # Mornings when Auto-build was on and no plan building had its materials.
 var steward_skip_days := 0     # Mornings when the steward skipped a building for its materials.
 var bought_by_hand: Array = [] # Buildings the player built herself.
+var built_days := {}           # Building -> the day it was built, by Hester or by hand.
+var waits: Array = []          # {"day", "line"} for each morning Hester waited for a material.
+var town_joined := {}          # Troop kind -> troops of that kind that joined the army from the town.
 
 func _init(g: Node, companion_choice: String, p: Dictionary) -> void:
 	game = g
@@ -236,10 +244,20 @@ func _site_target() -> Vector2i:
 		if not ("all" in wanted or o["id"] in wanted) or Materials.claimed(game.state, o["id"]) or o["id"] in abandoned:
 			continue
 		var cost := _walk_cost(o["pos"])
+		if int(profile["site_reach"]) > 0 and cost > int(profile["site_reach"]):
+			continue
 		if cost >= 0 and cost < best_cost:
 			best_cost = cost
 			best = o["pos"]
 	return best
+
+## True when a player who claims sites she passes near has a wanted site
+## within reach that is not `target`, so she turns aside to it.
+func _site_aside(target: Vector2i) -> bool:
+	if int(profile["site_reach"]) <= 0:
+		return false
+	var p := _site_target()
+	return p.x >= 0 and p != target
 
 ## The moves from the hero to `pos`, or -1 if no way leads there.
 func _walk_cost(pos: Vector2i) -> int:
@@ -301,6 +319,7 @@ func _wants_reinforcements(objective_text: String) -> bool:
 					_buy_missing(key)
 					if Town.build(game.state, key, true):
 						bought_by_hand.append(key)
+						built_days[key] = int(game.state["day"])
 						say("built %s" % key)
 			Town.recruit_all(game.state, true, profile["aim"] == "warden")
 	var waiting := _troops_waiting()
@@ -380,6 +399,8 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			prev = step
 			if r == "moved":
 				_collect_in_passing()
+				if _site_aside(target):
+					return true
 			if r == "guard":
 				var g: Dictionary = game.guard_near(step)
 				_fight(g["id"])
@@ -397,7 +418,16 @@ func _end_day() -> void:
 			steward_stuck_days += 1
 		elif not Town.steward_skipped(game.state).is_empty():
 			steward_skip_days += 1
-	game.end_day()
+	var before: Dictionary = town["built"].duplicate()
+	var news: Array = game.end_day()
+	for k in town["built"]:
+		if not before.has(k):
+			built_days[k] = int(game.state["day"])
+	for line in news:
+		if String(line).begins_with("Hester"):
+			say(String(line))
+		if String(line).begins_with("Hester waits for "):
+			waits.append({"day": int(game.state["day"]), "line": String(line)})
 	_note_army()
 
 ## Records the first day on which troops of each kind joined the army from
@@ -406,6 +436,7 @@ func _end_day() -> void:
 ## only when town troops of that kind join.
 func _note_army(moved: Dictionary = {}) -> void:
 	for t in moved:
+		town_joined[t] = int(town_joined.get(t, 0)) + int(moved[t])
 		if int(moved[t]) > 0 and not first_join.has(t):
 			first_join[t] = int(game.state["day"])
 	for a in game.state["army"]:
@@ -482,6 +513,8 @@ func _fight(object_id: String) -> bool:
 		Tactics.play(b)
 	var res: Dictionary = game.finish_battle(b)
 	var won: bool = res["outcome"] == "win"
+	# With Auto-send on, a defeat sends the spare garrison to the army.
+	_note_army(res.get("reinforced", {}))
 	if res.has("claimed"):
 		claims.append({"site": res["claimed"], "day": int(game.state["day"])})
 	var attempt: int = int(lost_to.get(object_id, 0)) + 1

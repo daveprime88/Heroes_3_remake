@@ -25,13 +25,13 @@ static func _new_objects() -> Array:
 
 # --- Stock and prices ---------------------------------------------------------
 
-## A new adventure starts with 4 timber, 3 stone and 1 bell bronze, and a
+## A new adventure starts with 4 timber, 4 stone and 1 bell bronze, and a
 ## save keeps them through the JSON round trip.
 func test_a_new_adventure_has_the_start_stock() -> void:
 	game.new_game("guardian", 21)
-	eq(game.state["stock"], {"timber": 4, "stone": 3, "bronze": 1}, "start stock")
+	eq(game.state["stock"], {"timber": 4, "stone": 4, "bronze": 1}, "start stock")
 	game.restore_snapshot(game.snapshot())
-	eq(game.state["stock"], {"timber": 4, "stone": 3, "bronze": 1}, "stock after a round trip")
+	eq(game.state["stock"], {"timber": 4, "stone": 4, "bronze": 1}, "stock after a round trip")
 	eq(typeof(game.state["stock"]["timber"]), TYPE_INT, "whole numbers after a round trip")
 
 ## A save from before materials existed has the start stock. It gets it
@@ -41,7 +41,7 @@ func test_an_old_save_gets_the_start_stock_once() -> void:
 	eq(Materials.stock(s), Materials.START, "stock of a save without the key")
 	check(not s.has("stock"), "reading adds no key")
 	Materials.add(s, "timber", -2)
-	eq(s["stock"], {"timber": 2, "stone": 3, "bronze": 1}, "the first change writes the start stock")
+	eq(s["stock"], {"timber": 2, "stone": 4, "bronze": 1}, "the first change writes the start stock")
 	Materials.add(s, "timber", -2)
 	eq(Materials.have(s, "timber"), 0, "no second gift of the start stock")
 	Materials.add(s, "timber", -5)
@@ -83,6 +83,7 @@ func test_prices_name_known_materials() -> void:
 		for m in Creatures.TYPES[t].get("needs", {}):
 			check(Materials.TABLE.has(m), "%s needs a known material %s" % [t, m])
 	eq(Town.price("belltower"), {"gold": 1400, "stone": 3, "bronze": 1}, "Bell Tower price")
+	eq(Town.price("stables"), {"gold": 1400, "timber": 1, "stone": 1}, "Hill Stables price")
 	eq(Town.BUILDINGS["belltower"]["req"], ["stables"], "the Bell Tower needs only the Hill Stables")
 	eq(Creatures.price("hillrunner"), {"gold": 160, "bronze": 1}, "Hillrunner price")
 	eq(Creatures.price("bell_warden"), {"gold": 420, "bronze": 2}, "Bell Warden price")
@@ -94,10 +95,10 @@ func test_prices_name_known_materials() -> void:
 ## A building that lacks a material is not built and nothing is charged. The
 ## shortfall names the material and how much is missing.
 func test_a_building_needs_its_materials() -> void:
-	var s := _state(5000, {"timber": 1, "stone": 0, "bronze": 0})
+	var s := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
 	s["town"]["built"]["briar"] = true
 	var before := s.duplicate(true)
-	check(not Town.build(s, "stables", false), "the Hill Stables need 2 timber and 1 stone")
+	check(not Town.build(s, "stables", false), "the Hill Stables need 1 timber and 1 stone")
 	eq(s, before, "a refused build charges nothing")
 	eq(Materials.shortfall(s, Town.price("stables"), false), {"timber": 1, "stone": 1}, "what is missing")
 	Materials.add(s, "timber", 1)
@@ -151,7 +152,7 @@ func test_the_steward_skips_a_building_without_its_materials() -> void:
 	eq(Town.next_building(s["town"])["key"], "hall", "the plan starts with the Town Hall")
 	eq(Town.steward_next(s)["key"], "study", "the first plan building with its materials")
 	var skipped := Town.steward_skipped(s)
-	eq(skipped.map(func(e): return e["key"]), ["hall", "granary", "inn", "briar", "lookout"], "skipped buildings in plan order")
+	eq(skipped.map(func(e): return e["key"]), ["hall", "briar", "granary", "inn", "lookout"], "skipped buildings in plan order")
 	eq(skipped[0]["missing"], {"timber": 1}, "why the Town Hall waits")
 	Town.process_days(s, 2)
 	check(s["town"]["built"].has("study"), "she built the Lamp Study")
@@ -220,6 +221,154 @@ func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	eq(t["town"]["garrison"].get("bell_warden", 0), 1, "and hires its first Bell Warden")
 	eq(Materials.have(t, "bronze"), 0, "with the kept bronze")
 	eq(Town.kept_for(t, "hillrunner"), {}, "nothing kept once a Bell Warden is hired")
+
+## Every material number of the adventure in one place: the start stock, the
+## price of each building and troop, each site's claim and daily amount, each
+## find and the market. A change to one of them is a balance change that the
+## simulator tables in build/review/r2-balance must measure again.
+func test_the_material_numbers() -> void:
+	eq(Materials.START, {"timber": 4, "stone": 4, "bronze": 1}, "start stock")
+	eq(Materials.MARKET, {"timber": 200, "stone": 200, "bronze": 350}, "market prices")
+	var needs := {}
+	for k in Town.BUILDINGS:
+		needs[k] = Town.BUILDINGS[k].get("needs", {})
+	eq(needs, {
+		"hall": {"timber": 1, "stone": 2}, "inn": {"timber": 1}, "barracks": {}, "briar": {"timber": 2},
+		"stables": {"timber": 1, "stone": 1}, "belltower": {"stone": 3, "bronze": 1},
+		"granary": {"timber": 1, "stone": 1}, "forge": {"stone": 2, "bronze": 1}, "study": {"stone": 1},
+		"library": {"timber": 1, "stone": 2}, "lookout": {"timber": 2}, "market": {},
+	}, "building materials")
+	var troops := {}
+	for t in Creatures.TYPES:
+		if Creatures.TYPES[t]["side"] == "player" and int(Creatures.TYPES[t]["cost"]) > 0:
+			troops[t] = Creatures.price(t)
+	eq(troops, {"quay_guard": {"gold": 60}, "briar_scout": {"gold": 90}, "hillrunner": {"gold": 160, "bronze": 1},
+		"bell_warden": {"gold": 420, "bronze": 2}}, "troop prices")
+	var sites := {}
+	for o in Materials.sites():
+		sites[o["id"]] = [o["resource"], int(o["first"]), int(o["daily"]), o["guard"]]
+	eq(sites, {"sawmill": ["timber", 2, 2, "sawmill_camp"], "quarry": ["stone", 2, 2, "quarry_camp"],
+		"foundry": ["bronze", 2, 1, "foundry_camp"]}, "sites")
+	var finds := {}
+	for o in World.OBJECTS:
+		if o["type"] == "find":
+			finds[o["id"]] = o["gives"]
+	eq(finds, {"timber_road": {"timber": 1}, "page_glade": {"xp": 20}, "timber_glade": {"timber": 1},
+		"stone_cross": {"stone": 1}, "bronze_bridge": {"bronze": 1}, "stone_market": {"stone": 1},
+		"bronze_market": {"bronze": 1}, "page_mill": {"xp": 20}, "page_harbour": {"xp": 20}}, "finds")
+	var camps := {}
+	for id in ["sawmill_camp", "quarry_camp", "foundry_camp"]:
+		camps[id] = World.object_by_id(id)["army"]
+	eq(camps, {"sawmill_camp": [{"type": "fog_wisp", "count": 6}],
+		"quarry_camp": [{"type": "reed_drake", "count": 1}, {"type": "fog_wisp", "count": 2}],
+		"foundry_camp": [{"type": "reed_drake", "count": 2}, {"type": "coal_sprite", "count": 2}]}, "camps")
+	eq(Town.DEFENCE_KEEPS, {"bronze": 3}, "the Defence plan keeps bell bronze")
+
+## Growth and Magic build the Briar Range and the Hill Stables straight after
+## their first building, so a player who claims the bell foundry has
+## Hillrunners to hire in a short campaign. Defence keeps its order.
+func test_the_plans_build_the_dwellings_early() -> void:
+	eq(Town.PLANS["growth"]["order"], ["hall", "briar", "stables", "granary", "inn", "lookout", "study", "forge", "belltower", "library"], "Growth")
+	eq(Town.PLANS["defence"]["order"], ["briar", "stables", "belltower", "forge", "granary", "hall", "inn", "study", "lookout", "library"], "Defence")
+	eq(Town.PLANS["magic"]["order"], ["study", "briar", "stables", "hall", "library", "inn", "granary", "forge", "lookout", "belltower"], "Magic")
+
+## Plays the steward's mornings on the start stock with gold to spare and no
+## site, until the first morning on which she waits for a material. Returns
+## {"built": keys in the order she built them, "wait": that morning's line}.
+func _steward_until_she_waits(plan: String) -> Dictionary:
+	var s := _state(0, Materials.START.duplicate())
+	s["town"]["plan"] = plan
+	s["town"]["auto_build"] = true
+	var built := []
+	for day in range(2, 20):
+		s["gold"] = 50000
+		for line in Town.process_days(s, day):
+			for k in Town.BUILDINGS:
+				if String(line).begins_with("Hester built the %s" % Town.BUILDINGS[k]["name"]):
+					built.append(k)
+			if String(line).begins_with("Hester waits for "):
+				return {"built": built, "wait": String(line)}
+	return {"built": built, "wait": ""}
+
+## Without any site, find or trade, the start stock pays for four buildings
+## on every plan before Hester waits for a material. Defence reaches the Bell
+## Tower on the start stock, and never spends the bell bronze on the Anchor
+## Forge first.
+func test_without_a_site_each_plan_builds_four_buildings_before_hester_waits() -> void:
+	var growth := _steward_until_she_waits("growth")
+	eq(growth["built"], ["hall", "briar", "stables", "study"], "Growth")
+	eq(growth["wait"], "Hester waits for 1 timber and 1 stone for the Harbour Granary.", "Growth waits")
+	var defence := _steward_until_she_waits("defence")
+	eq(defence["built"], ["briar", "stables", "belltower", "inn"], "Defence")
+	eq(defence["wait"], "Hester waits for 2 stone and 1 bell bronze for the Anchor Forge.", "Defence waits")
+	var magic := _steward_until_she_waits("magic")
+	eq(magic["built"], ["study", "briar", "stables", "hall"], "Magic")
+	eq(magic["wait"], "Hester waits for 1 timber and 2 stone for the Star Library.", "Magic waits")
+	# The Bell Tower comes on the third morning, before any other building.
+	var s := _state(50000, Materials.START.duplicate())
+	s["town"]["plan"] = "defence"
+	s["town"]["auto_build"] = true
+	Town.process_days(s, 4)
+	eq(s["town"]["built"].keys(), ["barracks", "briar", "stables", "belltower"], "Defence after three mornings")
+
+## On a morning when Hester has the gold for a building but lacks a
+## material, the news says what she waits for, every such morning. A morning
+## on which she builds, or lacks gold too, says nothing of the kind.
+func test_hester_says_each_morning_that_she_waits_for_a_material() -> void:
+	var s := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
+	s["town"]["plan"] = "growth"
+	s["town"]["auto_build"] = true
+	eq(Town.steward_waits(s), {"key": "hall", "missing": {"timber": 1, "stone": 2}}, "she waits for the Town Hall")
+	for day in [2, 3]:
+		check(Town.process_days(s, day).has("Hester waits for 1 timber and 2 stone for the Town Hall."), "day %d names the wait" % day)
+	Materials.add(s, "timber", 1)
+	Materials.add(s, "stone", 2)
+	var news := Town.process_days(s, 4)
+	check(news.any(func(n): return String(n).begins_with("Hester built the Town Hall")), "she builds once the materials come")
+	check(not news.any(func(n): return String(n).begins_with("Hester waits")), "no wait on a morning she builds")
+	var poor := _state(100, {"timber": 0, "stone": 0, "bronze": 0})
+	poor["town"]["auto_build"] = true
+	eq(Town.steward_waits(poor), {}, "short of gold, she saves and does not wait for materials")
+	check(not Town.process_days(poor, 2).any(func(n): return String(n).begins_with("Hester waits")), "no wait line when gold is short")
+	var off := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
+	check(not Town.process_days(off, 2).any(func(n): return String(n).begins_with("Hester waits")), "no wait line with Auto-build off")
+
+## The morning report turns the wait into one line that names the material
+## and where it comes from: the site while Saltmere does not own it, then the
+## site that sends more each morning, and the market once it is open.
+func test_the_morning_report_says_where_the_material_comes_from() -> void:
+	const DayChange := preload("res://ui/day_change.gd")
+	var s := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
+	s["town"]["plan"] = "defence"
+	s["town"]["auto_build"] = true
+	var news := Town.process_days(s, 2)
+	eq(news, ["Day 2: +500 gold.", "Hester waits for 2 timber for the Briar Range."], "the night's news")
+	var report := DayChange.items(news, {}, s)
+	eq(report[1], {"kind": "waits", "key": "briar", "missing": {"timber": 2},
+		"text": "Hester waits for 2 timber. The sawmill north of Saltmere has it."}, "the report's line")
+	check(DayChange.has_news(report), "the report holds for the line")
+	Town.restore(s["town"], "market")
+	eq(DayChange.waits_line({"timber": 2}, s), "Hester waits for 2 timber. The sawmill north of Saltmere and the market have it.", "with the market")
+	s["done"]["sawmill"] = true
+	eq(DayChange.waits_line({"timber": 2}, s), "Hester waits for 2 timber. The sawmill sends more each morning, and the market has it.", "an owned site")
+	s["town"]["built"].erase("market")
+	eq(DayChange.waits_line({"timber": 2}, s), "Hester waits for 2 timber. The sawmill sends more each morning.", "an owned site, market closed")
+	# A line over DayChange.WAITS_CHARS names the sites alone, and then every
+	# site and the market as places that have the materials.
+	eq(DayChange.waits_line({"timber": 1, "stone": 1}, s), "Hester waits for 1 timber and 1 stone. The sawmill and the quarry have them.", "two materials, one site owned")
+	eq(DayChange.waits_line({"stone": 3, "bronze": 1}, _state(0)), "Hester waits for 3 stone and 1 bell bronze. The quarry and the bell foundry have them.", "two sites")
+	s["done"]["quarry"] = true
+	eq(DayChange.waits_line({"timber": 1, "stone": 1}, s), "Hester waits for 1 timber and 1 stone. The sawmill and the quarry send more each morning.", "two owned sites")
+	Town.restore(s["town"], "market")
+	var fresh := _state(0)
+	Town.restore(fresh["town"], "market")
+	eq(DayChange.waits_line({"stone": 3, "bronze": 1}, fresh), "Hester waits for 3 stone and 1 bell bronze. The quarry, the bell foundry and the market have them.", "two sites and the market")
+	eq(DayChange.waits_line({"bronze": 2}, s), "Hester waits for 2 bell bronze. The bell foundry east of the river and the market have it.", "one material keeps where its site lies")
+	for k in [{"timber": 1, "stone": 2}, {"stone": 3, "bronze": 1}]:
+		check(DayChange.waits_line(k, s).length() <= DayChange.WAITS_CHARS, "short enough: " + DayChange.waits_line(k, s))
+	eq(Materials.parse_amounts("1 timber, 2 stone and 1 bell bronze"), {"timber": 1, "stone": 2, "bronze": 1}, "amounts read back")
+	eq(Materials.parse_amounts("2 gold"), {}, "gold is no material")
+	eq(DayChange.items(["Hester waits for 2 amber for the Briar Range."], {}, s), [{"kind": "text", "text": "Hester waits for 2 amber for the Briar Range."}], "an unknown material stays text")
 
 # --- The market -------------------------------------------------------------------
 

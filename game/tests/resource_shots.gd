@@ -183,8 +183,10 @@ func _run() -> void:
 		if c.get_meta("troop", "") == "hillrunner":
 			card = c
 	if card != null:
+		# The whole card with its Hire button, at the bottom of the view.
 		var inner: Control = ts._scroll.get_child(0)
-		ts._scroll.scroll_vertical = int(card.global_position.y - inner.global_position.y - 120)
+		var top := card.global_position.y - inner.global_position.y
+		ts._scroll.scroll_vertical = int(maxf(0.0, top + card.size.y - ts._scroll.size.y + 8.0))
 		await shot("15_hillrunner_card", 0.6)
 	ts.open_hire_picker("hillrunner", 4)
 	await shot("16_hire_picker_bronze", 0.8)

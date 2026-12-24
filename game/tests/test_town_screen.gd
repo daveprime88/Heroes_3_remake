@@ -4156,7 +4156,9 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	check(mats != null, "the steward page has a line on materials")
 	if mats != null:
 		check(_all_text(mats.find_child("Skips", true, false)).contains("Skips the Bell Tower"), _all_text(mats))
-		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps 3", "beside a skip the keep is short: " + _all_text(mats))
+		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps\n3\n3", "beside a skip the keep is pictures and counts: " + _all_text(mats))
+		var pics := mats.find_child("Keeps", true, false).find_children("*", "TextureRect", true, false).map(func(p): return p.texture)
+		eq(pics, [ResourceArt.texture("stone"), ResourceArt.texture("bronze")], "the keep shows the stone and the bell bronze")
 	var next: Control = ts.find_child("NextBuilding", true, false)
 	var chip: Control = next.find_child("Materials", true, false) if next != null else null
 	check(chip != null, "the next building shows its materials on its picture")
@@ -4165,8 +4167,9 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 		eq(icon.shows, Materials.materials_of(Town.price(next.get_meta("building"))), "the chip shows the building's materials")
 	_named(ts, "Steward help").pressed.emit()
 	var help: Control = ts._dialog.find_child("MaterialsHelp", true, false)
-	check(help != null and _all_text(help).contains("She never buys them.") and _all_text(help).contains("Once the Hill Stables stand, she keeps 3"),
-		"the help says Hester never buys materials and keeps bell bronze once the Stables stand")
+	check(help != null and _all_text(help).contains("She never buys them.")
+		and _all_text(help).contains("Once the Hill Stables stand, she keeps 3 stone and 3 bell bronze for the Bell Tower and a Bell Warden."),
+		"the help says Hester never buys materials and keeps stone and bell bronze once the Stables stand")
 	_close()
 	game.state["stock"] = {"timber": 5, "stone": 3, "bronze": 3}
 	ts = _screen(true)
@@ -4175,7 +4178,7 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	mats = ts.find_child("StewardMaterials", true, false)
 	check(mats != null and mats.find_child("Skips", true, false) == null, "nothing is skipped")
 	if mats != null:
-		eq(_all_text(mats), "Keeps 3 for the Bell Tower", "alone, the keep says what it is for")
+		eq(_all_text(mats), "Keeps 3 stone and 3 bell bronze", "alone, the keep names the stone and the bell bronze")
 	_close()
 	# Hester chooses after the morning's materials arrive, so timber that the
 	# sawmill sends tonight is no reason to skip.

@@ -737,8 +737,8 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 			col.add_child(_next_hire_card(hire["counts"], hire["cost"], _steward_when(hire["day"])))
 
 ## One line on materials, as short facts with pictures: the plan building
-## that Hester skips for a lacking material, and the bell bronze that the
-## Defence plan keeps. null when neither applies. `shown` is the building
+## that Hester skips for a lacking material, and the stone and bell bronze
+## that the Defence plan keeps. null when neither applies. `shown` is the building
 ## that the card above names as hers to build. A site can send its material
 ## before that day, so the line never says that she skips it.
 func _steward_materials(out: Dictionary, shown: String) -> Control:
@@ -752,19 +752,45 @@ func _steward_materials(out: Dictionary, shown: String) -> Control:
 		var fact := _material_fact(m, "Skips the %s" % Town.BUILDINGS[first["key"]]["name"], UI.DIM)
 		fact.name = "Skips"
 		row.add_child(fact)
-	var keep := Town.kept_for(Game.state, "")
-	if keep.has("bronze"):
-		# Beside a skipped building the line keeps to "Keeps 3", and drops it
-		# when even that does not fit. The help panel says what it is for.
+	var keep := Materials.materials_of(Town.kept_for(Game.state, ""))
+	if not keep.is_empty():
+		# "Keeps 3 stone and 3 bell bronze for the Bell Tower", without what
+		# it is for where that does not fit. Beside a skipped building, or
+		# where the words do not fit, each material shows as its picture and
+		# count after "Keeps", and the fact goes when even that does not fit.
+		# The help panel says what it is for.
 		var aim := "the Bell Tower" if not Game.state["town"]["built"].has(Town.DEFENCE_TOWER) else "a Bell Warden"
-		var words := "Keeps %d for %s" % [int(keep["bronze"]), aim] if row.get_child_count() == 0 else "Keeps %d" % int(keep["bronze"])
+		var font := ThemeDB.fallback_font
 		# The labels have no theme yet, so the row's width comes from the font.
-		var need := 0.0
-		for t in [words] + ([] if row.get_child_count() == 0 else [_label_of(row.get_child(0)).text]):
-			need += 28.0 + ThemeDB.fallback_font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-		need += 16.0 * row.get_child_count()
-		if need <= _steward_width:
-			var fact := _material_fact("bronze", words, UI.INK)
+		var room := _steward_width
+		if row.get_child_count() > 0:
+			room -= 16.0 + 28.0 + font.get_string_size(_label_of(row.get_child(0)).text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		var fact: HBoxContainer = null
+		if row.get_child_count() == 0:
+			var what := "Keeps " + Materials.price_text(keep)
+			for words in [what + " for " + aim, what]:
+				if 28.0 * keep.size() + font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x <= room:
+					fact = _material_fact(keep.keys()[0], words, UI.INK)
+					for m in keep.keys().slice(1):
+						var pic := _material_pic(m, 22)
+						fact.add_child(pic)
+						fact.move_child(pic, fact.get_child_count() - 2)
+					break
+		if fact == null:
+			var need := font.get_string_size("Keeps", HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+			for m in keep:
+				need += 34.0 + font.get_string_size(str(keep[m]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+			if need <= room:
+				fact = UI.hbox(6)
+				var l := UI.label("Keeps", 17, UI.INK)
+				l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				fact.add_child(l)
+				for m in keep:
+					fact.add_child(_material_pic(m, 22))
+					var n := UI.label(str(keep[m]), 17, UI.INK)
+					n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+					fact.add_child(n)
+		if fact != null:
 			fact.name = "Keeps"
 			row.add_child(fact)
 	if row.get_child_count() == 0:
@@ -1108,8 +1134,8 @@ func open_steward_help() -> void:
 	var keeps := ""
 	if town["plan"] == "defence":
 		# The rule starts when the Hill Stables stand. Before that she may
-		# spend the bell bronze, so the line says when it starts.
-		keeps = " Once the Hill Stables stand, she keeps %d for the Bell Tower and a Bell Warden." % int(Town.DEFENCE_KEEPS["bronze"])
+		# spend the stone and the bell bronze, so the line says when it starts.
+		keeps = " Once the Hill Stables stand, she keeps %s for the Bell Tower and a Bell Warden." % Materials.price_text(Town.DEFENCE_KEEPS)
 	var mats := _help_fact(_material_pic("timber", 40),
 		"Hester skips what lacks timber, stone or bell bronze. She never buys them.%s" % keeps)
 	mats.name = "MaterialsHelp"

@@ -193,8 +193,8 @@ func test_the_chest_inn_and_the_market_cost_no_materials() -> void:
 	eq(game.state["stock"], {"timber": 0, "stone": 0, "bronze": 0}, "no materials spent")
 
 ## In the Defence plan, once the Hill Stables stand, the steward keeps 3
-## bell bronze for the Bell Tower and its first Bell Warden. The Bell Tower
-## comes straight after the Stables.
+## stone for the Bell Tower and 3 bell bronze for the Tower and its first
+## Bell Warden. The Bell Tower comes straight after the Stables.
 func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	eq(Town.PLANS["defence"]["order"].slice(0, 3), ["briar", "stables", "belltower"], "the Defence order")
 	var s := _state(800, {"timber": 0, "stone": 2, "bronze": 3})
@@ -204,7 +204,7 @@ func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	s["town"]["built"]["stables"] = true
 	s["town"]["pool"] = {"hillrunner": 4}
 	s["town"]["auto_recruit"] = true
-	eq(Town.kept_for(s, "hillrunner"), {"bronze": 3}, "kept for the Tower and a Warden")
+	eq(Town.kept_for(s, "hillrunner"), {"stone": 3, "bronze": 3}, "kept for the Tower and a Warden")
 	eq(Town.kept_for(s, "belltower"), {}, "the Tower may use it")
 	Town.process_days(s, 2)
 	check(not s["town"]["garrison"].has("hillrunner"), "no Hillrunner takes the kept bronze")
@@ -221,6 +221,28 @@ func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	eq(t["town"]["garrison"].get("bell_warden", 0), 1, "and hires its first Bell Warden")
 	eq(Materials.have(t, "bronze"), 0, "with the kept bronze")
 	eq(Town.kept_for(t, "hillrunner"), {}, "nothing kept once a Bell Warden is hired")
+
+## A player who hires a Hillrunner by hand with the start bronze on the
+## Defence plan leaves the Bell Tower short of bronze. Hester then keeps the
+## Tower's 3 stone from her other buildings, so one found bell bronze is all
+## that the Tower still needs.
+func test_the_defence_plan_keeps_the_stone_for_the_bell_tower() -> void:
+	var s := _state(20000, {"timber": 1, "stone": 3, "bronze": 1})
+	s["town"]["plan"] = "defence"
+	s["town"]["reserve"] = 0
+	s["town"]["built"]["briar"] = true
+	s["town"]["built"]["stables"] = true
+	s["town"]["pool"] = {"hillrunner": 4}
+	s["town"]["auto_build"] = true
+	check(Town.hire(s, "hillrunner", 1, false), "the player hires a Hillrunner with the start bronze")
+	eq(Town.kept_for(s, "granary"), {"stone": 3, "bronze": 3}, "the Granary leaves the stone")
+	Town.process_days(s, 6)
+	eq(Materials.have(s, "stone"), 3, "five mornings later the Tower's stone is still in stock")
+	check(not s["town"]["built"].has("granary") and not s["town"]["built"].has("study"), "no building took the stone")
+	Materials.add(s, "bronze", 1)
+	Town.process_days(s, 7)
+	check(s["town"]["built"].has("belltower"), "one found bell bronze is enough for the Bell Tower")
+	eq(Town.kept_for(s, "granary"), {"bronze": 2}, "after the Tower only the Warden's bronze is kept")
 
 ## Every material number of the adventure in one place: the start stock, the
 ## price of each building and troop, each site's claim and daily amount, each
@@ -262,7 +284,7 @@ func test_the_material_numbers() -> void:
 	eq(camps, {"sawmill_camp": [{"type": "fog_wisp", "count": 6}],
 		"quarry_camp": [{"type": "reed_drake", "count": 1}, {"type": "fog_wisp", "count": 2}],
 		"foundry_camp": [{"type": "reed_drake", "count": 2}, {"type": "coal_sprite", "count": 2}]}, "camps")
-	eq(Town.DEFENCE_KEEPS, {"bronze": 3}, "the Defence plan keeps bell bronze")
+	eq(Town.DEFENCE_KEEPS, {"stone": 3, "bronze": 3}, "the Defence plan keeps stone and bell bronze")
 
 ## Growth and Magic build the Briar Range and the Hill Stables straight after
 ## their first building, so a player who claims the bell foundry has

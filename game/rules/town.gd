@@ -52,10 +52,11 @@ const PLANS := {
 		"why": "Magic builds the Lamp Study first, so the hero learns spells sooner."},
 }
 
-## Once the Hill Stables stand, the Defence plan keeps this much bell bronze
-## for the Bell Tower and its first Bell Warden. Hester's other buildings and
-## troops leave it in stock. The player's own purchases may use it.
-const DEFENCE_KEEPS := {"bronze": 3}
+## Once the Hill Stables stand, the Defence plan keeps this much stone and
+## bell bronze: the stone for the Bell Tower, and the bronze for the Tower
+## and its first Bell Warden. Hester's other buildings and troops leave it in
+## stock. The player's own purchases may use it.
+const DEFENCE_KEEPS := {"stone": 3, "bronze": 3}
 const DEFENCE_TOWER := "belltower"
 const DEFENCE_UNIT := "bell_warden"
 

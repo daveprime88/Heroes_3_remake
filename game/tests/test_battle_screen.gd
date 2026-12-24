@@ -1725,3 +1725,103 @@ func test_forecasts_never_cover_a_face_a_plate_or_a_shield() -> void:
 		eq(bs.sel_target, 3, "%d: the guards aim at the storm spirits" % w)
 		_check_pills(bs, w, "an attack on the top row in a crowd", 2)
 		_close_sized(bs)
+
+## True when the pills `group` of one forecast could stand somewhere within
+## 120 px of the middle of their stack's figure, one under the other, inside
+## the screen and the field's band, without covering anything in `keep`.
+func _clear_spot_near(bs: Control, w: int, c: Vector2, group: Array, keep: Array) -> bool:
+	for dx in range(-120, 121, 8):
+		for dy in range(-120, 121, 8):
+			var ok := true
+			for i in group.size():
+				var q: Rect2 = group[i]["rect"]
+				q.position = Vector2(c.x + dx, c.y - 40.0 + dy + 32.0 * i) - q.size / 2.0
+				if q.position.x < 0.0 or q.end.x > w or q.position.y < 84.0 or q.end.y > 720.0 - 112.0:
+					ok = false
+				for k: Rect2 in keep:
+					ok = ok and not q.intersects(k)
+				if not ok:
+					break
+			if ok:
+				return true
+	return false
+
+## Two armies of seven kinds, crowded into the upper rows, with large counts.
+## Each Starfall pill and each shot or attack forecast stands clear of every
+## face, count plate and shield, unless no place near its stack is clear of
+## them, of the ghost of the acting stack and of the other pills.
+func test_a_crowd_of_fourteen_stacks_keeps_its_faces_clear() -> void:
+	var kinds := ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]
+	var foes := ["storm_spirit", "coal_sprite", "dusk_moth", "fog_wisp", "reed_drake", "moth_swarm", "bell_warden"]
+	var rng := RandomNumberGenerator.new()
+	var avoidable := 0
+	var pills := 0
+	for w in [1600, 1560, 1280]:
+		for trial in 6:
+			rng.seed = trial * 977 + w
+			var player := []
+			var enemy := []
+			for i in 7:
+				player.append({"type": kinds[i], "count": rng.randi_range(1, 999)})
+				enemy.append({"type": foes[i], "count": rng.randi_range(1, 999)})
+			var data := _data(player, enemy)
+			data["protect"] = "moth_swarm"
+			data["hero"]["mana"] = 99
+			var bs := _screen_sized(data, Vector2(w, 720))
+			bs._layout()
+			var cells := []
+			for x in range(3, 10):
+				for y in 4:
+					cells.append(Vector2i(x, y))
+			for i in range(cells.size() - 1, 0, -1):
+				var j := rng.randi_range(0, i)
+				var t: Vector2i = cells[i]
+				cells[i] = cells[j]
+				cells[j] = t
+			for id in bs.battle.stacks.size():
+				bs.battle.stacks[id]["pos"] = cells[id]
+			bs._sync_all()
+			var keep := _faces_plates_shields(bs)
+			bs.battle.active_id = 1
+			bs._pick_spell("starfall")
+			var layout: Array = bs._forecast_layout()
+			for i in layout.size():
+				pills += 1
+				var others := keep.duplicate()
+				for j in layout.size():
+					if j != i:
+						others.append(layout[j]["rect"])
+				if _covers(layout[i]["rect"], others):
+					var owner: int = layout[i].get("target", bs._pv["multi"].filter(func(m): return m["text"] == layout[i]["text"])[0]["target"])
+					var strict: Array = bs._keep_clear()
+					for j in layout.size():
+						if j != i:
+							strict.append(layout[j]["rect"])
+					if _clear_spot_near(bs, w, bs.disp[owner]["pos"], [layout[i]], strict):
+						avoidable += 1
+						check(false, "%d crowd %d: Starfall's %s covers a face, a plate, a shield or a pill" % [w, trial, layout[i]["text"]])
+			bs.handle_back()
+			for e in range(7, 14):
+				bs.battle.active_id = 1
+				_tap(bs, bs._px(bs.battle.stacks[e]["pos"]))
+				if bs._pv.is_empty():
+					bs.handle_back()
+					continue
+				layout = bs._forecast_layout()
+				var hit := false
+				for p in layout:
+					pills += 1
+					hit = hit or _covers(p["rect"], keep)
+				if hit and _clear_spot_near(bs, w, bs.disp[bs._pv["target"]]["pos"], layout, bs._keep_clear()):
+					avoidable += 1
+					check(false, "%d crowd %d: the forecast on stack %d covers a face, a plate or a shield" % [w, trial, e])
+				bs.handle_back()
+			_close_sized(bs)
+	check(pills > 300, "the crowds show many forecasts: %d" % pills)
+	eq(avoidable, 0, "forecasts that cover a face, a plate or a shield where a clear place was near")
+
+func _covers(r: Rect2, keep: Array) -> bool:
+	for k: Rect2 in keep:
+		if r.intersects(k):
+			return true
+	return false

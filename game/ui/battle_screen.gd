@@ -1959,6 +1959,23 @@ func _draw_preview_labels(pills: Array) -> void:
 func _forecast_layout() -> Array:
 	if _pv.is_empty():
 		return []
+	# The battle redraws often at rest, and a crowd can need a long search, so
+	# the layout is kept until the forecast, the screen or a stack changes.
+	var key := [_pv, size, battle.active_id, sel_kind, sel_cell, spell_mode]
+	for s in battle.stacks:
+		key.append([s["id"], battle.alive(s), disp[s["id"]]["pos"] if disp.has(s["id"]) else null, s["defending"]])
+	var h := key.hash()
+	if h == _layout_hash:
+		return _layout_pills
+	_layout_pills = _forecast_layout_now()
+	_layout_hash = h
+	return _layout_pills
+
+## The last result of _forecast_layout() and the hash of what it depends on.
+var _layout_pills: Array = []
+var _layout_hash := 0
+
+func _forecast_layout_now() -> Array:
 	var font := get_theme_default_font()
 	if not _pv.has("multi"):
 		var lines := [[_pv["text"], _pv["color"], 22]]
@@ -1970,7 +1987,9 @@ func _forecast_layout() -> Array:
 	multi.sort_custom(func(a, b): return disp[a["target"]]["pos"].y < disp[b["target"]]["pos"].y)
 	var placed := []
 	for m in multi:
-		placed += _pill_layout(font, m["target"], [[m["text"], m["color"], 18]], placed)
+		for p in _pill_layout(font, m["target"], [[m["text"], m["color"], 18]], placed):
+			p["target"] = m["target"]
+			placed.append(p)
 	return placed
 
 ## Where the pills for `lines` over stack `id` go, as {rect, text, color, size}.
@@ -1979,7 +1998,9 @@ func _forecast_layout() -> Array:
 ## and beside it one hex further out. A place must stay between the top bar and the log line. A pill never
 ## covers a face, a count plate, a shield or a pill in `taken` where a place
 ## that fits avoids them all. Of those places, the one that covers the least of
-## the figures wins, and on a tie the first in the order above.
+## the figures wins, and on a tie the first in the order above. When none of
+## them is clear, the nearest clear place around the figure wins. See
+## _clear_place_near().
 func _pill_layout(font: Font, id: int, lines: Array, taken: Array = []) -> Array:
 	var t := battle.stack_by_id(id)
 	if t.is_empty() or not battle.alive(t):
@@ -2024,8 +2045,72 @@ func _pill_layout(font: Font, id: int, lines: Array, taken: Array = []) -> Array
 		if fits and cost < best_cost:
 			best = place
 			best_cost = cost
+	# In a crowd every place above can touch a face. Then the nearest clear
+	# place around the figure wins.
+	if best_cost >= 1000.0:
+		var near := _clear_place_near(font, Vector2(feet.x, feet.y - sz.y / 2.0), lines, keep_clear, bodies)
+		if not near.is_empty():
+			best = near
 	# A field too short for every place keeps the pills under the feet.
 	return best if not best.is_empty() else places[1]
+
+## How far from the middle of a figure its forecast may stand, and the step
+## of the search for a clear place.
+const NEAR_REACH := 150.0
+const NEAR_STEP := 6.0
+## The offsets that _clear_place_near() tries, nearest first.
+static var _near_offsets: Array = []
+
+## The pills for `lines` at the place nearest to `mid` that covers nothing in
+## `keep_clear` and stays inside the screen and the field's band. Covering a
+## body costs a little distance. Empty when no such place is within NEAR_REACH.
+func _clear_place_near(font: Font, mid: Vector2, lines: Array, keep_clear: Array, bodies: Array) -> Array:
+	if _near_offsets.is_empty():
+		var n := int(NEAR_REACH / NEAR_STEP)
+		for i in range(-n, n + 1):
+			for j in range(-n, n + 1):
+				var o := Vector2(i, j) * NEAR_STEP
+				if o.length() <= NEAR_REACH:
+					_near_offsets.append(o)
+		_near_offsets.sort_custom(func(a: Vector2, b: Vector2): return a.length() < b.length())
+	# The pills keep their sizes and their order down the column, so they are
+	# measured once and moved.
+	var at := _pills_at(font, 0.0, 0.0, 32.0, lines)
+	for p in at:
+		var r: Rect2 = p["rect"]
+		r.position.x = -r.size.x / 2.0
+		p["rect"] = r
+	var best: Array = []
+	var best_score := INF
+	for o: Vector2 in _near_offsets:
+		var d := o.length()
+		if d >= best_score:
+			break
+		var c := mid + o
+		var score := d
+		var ok := true
+		for p in at:
+			var r: Rect2 = p["rect"]
+			r.position += c
+			if r.position.x < 0.0 or r.end.x > size.x or r.position.y < 84.0 or r.end.y > size.y - 112.0:
+				ok = false
+				break
+			for k: Rect2 in keep_clear:
+				if r.intersects(k):
+					ok = false
+					break
+			if not ok:
+				break
+			for f: Rect2 in bodies:
+				score += r.intersection(f).get_area() * 0.02
+		if ok and score < best_score:
+			best_score = score
+			best = []
+			for p in at:
+				var q: Dictionary = p.duplicate()
+				q["rect"] = Rect2((p["rect"] as Rect2).position + c, (p["rect"] as Rect2).size)
+				best.append(q)
+	return best
 
 ## What a forecast pill must never cover: the face of every living stack and
 ## of the ghost of the acting stack, every count plate and every shield. A

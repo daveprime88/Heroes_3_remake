@@ -36,6 +36,22 @@ func test_hire_part_of_one_stack_then_call_it() -> void:
 	Town.process_days(s, 2)
 	eq(s["gold"], 1760, "no further spending")
 
+## An army can hold two stacks of one kind. Sent troops join only the first
+## of them, so the army gains exactly the troops that left the garrison.
+func test_sent_troops_join_one_of_two_stacks_of_a_kind() -> void:
+	var s := _state(1500)
+	s["army"] = [{"type": "quay_guard", "count": 5}, {"type": "briar_scout", "count": 2}, {"type": "quay_guard", "count": 3}]
+	s["town"]["garrison"] = {"quay_guard": 4}
+	eq(Town.call_reinforcements(s), {"quay_guard": 4}, "four guards leave the garrison")
+	eq(s["army"][0]["count"], 9, "the first guard stack gains the four")
+	eq(s["army"][2]["count"], 3, "the second guard stack keeps its count")
+	var total := 0
+	for a in s["army"]:
+		if a["type"] == "quay_guard":
+			total += int(a["count"])
+	eq(total, 12, "the army gains four guards, not eight")
+	eq(s["town"]["garrison"], {"quay_guard": 0}, "the garrison is empty")
+
 ## A second order from an old panel cannot buy more guards than remain,
 ## take money below the reserve without consent or leave a partial order.
 func test_hire_rejects_invalid_orders_without_charging() -> void:

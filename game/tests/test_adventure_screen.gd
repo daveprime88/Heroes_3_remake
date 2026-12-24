@@ -166,7 +166,7 @@ func test_longer_detour_waits_for_the_player() -> void:
 	await adv.walk_on()
 	eq(game.hero_pos(), Vector2i(12, 9), "the hero waits for consent")
 	eq(adv._action_btn.text, "Take the new way", "the action asks about the detour")
-	check(adv._info.text.contains("The way round is longer: arrival tomorrow, day %d, not today." % (day + 2)), "the hint names the later arrival: " + adv._info.text)
+	check(adv._info.text.contains("You arrive on day %d, not today." % (day + 2)), "the hint names the later arrival: " + adv._info.text)
 	check(adv.map.preview_goal == goal and not adv.map.preview.is_empty(), "the new route is shown")
 	await adv.walk_on()
 	eq(int(game.state["day"]), day + 1, "consent does not end another day")
@@ -610,6 +610,32 @@ func test_look_glides_to_the_target() -> void:
 	check(adv.map.cam.distance_to(want) < 1.0, "the glide ends on the target")
 	Sound.reduced_motion = was
 
+## At the homecoming the big map shows the sea from the breakwater to the
+## top of the map as seen. The minimap shows the same water clear of fog.
+func test_the_minimap_shows_the_homecoming_sea() -> void:
+	await _make("guardian", World.START)
+	var water := []
+	var r: Rect2i = adv.map.HOMECOMING_WATER
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var cell := Vector2i(x, y)
+			if World.tile(cell) == "~" and not game.is_explored(cell):
+				water.append(cell)
+	check(not water.is_empty(), "some homecoming water starts in the fog")
+	adv.minimap.queue_redraw()
+	await _frames(2)
+	for cell in water:
+		check(adv.minimap._fog_img.get_pixelv(cell).a > 0.99, "%s is under fog before the ending" % cell)
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.changed.emit()
+	adv.minimap.queue_redraw()
+	await _frames(2)
+	for cell in water:
+		check(adv.map.seen(cell), "the big map shows %s" % cell)
+		check(adv.minimap._fog_img.get_pixelv(cell).a < 0.01, "the minimap shows %s clear of fog" % cell)
+	game.state["ending"] = ""
+
 ## When nothing changes, the minimap does not redraw. A pan redraws it.
 func test_minimap_redraws_only_on_change() -> void:
 	await _make("spellcaster", World.START)
@@ -843,7 +869,7 @@ func test_walk_stops_when_the_way_round_a_new_guard_is_longer() -> void:
 	_tap_cell(goal)
 	_tap_cell(goal)
 	await _frames(1)
-	check(adv._info.text.contains("You spot a pack of reed drakes ahead"), "the hint names the new guard: " + adv._info.text)
+	check(adv._info.text.contains("A pack of reed drakes ahead."), "the hint names the new guard: " + adv._info.text)
 	check(adv._action.visible and adv._action_btn.text == "Walk on", "the action offers the way round: " + adv._action_btn.text)
 	check(reached_log.is_empty(), "no guard question yet: %s" % [reached_log])
 	await adv.walk_on()
@@ -1415,7 +1441,7 @@ func test_detour_hint_names_the_shown_button() -> void:
 	_tap_cell(goal)
 	_tap_cell(goal)
 	await _frames(1)
-	check(adv._info.text.contains("The way round is "), "the walk stops for a detour: " + adv._info.text)
+	check(adv._info.text.contains("The way round ") or adv._info.text.contains("You arrive on day "), "the walk stops for a detour: " + adv._info.text)
 	var btn: String = adv._action_btn.text
 	check(adv._info.text.contains("Tap %s" % btn), "the hint names the button '%s': %s" % [btn, adv._info.text])
 
@@ -1436,7 +1462,7 @@ func test_detour_hint_counts_the_extra_moves() -> void:
 	var mp := int(game.state["hero"]["mp"])
 	eq(Journey.schedule(adv._route()["costs"], mp, int(game.stats()["max_mp"]))["days"],
 		Journey.schedule(rest["costs"], mp, int(game.stats()["max_mp"]))["days"], "both ways arrive on the same day")
-	check(adv._info.text.contains("You spot a pack of reed drakes ahead. The way round is %d moves longer. Tap " % extra), "the hint counts the moves: " + adv._info.text)
+	check(adv._info.text.contains("A pack of reed drakes ahead. The way round is %d moves longer. Tap " % extra), "the hint counts the moves: " + adv._info.text)
 
 ## With 1 move left the hero cannot take even a road step. The sidebar says
 ## 1 move, so the hint line counts the moves instead of saying "Out of moves",
@@ -1605,13 +1631,55 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		await adv.walk_on()
 		await _frames(2)
 		var l: Label = adv._info
-		check(l.text.begins_with("You spot a pack of storm spirits ahead. The way round is "), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		check(l.text.begins_with("A pack of storm spirits ahead. "), "width=%d: the detour hint comes first: %s" % [width, l.text])
 		check(l.text.contains("\nDay 6"), "width=%d: the day's news follows: %s" % [width, l.text])
 		await _frames(1)
 		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction and the news need %d lines: %s" % [width, l.get_line_count(), l.text])
 		l.text = l.text.split("\n")[0]
 		await _frames(1)
-		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction needs %d lines: %s" % [width, l.get_line_count(), l.text])
+		eq(l.get_line_count(), 1, "width=%d: the instruction is one line: %s" % [width, l.text])
+
+## Every detour line that the code can build fits one line of the hint at
+## 1280, 1560 and 1600 wide, so the day's news after a camp shows on the
+## line below it: each guard that can come into view at each strength, or
+## none, each way that the way round is longer, and each button.
+func test_every_detour_line_fits_one_line_beside_the_news() -> void:
+	await _make("guardian", World.START)
+	var kinds := {}
+	for o in World.OBJECTS:
+		if o["type"] == "guard":
+			kinds[o["army"][0]["type"]] = true
+	var seen := [""]
+	for k in kinds:
+		for n in [1, 10, 20, 30]:
+			seen.append(adv.map.describe({"type": "guard", "army": [{"type": k, "count": n}]}))
+	var longer := ["The way round is longer."]
+	for n in [1, 9, 48, 88, 99]:
+		longer.append("The way round is %d moves longer." % n)
+	for day in [1, 9, 28, 98]:
+		for d0 in [0, 1, 2]:
+			longer.append(Adventure.later_arrival_text(d0 + 1, d0, day))
+	var lines := []
+	for s in seen:
+		for w in longer:
+			for take in Adventure.DETOUR_TAKES:
+				lines.append(Adventure.detour_line(s, w, take))
+	eq(lines.size(), seen.size() * longer.size() * 3, "every line")
+	for width in [1280, 1560, 1600]:
+		await _make("guardian", World.START, func(): pass, width)
+		var l: Label = adv._info
+		var font := l.get_theme_font("font")
+		var px := l.get_theme_font_size("font_size")
+		var widest := ""
+		for line in lines:
+			if font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > font.get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x:
+				widest = line
+			check(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= l.size.x, "width=%d: '%s' fits one line" % [width, line])
+		# The widest line, with the day's news after a camp below it, as the
+		# label wraps it.
+		l.text = widest + "\nDay 6: +500 gold. A new week. Fresh recruits wait at the dwellings."
+		await _frames(1)
+		eq(l.get_line_count(), 2, "width=%d: the widest line and the news show: %s" % [width, l.text])
 
 ## A swipe that starts on an army card in the hero sheet scrolls the army
 ## list: a press on a card reaches the list's scroll container.
@@ -3283,6 +3351,74 @@ func test_the_market_in_the_panel_sells_after_two_taps() -> void:
 	await _frames(1)
 	check((adv.get_node("StockPanel").find_child("Buy_stone", true, false) as Button).disabled, "no purchase without the gold")
 
+## On the map too, a market purchase that would dip into the reserve asks
+## the reserve question first, with the exact amounts, as every purchase by
+## the player does.
+func test_the_market_in_the_panel_asks_before_it_uses_the_reserve() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["built"]["market"] = true
+		game.state["gold"] = 700
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0})
+	adv.open_stock()
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	var panel: Node = adv.get_node("StockPanel")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	await _frames(1)
+	var nothing := panel.find_child("ReserveQuestion", true, false)
+	check(nothing == null, "200 gold leaves the reserve of 500 whole, so no question")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(int(game.state["gold"]), 500, "the second tap buys above the reserve")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	var q: Node = panel.find_child("ReserveQuestion", true, false)
+	check(q != null, "the first tap on a purchase into the reserve asks")
+	eq(Materials.have(game.state, "bronze"), 0, "nothing bought before the answer")
+	if q == null:
+		return
+	var words := " ".join(_labels(q))
+	check(words.contains("Use your reserve?") and words.contains("Buying 1 bell bronze costs 350 gold")
+		and words.contains("uses 350 gold of the reserve") and words.contains("leaves 150 gold"), "the exact amounts: " + words)
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	(q.find_child("Keep", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(int(game.state["gold"]), 500, "Keep my reserve keeps the gold")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	q = panel.find_child("ReserveQuestion", true, false)
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	(q.find_child("BuyAnyway", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(Materials.have(game.state, "bronze"), 1, "Buy anyway buys")
+	eq(int(game.state["gold"]), 150, "for 350 gold")
+	check("Bell bronze  1" in _labels(panel), "the panel shows the new stock")
+	adv.get_node("StockPanel").free()
+
+## Android Back on the map closes the market's reserve question as Keep my
+## reserve does, and buys nothing. The next Back closes the panel. Neither
+## opens the game menu over the panel.
+func test_back_closes_the_market_question_then_the_panel_on_the_map() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["built"]["market"] = true
+		game.state["gold"] = 700
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0})
+	adv.open_stock()
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	var panel: Node = adv.get_node("StockPanel")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	check(panel.find_child("ReserveQuestion", true, false) != null, "the purchase into the reserve asks")
+	check(adv.handle_back(), "Back answers the question")
+	await _frames(1)
+	check(panel.find_child("ReserveQuestion", true, false) == null, "Back closes the question")
+	check(is_instance_valid(panel) and not panel.is_queued_for_deletion(), "the panel stays open")
+	eq(int(game.state["gold"]), 700, "Back keeps the gold")
+	eq(Materials.have(game.state, "bronze"), 0, "and buys nothing")
+	check(adv.handle_back(), "Back closes the panel")
+	await _frames(1)
+	check(adv.get_node_or_null("StockPanel") == null, "the panel is closed")
+	check(not adv.handle_back(), "with nothing open, Back is left to the menu")
+
 ## A gain of a material rises with its picture. Words alone have none.
 func test_a_material_toast_shows_its_picture() -> void:
 	await _make("guardian", World.START)
@@ -3337,12 +3473,20 @@ func test_the_morning_report_says_what_hester_waits_for() -> void:
 
 ## Every line that a waiting morning can bring fits one line of the morning
 ## report at 1280 by 720: one material or two, each site owned or not, and
-## the market open or closed.
+## the market open or closed. On the Defence plan the line can also say what
+## Hester keeps: the Tower's stone and bronze, or a Bell Warden's bronze.
 func test_each_waiting_line_fits_one_line_at_1280() -> void:
 	holder.size = Vector2(1280, 720)
-	var lacks := [{"timber": 2}, {"stone": 3}, {"bronze": 2}, {"timber": 1, "stone": 2}, {"stone": 3, "bronze": 1}]
+	# Each case: what is missing, what of it she keeps and what for.
+	var lacks := [[{"timber": 2}, {}, ""], [{"stone": 3}, {}, ""], [{"bronze": 2}, {}, ""],
+		[{"timber": 1, "stone": 2}, {}, ""], [{"stone": 3, "bronze": 1}, {}, ""],
+		[{"bronze": 1}, {"bronze": 2}, "a Bell Warden"], [{"stone": 1}, {"stone": 3}, "the Bell Tower"],
+		[{"stone": 2, "bronze": 1}, {"bronze": 2}, "a Bell Warden"],
+		[{"stone": 2, "bronze": 3}, {"stone": 3, "bronze": 1}, "the Bell Tower"],
+		[{"timber": 1, "stone": 2}, {"stone": 3}, "the Bell Tower"]]
 	var lines := 0
-	for missing in lacks:
+	for lack in lacks:
+		var missing: Dictionary = lack[0]
 		var keys: Array = missing.keys()
 		for owned in range(1 << keys.size()):
 			for market in [false, true]:
@@ -3350,7 +3494,9 @@ func test_each_waiting_line_fits_one_line_at_1280() -> void:
 				for i in keys.size():
 					if owned & (1 << i):
 						s["done"][Materials.TABLE[keys[i]]["site"]] = true
-				var text := DayChange.waits_line(missing, s)
+				var text := DayChange.waits_line(missing, s, lack[1], lack[2])
+				if not lack[1].is_empty():
+					check(text.begins_with("Hester keeps "), "the line says what Hester keeps: " + text)
 				var dc: Control = DayChange.new()
 				dc.setup(2, [{"kind": "waits", "key": "briar", "missing": missing, "text": text}], false, false, true)
 				holder.add_child(dc)
@@ -3364,7 +3510,7 @@ func test_each_waiting_line_fits_one_line_at_1280() -> void:
 				check(found, "the line shows: " + text)
 				dc.free()
 				lines += 1
-	eq(lines, 28, "every case")
+	eq(lines, 60, "every case")
 
 ## The first time the plan's next building has its gold but lacks a
 ## material, the hint line says what it lacks and where it comes from. It
@@ -3377,15 +3523,15 @@ func test_the_materials_hint_names_the_lack_once() -> void:
 		game.state["town"]["built"]["briar"] = true
 		game.state["gold"] = 5000
 		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
-	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill north of Saltmere.", "the hint")
+	eq(adv.materials_hint(), "Hill Stables: 1 more timber needed. Win the sawmill north of Saltmere.", "the hint")
 	game.state["town"]["built"]["market"] = true
-	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill north of Saltmere or buy it at the market.", "the hint with the market")
+	eq(adv.materials_hint(), "Hill Stables: 1 more timber needed. Win the sawmill north of Saltmere or buy it at the market.", "the hint with the market")
 	adv._offer_hint("")
-	check(adv._info.text.contains("needs 1 timber more"), "the hint shows: " + adv._info.text)
+	check(adv._info.text.contains("1 more timber needed"), "the hint shows: " + adv._info.text)
 	check(game.hint_shown("materials"), "the hint is marked")
 	adv._info.text = ""
 	adv._offer_hint("")
-	check(not adv._info.text.contains("needs"), "the hint shows once")
+	check(not adv._info.text.contains("needed"), "the hint shows once")
 	game.state["gold"] = 100
 	eq(adv.materials_hint(), "", "no materials hint while gold is short")
 
@@ -3406,7 +3552,7 @@ func test_the_materials_hint_skips_a_site_already_won() -> void:
 	check(not game.hint_shown("materials"), "the hint waits for a moment when it helps")
 	game.state["town"]["built"]["stables"] = true
 	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 1}
-	eq(adv.materials_hint(), "The Bell Tower needs 3 stone more. Win the quarry south of the fog.", "a lack whose site is still to win")
+	eq(adv.materials_hint(), "Bell Tower: 3 more stone needed. Win the quarry south of the fog.", "a lack whose site is still to win")
 
 ## A site's name says whose it is. A find's name says what it gives. The
 ## minimap marks a claimed site apart from one still to claim.
@@ -3426,6 +3572,28 @@ func test_sites_and_finds_are_named_and_marked() -> void:
 	eq(adv.minimap.site_marks.get("sawmill", ""), "claimed", "the minimap marks the sawmill as Saltmere's")
 	eq(adv.minimap.site_marks.get("quarry", ""), "open", "the minimap marks the quarry as still to claim")
 	check(not adv.minimap.site_marks.has("foundry"), "the minimap hides a site in the fog")
+
+## On a phone with a cutout the map keeps to the safe area. The spellbook
+## from the hero sheet covers the whole window on its backdrop, also the
+## strip beside the cutout, while its pages stay inside the safe area.
+func test_the_hero_sheet_spellbook_backdrop_covers_the_strip_beside_a_cutout() -> void:
+	await _make("spellcaster", World.START, func(): pass, 1232)
+	var window: Rect2 = holder.get_viewport().get_visible_rect()
+	holder.position = Vector2(window.size.x - 1232.0, 0)
+	await _frames(1)
+	var sheet: Control = adv.open_sheet(-1)
+	for button in sheet.find_children("*", "Button", true, false):
+		if button.text == "Spellbook":
+			button.pressed.emit()
+	await _frames(2)
+	var cover: Control = holder.get_child(-1)
+	eq(BookChecks.problems(cover, holder.get_global_rect()), [], "the book in the safe area, the backdrop over the window")
+	var back: Control = cover.get_node("Backdrop")
+	check(back.get_global_rect().position.x <= 0.0, "the backdrop covers the strip beside the cutout: %s" % back.get_global_rect())
+	cover.queue_free()
+	sheet.queue_free()
+	holder.position = Vector2.ZERO
+	await _frames(1)
 
 ## From the hero sheet the spellbook covers the whole screen on an opaque
 ## backdrop, so no map shows. Its pages use the width at 1600, 1560 and

@@ -4,8 +4,9 @@ extends Control
 ## page.
 ##
 ## The book fills its parent, which is the screen inside the safe area, and
-## stands on an opaque backdrop, so nothing of the town, the map or the
-## battle shows round it. The two pages share the width, so a wider screen
+## stands on an opaque backdrop that covers the whole window, also the strips
+## beside a phone's cutout, so nothing of the town, the map or the battle
+## shows round it. The two pages share the width, so a wider screen
 ## gives wider cards and pictures. Close stays in the top right corner.
 ##
 ## The card of a spell that the hero learned since the book was last open
@@ -70,10 +71,9 @@ func cover() -> Control:
 	holder.name = "SpellbookCover"
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	holder.mouse_filter = Control.MOUSE_FILTER_STOP
-	var back := ColorRect.new()
+	var back := Backdrop.new()
 	back.name = "Backdrop"
 	back.color = BACKDROP
-	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_STOP
 	holder.add_child(back)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -350,3 +350,31 @@ func _mark(c: Vector2, kind: int, tint: Color) -> void:
 		draw_polyline(points, tint, 2.3, true)
 	if kind == 3:
 		_gem(c, 5.0, tint)
+
+## The opaque backdrop under the book. The main screen keeps out of a phone's
+## cutout, so the holder fills only the safe area. The backdrop reaches past
+## it to every edge of the window, and covers at least the holder. It fits
+## again when the window, the holder or the holder's place changes, and
+## never on a frame at rest.
+class Backdrop extends ColorRect:
+	func _ready() -> void:
+		set_notify_transform(true)
+		get_viewport().size_changed.connect(_fit)
+		(get_parent() as Control).resized.connect(_fit)
+		_fit()
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_TRANSFORM_CHANGED and is_inside_tree():
+			_fit()
+
+	func _fit() -> void:
+		var holder := get_parent() as Control
+		if holder == null:
+			return
+		var window := holder.get_global_transform().affine_inverse() * get_viewport().get_visible_rect()
+		var r := window.merge(Rect2(Vector2.ZERO, holder.size))
+		# A move of the backdrop sends it a transform notification, so it moves
+		# only when the place is new.
+		if not position.is_equal_approx(r.position) or not size.is_equal_approx(r.size):
+			position = r.position
+			size = r.size

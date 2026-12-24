@@ -184,9 +184,13 @@ func _ready() -> void:
 		tw.tween_property(_panel, "modulate:a", 1.0, 0.35).set_delay(0.15)
 		tw.tween_property(_strip, "modulate:a", 1.0, 0.35).set_delay(0.15)
 
-## Android Back. Closes a question or a page before it leaves the town.
+## Android Back. Closes a question or a page before it leaves the town. The
+## panel of gold and materials covers the page, so its reserve question, and
+## then the panel, close first.
 ## Returns false when the caller should leave the town.
 func handle_back() -> bool:
+	if StockPanel.back(self):
+		return true
 	if _dialog != null:
 		_dismiss()
 		return true
@@ -737,8 +741,8 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 			col.add_child(_next_hire_card(hire["counts"], hire["cost"], _steward_when(hire["day"])))
 
 ## One line on materials, as short facts with pictures: the plan building
-## that Hester skips for a lacking material, and the bell bronze that the
-## Defence plan keeps. null when neither applies. `shown` is the building
+## that Hester skips for a lacking material, and the stone and bell bronze
+## that the Defence plan keeps. null when neither applies. `shown` is the building
 ## that the card above names as hers to build. A site can send its material
 ## before that day, so the line never says that she skips it.
 func _steward_materials(out: Dictionary, shown: String) -> Control:
@@ -752,19 +756,47 @@ func _steward_materials(out: Dictionary, shown: String) -> Control:
 		var fact := _material_fact(m, "Skips the %s" % Town.BUILDINGS[first["key"]]["name"], UI.DIM)
 		fact.name = "Skips"
 		row.add_child(fact)
-	var keep := Town.kept_for(Game.state, "")
-	if keep.has("bronze"):
-		# Beside a skipped building the line keeps to "Keeps 3", and drops it
-		# when even that does not fit. The help panel says what it is for.
+	var keep := Materials.materials_of(Town.kept_for(Game.state, ""))
+	if not keep.is_empty():
+		# "Keeps 3 stone and 3 bell bronze for the Bell Tower", without what
+		# it is for where that does not fit. Beside a skipped building, or
+		# where the words do not fit, each material shows as its picture and
+		# count after "Keeps", and the fact goes when even that does not fit.
+		# The help panel says what it is for.
 		var aim := "the Bell Tower" if not Game.state["town"]["built"].has(Town.DEFENCE_TOWER) else "a Bell Warden"
-		var words := "Keeps %d for %s" % [int(keep["bronze"]), aim] if row.get_child_count() == 0 else "Keeps %d" % int(keep["bronze"])
+		var font := ThemeDB.fallback_font
 		# The labels have no theme yet, so the row's width comes from the font.
-		var need := 0.0
-		for t in [words] + ([] if row.get_child_count() == 0 else [_label_of(row.get_child(0)).text]):
-			need += 28.0 + ThemeDB.fallback_font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-		need += 16.0 * row.get_child_count()
-		if need <= _steward_width:
-			var fact := _material_fact("bronze", words, UI.INK)
+		var room := _steward_width
+		if row.get_child_count() > 0:
+			room -= 16.0 + 28.0 + font.get_string_size(_label_of(row.get_child(0)).text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		var fact: HBoxContainer = null
+		if row.get_child_count() == 0:
+			var what := "Keeps " + Materials.price_text(keep)
+			for words in [what + " for " + aim, what]:
+				if 28.0 * keep.size() + font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x <= room:
+					fact = _material_fact(keep.keys()[0], words, UI.INK)
+					for m in keep.keys().slice(1):
+						var pic := _material_pic(m, 22)
+						fact.add_child(pic)
+						fact.move_child(pic, fact.get_child_count() - 2)
+					break
+		if fact == null:
+			# The icon draws its counts, so the page keeps its count of labels.
+			var icon := PriceIcon.new(keep, {}, 22, false)
+			if 6.0 + icon.get_width() + font.get_string_size("Keeps", HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x <= room:
+				fact = UI.hbox(6)
+				var l := UI.label("Keeps", 17, UI.INK)
+				l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				fact.add_child(l)
+				var pic := TextureRect.new()
+				pic.name = "KeepIcon"
+				pic.texture = icon
+				pic.custom_minimum_size = Vector2(icon.get_width(), icon.get_height())
+				pic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+				pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				fact.add_child(pic)
+		if fact != null:
 			fact.name = "Keeps"
 			row.add_child(fact)
 	if row.get_child_count() == 0:
@@ -1108,8 +1140,8 @@ func open_steward_help() -> void:
 	var keeps := ""
 	if town["plan"] == "defence":
 		# The rule starts when the Hill Stables stand. Before that she may
-		# spend the bell bronze, so the line says when it starts.
-		keeps = " Once the Hill Stables stand, she keeps %d for the Bell Tower and a Bell Warden." % int(Town.DEFENCE_KEEPS["bronze"])
+		# spend the stone and the bell bronze, so the line says when it starts.
+		keeps = " Once the Hill Stables stand, she keeps %s for the Bell Tower and a Bell Warden." % Materials.price_text(Town.DEFENCE_KEEPS)
 	var mats := _help_fact(_material_pic("timber", 40),
 		"Hester skips what lacks timber, stone or bell bronze. She never buys them.%s" % keeps)
 	mats.name = "MaterialsHelp"
@@ -1839,7 +1871,8 @@ func _missing_material(m: String, n: int, building: String, after := Callable(),
 	# fits in it. On one row it keeps the width that "Tap again" needs.
 	if Materials.market_open(Game.state):
 		var cost := n * int(Materials.MARKET[m])
-		var buy := _spend_button("Buy %d" % n, {"gold": cost}, func(): _trade(m, n, building, after), func(): return false)
+		var buy := _spend_button("Buy %d" % n, {"gold": cost}, func(): request_trade(m, n, building, after),
+			func(): return Forecast.reserve_used(Game.state, cost) > 0)
 		buy.name = "Trade_" + m
 		buy.disabled = int(Game.state["gold"]) < cost
 		if compact:
@@ -1852,7 +1885,7 @@ func _missing_material(m: String, n: int, building: String, after := Callable(),
 
 ## "1 more timber needed".
 static func _more_needed(m: String, n: int) -> String:
-	return "%d more %s needed" % [n, Materials.TABLE[m]["one" if n == 1 else "many"]]
+	return Materials.more_needed_text(m, n)
 
 ## A picture from ResourceArt at `px` square.
 static func _material_pic(key: String, px: float) -> TextureRect:
@@ -1863,6 +1896,18 @@ static func _material_pic(key: String, px: float) -> TextureRect:
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return pic
+
+## Buys `n` of material `m` at the market for the card of `building`. If the
+## price would dip into the reserve, asks once with the exact amounts, as a
+## build or a hire does. If the player keeps the reserve, `after` runs, such
+## as the closer look that the question replaced.
+func request_trade(m: String, n: int, building: String, after := Callable()) -> void:
+	var cost := n * int(Materials.MARKET[m])
+	if Forecast.reserve_used(Game.state, cost) <= 0:
+		_trade(m, n, building, after)
+		return
+	_confirm("Use your reserve?", Forecast.trade_question(Game.state, m, n), "Buy anyway",
+		func(): _trade(m, n, building, after), after)
 
 ## Buys `n` of material `m` at the market for the card of `building`, which
 ## keeps its place in the list. `after` runs last, if it is valid, such as
@@ -2291,12 +2336,16 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 ## picture and how many more are needed. A tap anywhere on it opens the panel
 ## of gold and materials, which names the site that sends it and holds the
 ## market. The row stays one line, so the card keeps its Hire button in view.
+## The type size of that row: as large as the other lines a phone player
+## must read on the card.
+const TROOP_LACK_PX := 18
+
 func _troops_missing_material(m: String, n: int) -> Control:
 	var row := UI.hbox(8)
 	row.name = "Missing_" + m
 	row.custom_minimum_size.y = UI.TOUCH
 	row.add_child(_material_pic(m, 30))
-	var l := _text(_more_needed(m, n), 16, UI.DIM, 90)
+	var l := _text(_more_needed(m, n), TROOP_LACK_PX, UI.DIM, 90)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)

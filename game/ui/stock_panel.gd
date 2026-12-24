@@ -3,7 +3,12 @@ extends RefCounted
 ## The panel behind the gold and material counters, on the map and in the
 ## town. For each material it shows the stock, what arrives each morning and
 ## from which site, and, once the Moonlit Market is open, a purchase of one.
-## A purchase takes two taps, as every purchase in the town does.
+## A purchase takes two taps, as every purchase in the town does. A purchase
+## that would dip into the reserve asks first, as every purchase by the
+## player does: the first tap opens the question, and the question is the
+## second step.
+
+const Forecast := preload("res://ui/town_forecast.gd")
 
 ## The wait before an armed purchase disarms, the same as the town's.
 const ARM_MS := 8000
@@ -38,17 +43,22 @@ static func open(parent: Node, gold_line: Callable, changed: Callable) -> Contro
 	parent.add_child(h["ov"])
 	# The panel opens under the finger that tapped the counters. Its buttons
 	# take a tap only after the same delay as a story choice.
+	_hold(h["ov"])
+	return h["ov"]
+
+## Shuts the buttons of `ov` for a story choice's wait, because `ov` opens
+## under the finger that opened it.
+static func _hold(ov: Control) -> void:
 	var gate := Timer.new()
 	gate.one_shot = true
 	gate.wait_time = CHOICE_DELAY_MS / 1000.0
 	gate.autostart = true
-	h["ov"].set_meta("gated", true)
+	ov.set_meta("gated", true)
 	gate.timeout.connect(func():
-		h["ov"].set_meta("gated", false)
-		_gate(h["ov"], false))
-	h["ov"].add_child(gate)
-	_gate(h["ov"], true)
-	return h["ov"]
+		ov.set_meta("gated", false)
+		_gate(ov, false))
+	ov.add_child(gate)
+	_gate(ov, true)
 
 static func _gate(n: Node, shut: bool) -> void:
 	for c in n.get_children():
@@ -104,6 +114,11 @@ static func _buy_button(h: Dictionary, key: String) -> Button:
 static func _tap_buy(h: Dictionary, key: String) -> void:
 	if h["ov"].get_meta("gated", false):
 		return
+	if Forecast.reserve_used(Game.state, int(Materials.MARKET[key])) > 0:
+		h["armed"] = ""
+		_fill(h)
+		_ask(h, key)
+		return
 	if h["armed"] != key:
 		h["armed"] = key
 		var stamp := Time.get_ticks_msec()
@@ -116,10 +131,56 @@ static func _tap_buy(h: Dictionary, key: String) -> void:
 				_fill(h))
 		return
 	h["armed"] = ""
+	_buy(h, key)
+
+static func _buy(h: Dictionary, key: String) -> void:
 	if Town.trade(Game.state, key):
 		Game.save()
 		(h["changed"] as Callable).call()
 	_fill(h)
+
+## The reserve question over the panel, with the exact amounts, in the words
+## of the town's question. Keep my reserve buys nothing. Its buttons wait as
+## the panel's do, so the tap that opened it cannot answer it.
+static func _ask(h: Dictionary, key: String) -> void:
+	var q := {}
+	var col := UI.vbox(14)
+	col.custom_minimum_size = Vector2(600, 0)
+	col.add_child(UI.label("Use your reserve?", 26, UI.GOLD))
+	col.add_child(UI.label(Forecast.trade_question(Game.state, key, 1), 19, UI.INK, true))
+	var row := UI.hbox(12)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	var keep := UI.button("Keep my reserve", func():
+		if not q["ov"].get_meta("gated", false):
+			q["ov"].queue_free(), 220)
+	keep.name = "Keep"
+	row.add_child(keep)
+	var yes := UI.button("Buy anyway", func():
+		if q["ov"].get_meta("gated", false):
+			return
+		q["ov"].queue_free()
+		_buy(h, key), 200)
+	yes.name = "BuyAnyway"
+	row.add_child(yes)
+	col.add_child(row)
+	q["ov"] = UI.overlay(UI.panel(col), 0.55)
+	q["ov"].name = "ReserveQuestion"
+	h["ov"].add_child(q["ov"])
+	_hold(q["ov"])
+
+## Android Back over `parent`, the map or the town. An open reserve question
+## closes as Keep my reserve closes it, and buys nothing. Without a question,
+## the panel closes. Returns false when no panel is open.
+static func back(parent: Node) -> bool:
+	var ov := parent.get_node_or_null("StockPanel")
+	if ov == null or ov.is_queued_for_deletion():
+		return false
+	var q := ov.get_node_or_null("ReserveQuestion")
+	if q != null and not q.is_queued_for_deletion():
+		q.queue_free()
+	else:
+		ov.queue_free()
+	return true
 
 ## The three materials in a row: each picture, its stock and, with `income`,
 ## the green "+n" that arrives each morning. Its width follows its numbers.

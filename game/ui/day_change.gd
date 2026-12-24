@@ -119,7 +119,8 @@ static func has_news(report_items: Array) -> bool:
 ##   building. A dwelling also has "troops": {type: count}, its first recruits.
 ## {"kind": "hired", "troops": {type: count}}, all that Hester hired
 ## {"kind": "waits", "key": building key, "missing": {material: n}, "text":
-##   line}, when Hester waits for materials (`waits_line()`)
+##   line}, when Hester waits for materials (`waits_line()`). The news line
+##   may also say what she keeps (`Town.waits_news()`).
 ## {"kind": "text", "text": line}, news that has no picture
 ## `add_spending()` can add {"kind": "spent", "amount": n} after the gold.
 ## `growth` is the weekly growth of the dwellings before the night, which is
@@ -134,7 +135,6 @@ static func items(news: Array, growth: Dictionary, state: Dictionary = {}) -> Ar
 	var sent := {}
 	var waits: Array = []
 	var text: Array = []
-	var waiting := RegEx.create_from_string("^Hester waits for (.+) for the (.+)\\.$")
 	var income := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
 	var hire := RegEx.create_from_string("^Hester hired (\\d+) (.+) for the garrison\\.$")
@@ -185,14 +185,12 @@ static func items(news: Array, growth: Dictionary, state: Dictionary = {}) -> Ar
 			if kind != "":
 				hired[kind] = int(hired.get(kind, 0)) + count
 				continue
-		m = waiting.search(line)
-		if m:
-			var missing := Materials.parse_amounts(m.get_string(1))
-			var key := _building_key(m.get_string(2))
-			if not missing.is_empty() and key != "":
-				var st: Dictionary = state if not state.is_empty() else Game.state
-				waits.append({"kind": "waits", "key": key, "missing": missing, "text": waits_line(missing, st)})
-				continue
+		var wait := Town.parse_waits_news(line)
+		if not wait.is_empty():
+			var st: Dictionary = state if not state.is_empty() else Game.state
+			waits.append({"kind": "waits", "key": wait["key"], "missing": wait["missing"],
+				"text": waits_line(wait["missing"], st, wait.get("kept", {}), wait.get("aim", ""))})
+			continue
 		text.append(line)
 	var out: Array = []
 	if gold > 0:
@@ -227,17 +225,36 @@ const WAITS_CHARS := 100
 ## once it is open. `state` says which sites Saltmere owns. A line longer than
 ## WAITS_CHARS names the sites without where they lie, and if it is still too
 ## long, it names every site and the market as places that have them.
-static func waits_line(missing: Dictionary, state: Dictionary) -> String:
+## When the stock holds `kept` ({material: n}) of what is missing, and the
+## plan keeps it for `aim`, the line says so first, such as "Hester keeps 2
+## bell bronze for a Bell Warden and waits for 1 more." Such a line leaves out
+## where the material comes from when that does not fit.
+static func waits_line(missing: Dictionary, state: Dictionary, kept: Dictionary = {}, aim := "") -> String:
 	var line := ""
-	for form in 3:
-		line = _waits_line(missing, state, form)
+	for form in 4 if not kept.is_empty() else 3:
+		line = _waits_line(missing, state, form, kept, aim)
 		if line.length() <= WAITS_CHARS:
 			break
 	return line
 
 ## `waits_line()` in one form. Form 0 says where an unowned site lies, form 1
-## names the sites alone, and form 2 also counts an owned site as a place.
-static func _waits_line(missing: Dictionary, state: Dictionary, form: int) -> String:
+## names the sites alone, form 2 also counts an owned site as a place, and
+## form 3 names no place.
+static func _waits_line(missing: Dictionary, state: Dictionary, form: int, kept: Dictionary = {}, aim := "") -> String:
+	var head := "Hester waits for %s." % Materials.price_text(missing)
+	if not kept.is_empty():
+		var more: Array = []
+		for k in Materials.keys():
+			if missing.has(k):
+				if not kept.has(k):
+					more.append(Materials.amount_text(k, int(missing[k])))
+				elif missing.size() == 1:
+					more.append("%d more" % int(missing[k]))
+				else:
+					more.append(Materials.more_needed_text(k, int(missing[k])).trim_suffix(" needed"))
+		head = "Hester keeps %s for %s and waits for %s." % [Materials.price_text(kept), aim, _listed(more)]
+	if form == 3:
+		return head
 	var owned: Array = []
 	var places: Array = []
 	for k in Materials.keys():
@@ -259,20 +276,13 @@ static func _waits_line(missing: Dictionary, state: Dictionary, form: int) -> St
 			what = "the rest"
 		parts.append("%s %s %s" % [_listed(places), "has" if places.size() == 1 else "have", what])
 	var where := ", and ".join(parts) + "."
-	return "Hester waits for %s. %s" % [Materials.price_text(missing), where[0].to_upper() + where.substr(1)]
+	return "%s %s" % [head, where[0].to_upper() + where.substr(1)]
 
 ## "a", "a and b" or "a, b and c".
 static func _listed(names: Array) -> String:
 	if names.size() <= 1:
 		return "".join(names)
 	return ", ".join(names.slice(0, -1)) + " and " + names[-1]
-
-## The key of the building called `name`, or "".
-static func _building_key(name: String) -> String:
-	for b in Town.BUILDINGS:
-		if Town.BUILDINGS[b]["name"] == name:
-			return b
-	return ""
 
 ## Adds {"kind": "spent", "amount": n} after the gold entry when Hester
 ## spent gold in the night, so the report says why the counter rises less

@@ -426,7 +426,7 @@ func _end_day() -> void:
 	for line in news:
 		if String(line).begins_with("Hester"):
 			say(String(line))
-		if String(line).begins_with("Hester waits for "):
+		if not Town.parse_waits_news(String(line)).is_empty():
 			waits.append({"day": int(game.state["day"]), "line": String(line)})
 	_note_army()
 

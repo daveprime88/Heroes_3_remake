@@ -321,10 +321,13 @@ func test_the_recruits_show_whole_with_their_hire_buttons() -> void:
 		{"type": "hillrunner", "count": 1}]
 	# The case: its name, the gold, the garrison, the army, at the town.
 	var cases := [["four kinds", 4200, four, [], true], ["full army", 4200, four, seven, true],
-		["just hired", 4200, {}, [], true], ["short of gold", 40, four, [], true], ["away", 4200, four, [], false]]
+		["just hired", 4200, {}, [], true], ["short of gold", 40, four, [], true], ["away", 4200, four, [], false],
+		["short of bronze", 4200, four, [], true]]
 	for w in [1280, 1560, 1600]:
 		for c in cases:
 			_fresh(c[1])
+			if c[0] == "short of bronze":
+				game.state["stock"] = {"timber": 4, "stone": 4, "bronze": 0}
 			for k in Town.BUILDINGS:
 				Town.restore(game.state["town"], k)
 			game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
@@ -355,6 +358,14 @@ func test_the_recruits_show_whole_with_their_hire_buttons() -> void:
 				var pic: Control = card.find_child("Troop_" + t, true, false)
 				check(pic.size.y >= 60.0, "%s: the %s picture is %d tall" % [at, t, int(pic.size.y)])
 			eq(hires, 4, "%s: each kind has its Hire button" % at)
+			if c[0] == "short of bronze":
+				for t in ["hillrunner", "bell_warden"]:
+					var lack: Control = _troop_card_of(ts, t).find_child("Missing_bronze", true, false)
+					check(lack != null, "%s: the %s card names the bronze it lacks" % [at, t])
+					if lack != null:
+						var l: Label = lack.find_children("*", "Label", true, false)[0]
+						check(l.get_theme_font_size("font_size") >= 18, "%s: the %s lack is in %d-unit type" % [at, t, l.get_theme_font_size("font_size")])
+						eq(l.get_line_count(), 1, "%s: the %s lack is one line: %s" % [at, t, l.text])
 			if c[0] == "just hired":
 				check(_troop_card_of(ts, "briar_scout").find_child("Hired", true, false) != null, "%s: the hired line is on the card" % at)
 			_close()
@@ -1090,7 +1101,7 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 	sim["hero"]["picks"][2]["pick"] = ""
 	var fig: Control = ts._scroll.find_child("Pick_2", true, false).find_child("Figure", true, false)
 	eq(fig.find_child("Value", true, false).text, "%d → %d" % [int(Progression.stats(sim)["max_mana"]), int(game.stats()["max_mana"])], "the Knowledge figure")
-	check(_all_text(fig).contains("Mana"), "the figure counts mana")
+	eq(_all_text(fig).replace(fig.find_child("Value", true, false).text, "").strip_edges(), "Maximum mana", "the figure says Maximum mana, as the level-up card does")
 	# Starfall at level 5: its damage at Thea's Power, as the level-up card shows.
 	var star: Control = ts._scroll.find_child("Pick_3", true, false).find_child("Figure", true, false)
 	eq(star.find_child("Value", true, false).text, str(Creatures.spell_amount("starfall", int(game.stats()["power"]))), "the Starfall figure")
@@ -4145,7 +4156,11 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	check(mats != null, "the steward page has a line on materials")
 	if mats != null:
 		check(_all_text(mats.find_child("Skips", true, false)).contains("Skips the Bell Tower"), _all_text(mats))
-		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps 3", "beside a skip the keep is short: " + _all_text(mats))
+		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps", "beside a skip the keep is a picture of each material and its count: " + _all_text(mats))
+		var icon: TextureRect = mats.find_child("KeepIcon", true, false)
+		check(icon != null, "the keep shows its materials beside a skip")
+		if icon != null:
+			eq((icon.texture as PriceIcon).shows, {"stone": 3, "bronze": 3}, "the keep shows 3 stone and 3 bell bronze")
 	var next: Control = ts.find_child("NextBuilding", true, false)
 	var chip: Control = next.find_child("Materials", true, false) if next != null else null
 	check(chip != null, "the next building shows its materials on its picture")
@@ -4154,8 +4169,9 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 		eq(icon.shows, Materials.materials_of(Town.price(next.get_meta("building"))), "the chip shows the building's materials")
 	_named(ts, "Steward help").pressed.emit()
 	var help: Control = ts._dialog.find_child("MaterialsHelp", true, false)
-	check(help != null and _all_text(help).contains("She never buys them.") and _all_text(help).contains("Once the Hill Stables stand, she keeps 3"),
-		"the help says Hester never buys materials and keeps bell bronze once the Stables stand")
+	check(help != null and _all_text(help).contains("She never buys them.")
+		and _all_text(help).contains("Once the Hill Stables stand, she keeps 3 stone and 3 bell bronze for the Bell Tower and a Bell Warden."),
+		"the help says Hester never buys materials and keeps stone and bell bronze once the Stables stand")
 	_close()
 	game.state["stock"] = {"timber": 5, "stone": 3, "bronze": 3}
 	ts = _screen(true)
@@ -4164,7 +4180,7 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	mats = ts.find_child("StewardMaterials", true, false)
 	check(mats != null and mats.find_child("Skips", true, false) == null, "nothing is skipped")
 	if mats != null:
-		eq(_all_text(mats), "Keeps 3 for the Bell Tower", "alone, the keep says what it is for")
+		eq(_all_text(mats), "Keeps 3 stone and 3 bell bronze", "alone, the keep names the stone and the bell bronze")
 	_close()
 	# Hester chooses after the morning's materials arrive, so timber that the
 	# sawmill sends tonight is no reason to skip.
@@ -4280,6 +4296,116 @@ func test_the_skip_line_never_names_the_building_she_builds() -> void:
 		row.free()
 	check(ts._steward_materials(out, "") == null, "no skip line when the card names no building of hers")
 	_close()
+
+## A market purchase that would dip into the reserve asks the reserve
+## question, as a build or a hire does: on a building card, in a building's
+## closer look and in the panel of gold and materials. The first tap opens
+## the question. Keep my reserve buys nothing, and Buy anyway buys once.
+func test_a_market_purchase_into_the_reserve_asks_first() -> void:
+	# 600 gold and a reserve of 500: 1 timber for 200 gold uses 100 of it.
+	_fresh(600)
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1}
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var trade: Button = ts._cards["stables"].find_child("Trade_timber", true, false)
+	trade.pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Use your reserve?"), "card: the first tap asks")
+	eq(Materials.have(game.state, "timber"), 0, "card: nothing bought before the answer")
+	var body := _all_text(ts._dialog)
+	check(body.contains("Buying 1 timber costs 200 gold") and body.contains("uses 100 gold of the reserve") and body.contains("leaves 400 gold"),
+		"card: the exact amounts: " + body)
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(int(game.state["gold"]), 600, "card: Keep my reserve keeps the gold")
+	eq(Materials.have(game.state, "timber"), 0, "card: and buys nothing")
+	await game.get_tree().process_frame
+	_cards_trade(ts, "stables", "timber").pressed.emit()
+	_exact(ts._dialog, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "card: Buy anyway buys")
+	eq(int(game.state["gold"]), 400, "card: for 200 gold")
+	_close()
+	# The closer look of the Bell Tower: 3 stone for 600 gold with 900 gold.
+	_fresh(900)
+	for k in ["briar", "stables", "market"]:
+		game.state["town"]["built"][k] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 1}
+	ts = _screen(true)
+	ts.show_page("buildings")
+	ts.open_building("belltower")
+	await game.get_tree().process_frame
+	(ts._dialog.find_child("Trade_stone", true, false) as Button).pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Use your reserve?"), "look: the first tap asks")
+	check(_all_text(ts._dialog).contains("Buying 3 stone costs 600 gold"), "look: the exact amounts: " + _all_text(ts._dialog))
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(Materials.have(game.state, "stone"), 0, "look: Keep my reserve buys nothing")
+	eq(_look(ts), "CloserLook", "look: the closer look opens again")
+	(ts._dialog.find_child("Trade_stone", true, false) as Button).pressed.emit()
+	_exact(ts._dialog, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "stone"), 3, "look: Buy anyway buys 3 stone")
+	eq(int(game.state["gold"]), 300, "look: for 600 gold")
+	await game.get_tree().process_frame
+	eq(_look(ts), "CloserLook", "look: the closer look opens again after the purchase")
+	_close()
+	# The panel of gold and materials in the town.
+	_fresh(600)
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	ts = _screen(true)
+	ts.open_stock()
+	var panel: Node = ts.get_node("StockPanel")
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	var q: Node = panel.find_child("ReserveQuestion", true, false)
+	check(q != null and _all_text(q).contains("Use your reserve?"), "panel: the first tap asks")
+	if q != null:
+		check(_all_text(q).contains("uses 100 gold of the reserve"), "panel: the exact amounts: " + _all_text(q))
+		_exact(q, "Buy anyway").pressed.emit()
+		eq(Materials.have(game.state, "timber"), 0, "panel: the tap that opened the question cannot answer it")
+		await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+		_exact(q, "Keep my reserve").pressed.emit()
+		await game.get_tree().process_frame
+		eq(int(game.state["gold"]), 600, "panel: Keep my reserve keeps the gold")
+		check(not is_instance_valid(q), "panel: the question closed")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	q = panel.find_child("ReserveQuestion", true, false)
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	if q != null:
+		_exact(q, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "panel: Buy anyway buys")
+	eq(int(game.state["gold"]), 400, "panel: for 200 gold")
+	_close()
+
+## Android Back in the town closes the market's reserve question in the panel
+## of gold and materials as Keep my reserve does, then the panel, and the
+## player stays in the town on the same page.
+func test_back_closes_the_market_question_then_the_panel_in_the_town() -> void:
+	_fresh(600)
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	ts.open_stock()
+	var panel: Node = ts.get_node("StockPanel")
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	check(panel.find_child("ReserveQuestion", true, false) != null, "the purchase into the reserve asks")
+	check(ts.handle_back(), "Back answers the question")
+	await game.get_tree().process_frame
+	check(panel.find_child("ReserveQuestion", true, false) == null, "Back closes the question")
+	check(is_instance_valid(panel) and not panel.is_queued_for_deletion(), "the panel stays open")
+	eq(int(game.state["gold"]), 600, "Back keeps the gold")
+	eq(Materials.have(game.state, "timber"), 0, "and buys nothing")
+	check(ts.handle_back(), "Back closes the panel")
+	await game.get_tree().process_frame
+	check(ts.get_node_or_null("StockPanel") == null, "the panel is closed")
+	eq(ts.page, "buildings", "the page stays")
+	check(ts.handle_back(), "the next Back goes to the Steward page")
+	check(not ts.handle_back(), "and the one after leaves the town")
+	_close()
+
+func _cards_trade(ts: Control, building: String, m: String) -> Button:
+	return ts._cards[building].find_child("Trade_" + m, true, false)
 
 ## The closer look of a building that lacks two materials fits a 720 px
 ## screen. A purchase at the market in the look opens it again with the new
@@ -4576,6 +4702,22 @@ func test_the_spellbook_covers_the_town_at_every_width() -> void:
 		close.pressed.emit()
 		check(ts._dialog == null, "width %d: Close closes the book" % w)
 		_close()
+
+## On a phone with a cutout the town screen keeps to the safe area, but the
+## spellbook's backdrop covers the whole window, so no building shows in the
+## strip beside the cutout. The pages stay inside the safe area.
+func test_the_town_spellbook_backdrop_covers_the_strip_beside_a_cutout() -> void:
+	_wren_high()
+	var ts := _screen(true, false, 1232)
+	var window: Rect2 = _holder.get_viewport().get_visible_rect()
+	_holder.position = Vector2(window.size.x - 1232.0, 0)
+	ts.show_page("hero")
+	_exact(ts, "Spellbook").pressed.emit()
+	await game.get_tree().process_frame
+	eq(BookChecks.problems(ts._dialog, _holder.get_global_rect()), [], "the book in the safe area, the backdrop over the window")
+	var back: Control = ts._dialog.get_node("Backdrop")
+	check(back.get_global_rect().position.x <= 0.0, "the backdrop covers the strip beside the cutout: %s" % back.get_global_rect())
+	_close()
 
 ## A spell that a building taught has a gold mark on its card on the Hero
 ## page until the spellbook opens. The mark does not come back.

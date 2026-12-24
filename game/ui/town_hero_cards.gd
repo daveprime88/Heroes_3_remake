@@ -120,9 +120,12 @@ static func without(state: Dictionary, index: int) -> Dictionary:
 
 ## What `key` gives in place of the choice at `index`: {"from", "to", "unit"}
 ## as on the level-up card. For the chosen key it is what the choice gave at
-## its own level, as `without` describes.
+## its own level, as `without` describes. The unit is the word under the
+## figure on the level-up card, such as "Maximum mana".
 static func figure(state: Dictionary, index: int, key: String) -> Dictionary:
-	return UpgradeCard.figure(without(state, index), key)
+	var f := UpgradeCard.figure(without(state, index), key)
+	f["unit"] = UpgradeCard.unit_text(key, f["unit"])
+	return f
 
 ## The figure as large text: "2 → 3", or "24" for a spell.
 static func figure_text(f: Dictionary) -> String:

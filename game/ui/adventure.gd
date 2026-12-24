@@ -1300,10 +1300,13 @@ func day_changing() -> bool:
 
 ## Android Back ends the change of day, as a tap does. It opens no menu
 ## during the change or the short pause after it, so a Back that Android
-## delivers twice cannot open the menu either.
+## delivers twice cannot open the menu either. Over the panel of gold and
+## materials, it closes the panel's reserve question, then the panel.
 func handle_back() -> bool:
 	if day_changing():
 		_day_change.finish()
+		return true
+	if StockPanel.back(self):
 		return true
 	return _tap_shield != null and is_instance_valid(_tap_shield) and not _tap_shield.is_queued_for_deletion()
 
@@ -1684,7 +1687,7 @@ func walk_on() -> void:
 				journey["route"] = r["found"]
 				_show_route(r["found"])
 				# The journey box names the new arrival day.
-				_say(summary, "%s Tap Take the new way, or ✕ to stop." % longer_text(was, r["found"]))
+				_say(summary, detour_line("", longer_text(was, r["found"]), "Take the new way"))
 			else:
 				_busy = false
 				_detour = false
@@ -1876,6 +1879,24 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_hint_summary = summary
 	_hint_candle = noticed if used == "" else ""
 
+## The buttons that a detour line can name: the question at the start of a
+## walk, and the action after a walk stops on the way.
+const DETOUR_TAKES := ["Take the new way", "Walk on", "Camp and walk on"]
+
+## The hint line when the way round is longer and the walk waits for the
+## player: the guard that came into view, if any, such as "A pack of reed
+## drakes" (`MapView.describe()`), the sentence of `longer_text()`, and the
+## button to tap. It fits one line of the hint at 1280, 1560 and 1600 wide, so
+## the day's news after a camp shows below it.
+static func detour_line(seen: String, longer: String, take: String) -> String:
+	return "%s%s Tap %s, or ✕ to stop." % ["%s ahead. " % seen if seen != "" else "", longer, take]
+
+## The sentence of `longer_text()` when the day of arrival changes, such as
+## "You arrive on day 8, not day 7.": `d1` and `d0` are the days until the
+## arrival by the way round and by the first way, and `day` is today's number.
+static func later_arrival_text(d1: int, d0: int, day: int) -> String:
+	return "You arrive on day %d, not %s." % [day + d1, "today" if d0 <= 0 else "day %d" % (day + d0)]
+
 ## How much longer the way `now` is than the way `was`, both from where the
 ## hero stands: the later arrival when the day of arrival changes, otherwise
 ## the extra moves. Both ways leave out guards that the player has not seen.
@@ -1890,7 +1911,7 @@ func longer_text(was: Dictionary, now: Dictionary) -> String:
 	var d0: int = Journey.schedule(before, mp, max_mp)["days"]
 	var d1: int = Journey.schedule(after, mp, max_mp)["days"]
 	if d1 != d0:
-		return "The way round is longer: arrival %s, not %s." % [Journey.arrival_text(d1, day), Journey.arrival_text(d0, day)]
+		return later_arrival_text(d1, d0, day)
 	var extra := Journey.total(now) - Journey.total(was)
 	if extra <= 0:
 		return "The way round is longer."
@@ -1920,8 +1941,10 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 	_show_route(found)
 	var sched := Journey.schedule(found["costs"], int(Game.state["hero"]["mp"]), int(Game.stats()["max_mp"]))
 	var seen := ""
+	var guard := ""
 	if not spotted.is_empty():
-		seen = "You spot %s ahead. " % _lower(map.describe(World.object_by_id(spotted[0])))
+		guard = map.describe(World.object_by_id(spotted[0]))
+		seen = "You spot %s ahead. " % _lower(guard)
 	# The journey box beside the map names the destination and the arrival
 	# day, so the hint line gives only what happened and what to tap.
 	if why == "tired":
@@ -1936,7 +1959,7 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 		# The button names the way, so the line stays short enough to leave
 		# room for the day's news below it.
 		var take := "Walk on" if sched["today"] > 0 else "Camp and walk on"
-		_say(summary, "%s%s Tap %s, or ✕ to stop." % [seen, longer_text(was, found), take])
+		_say(summary, detour_line(guard, longer_text(was, found), take))
 	else:
 		_say(summary, "Something stands in the way. The map shows a new way.")
 	_refresh()
@@ -2115,8 +2138,10 @@ const MATERIAL_SOURCE := {"timber": "the sawmill north of Saltmere", "stone": "t
 
 ## The hint for the first time the plan's next building has its gold but
 ## lacks a material whose site Saltmere does not own yet: what it lacks and
-## where that comes from. "" otherwise, because a site that Saltmere owns
-## sends its material each morning.
+## where that comes from, in the words of the building cards, such as "Hill
+## Stables: 1 more timber needed. Win the sawmill north of Saltmere." ""
+## otherwise, because a site that Saltmere owns sends its material each
+## morning.
 static func materials_hint() -> String:
 	var nb := Town.next_building(Game.state["town"])
 	if nb.is_empty():
@@ -2129,8 +2154,8 @@ static func materials_hint() -> String:
 		if Materials.claimed(Game.state, String(Materials.TABLE[k]["site"])):
 			continue
 		var market := " or buy it at the market" if Materials.market_open(Game.state) else ""
-		return "The %s needs %s more. Win %s%s." % [Town.BUILDINGS[key]["name"],
-			Materials.amount_text(k, int(short[k])), MATERIAL_SOURCE[k], market]
+		return "%s: %s. Win %s%s." % [Town.BUILDINGS[key]["name"],
+			Materials.more_needed_text(k, int(short[k])), MATERIAL_SOURCE[k], market]
 	return ""
 
 ## The End day hint. With moves left that no step can use, it gives the cost

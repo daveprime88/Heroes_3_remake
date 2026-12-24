@@ -193,8 +193,8 @@ func test_the_chest_inn_and_the_market_cost_no_materials() -> void:
 	eq(game.state["stock"], {"timber": 0, "stone": 0, "bronze": 0}, "no materials spent")
 
 ## In the Defence plan, once the Hill Stables stand, the steward keeps 3
-## bell bronze for the Bell Tower and its first Bell Warden. The Bell Tower
-## comes straight after the Stables.
+## stone for the Bell Tower and 3 bell bronze for the Tower and its first
+## Bell Warden. The Bell Tower comes straight after the Stables.
 func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	eq(Town.PLANS["defence"]["order"].slice(0, 3), ["briar", "stables", "belltower"], "the Defence order")
 	var s := _state(800, {"timber": 0, "stone": 2, "bronze": 3})
@@ -204,7 +204,7 @@ func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	s["town"]["built"]["stables"] = true
 	s["town"]["pool"] = {"hillrunner": 4}
 	s["town"]["auto_recruit"] = true
-	eq(Town.kept_for(s, "hillrunner"), {"bronze": 3}, "kept for the Tower and a Warden")
+	eq(Town.kept_for(s, "hillrunner"), {"stone": 3, "bronze": 3}, "kept for the Tower and a Warden")
 	eq(Town.kept_for(s, "belltower"), {}, "the Tower may use it")
 	Town.process_days(s, 2)
 	check(not s["town"]["garrison"].has("hillrunner"), "no Hillrunner takes the kept bronze")
@@ -221,6 +221,28 @@ func test_the_defence_plan_keeps_bronze_for_the_bell_tower() -> void:
 	eq(t["town"]["garrison"].get("bell_warden", 0), 1, "and hires its first Bell Warden")
 	eq(Materials.have(t, "bronze"), 0, "with the kept bronze")
 	eq(Town.kept_for(t, "hillrunner"), {}, "nothing kept once a Bell Warden is hired")
+
+## A player who hires a Hillrunner by hand with the start bronze on the
+## Defence plan leaves the Bell Tower short of bronze. Hester then keeps the
+## Tower's 3 stone from her other buildings, so one found bell bronze is all
+## that the Tower still needs.
+func test_the_defence_plan_keeps_the_stone_for_the_bell_tower() -> void:
+	var s := _state(20000, {"timber": 1, "stone": 3, "bronze": 1})
+	s["town"]["plan"] = "defence"
+	s["town"]["reserve"] = 0
+	s["town"]["built"]["briar"] = true
+	s["town"]["built"]["stables"] = true
+	s["town"]["pool"] = {"hillrunner": 4}
+	s["town"]["auto_build"] = true
+	check(Town.hire(s, "hillrunner", 1, false), "the player hires a Hillrunner with the start bronze")
+	eq(Town.kept_for(s, "granary"), {"stone": 3, "bronze": 3}, "the Granary leaves the stone")
+	Town.process_days(s, 6)
+	eq(Materials.have(s, "stone"), 3, "five mornings later the Tower's stone is still in stock")
+	check(not s["town"]["built"].has("granary") and not s["town"]["built"].has("study"), "no building took the stone")
+	Materials.add(s, "bronze", 1)
+	Town.process_days(s, 7)
+	check(s["town"]["built"].has("belltower"), "one found bell bronze is enough for the Bell Tower")
+	eq(Town.kept_for(s, "granary"), {"bronze": 2}, "after the Tower only the Warden's bronze is kept")
 
 ## Every material number of the adventure in one place: the start stock, the
 ## price of each building and troop, each site's claim and daily amount, each
@@ -262,7 +284,7 @@ func test_the_material_numbers() -> void:
 	eq(camps, {"sawmill_camp": [{"type": "fog_wisp", "count": 6}],
 		"quarry_camp": [{"type": "reed_drake", "count": 1}, {"type": "fog_wisp", "count": 2}],
 		"foundry_camp": [{"type": "reed_drake", "count": 2}, {"type": "coal_sprite", "count": 2}]}, "camps")
-	eq(Town.DEFENCE_KEEPS, {"bronze": 3}, "the Defence plan keeps bell bronze")
+	eq(Town.DEFENCE_KEEPS, {"stone": 3, "bronze": 3}, "the Defence plan keeps stone and bell bronze")
 
 ## Growth and Magic build the Briar Range and the Hill Stables straight after
 ## their first building, so a player who claims the bell foundry has
@@ -332,6 +354,42 @@ func test_hester_says_each_morning_that_she_waits_for_a_material() -> void:
 	check(not Town.process_days(poor, 2).any(func(n): return String(n).begins_with("Hester waits")), "no wait line when gold is short")
 	var off := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
 	check(not Town.process_days(off, 2).any(func(n): return String(n).begins_with("Hester waits")), "no wait line with Auto-build off")
+
+## On the Defence plan after the Bell Tower stands, Hester keeps 2 bell
+## bronze for a Bell Warden. When she waits for 1 more for the Anchor Forge,
+## the stock shows 2, so the morning line says what she keeps before what
+## she waits for. A saved morning reads the line back the same way.
+func test_the_waiting_line_says_what_hester_keeps() -> void:
+	const DayChange := preload("res://ui/day_change.gd")
+	var s := _state(5000, {"timber": 0, "stone": 2, "bronze": 2})
+	s["town"]["plan"] = "defence"
+	s["town"]["auto_build"] = true
+	for k in ["briar", "stables", "belltower", "granary", "hall", "inn", "study", "lookout", "library"]:
+		Town.restore(s["town"], k)
+	eq(Town.steward_waits(s), {"key": "forge", "missing": {"bronze": 1}, "kept": {"bronze": 2}, "aim": "a Bell Warden"},
+		"she waits for 1 bell bronze and keeps 2")
+	var news := Town.process_days(s, 2)
+	var line := "Hester keeps 2 bell bronze for a Bell Warden and waits for 1 bell bronze for the Anchor Forge."
+	check(news.has(line), "the news says what she keeps: %s" % [news])
+	eq(Town.parse_waits_news(line), {"key": "forge", "missing": {"bronze": 1}, "kept": {"bronze": 2}, "aim": "a Bell Warden"},
+		"the news line reads back")
+	var report := DayChange.items(news, {}, s)
+	eq(report.filter(func(e): return e["kind"] == "waits").map(func(e): return e["text"]),
+		["Hester keeps 2 bell bronze for a Bell Warden and waits for 1 more. The bell foundry has it."], "the report's line")
+	eq(DayChange.waits_line({"stone": 2, "bronze": 1}, s, {"bronze": 2}, "a Bell Warden"),
+		"Hester keeps 2 bell bronze for a Bell Warden and waits for 2 stone and 1 more bell bronze.", "two materials, one of them kept")
+	eq(DayChange.waits_line({"stone": 1}, _state(0), {"stone": 3}, "the Bell Tower"),
+		"Hester keeps 3 stone for the Bell Tower and waits for 1 more. The quarry south of the fog has it.", "the Tower's stone")
+	var plain := _state(5000, {"timber": 0, "stone": 0, "bronze": 0})
+	plain["town"]["plan"] = "defence"
+	for k in ["briar", "stables", "belltower", "granary", "hall", "inn", "study", "lookout", "library"]:
+		Town.restore(plain["town"], k)
+	eq(Town.steward_waits(plain), {"key": "forge", "missing": {"stone": 2, "bronze": 1}}, "with no bronze in stock the line names no keep")
+	# With 1 bell bronze of the 2 that she keeps, 2 more must arrive.
+	var one := plain.duplicate(true)
+	one["stock"] = {"timber": 0, "stone": 2, "bronze": 1}
+	eq(Town.steward_waits(one), {"key": "forge", "missing": {"bronze": 2}, "kept": {"bronze": 1}, "aim": "a Bell Warden"},
+		"she keeps 1 and waits for 2 more")
 
 ## The morning report turns the wait into one line that names the material
 ## and where it comes from: the site while Saltmere does not own it, then the

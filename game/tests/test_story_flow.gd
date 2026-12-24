@@ -2132,6 +2132,13 @@ func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
 	check(adv.journey.is_empty(), "two late taps set no journey")
 	check(not adv.map.walking, "the hero does not walk")
 	check(adv.map.preview.is_empty(), "the late taps on the guarded spot plan no way")
+	# 3 seconds after the last late tap the guard ends, so a target under the
+	# spot takes taps again.
+	await _wait(3.2)
+	_tap(spot)
+	await _frames()
+	check(not adv.map.preview.is_empty(), "3 seconds after the last late tap, a tap on the spot plans its way")
+	eq(game.hero_pos(), hero, "one tap only plans it")
 	_kill()
 
 ## The map ignores taps on the spots where the player tapped a scene, but

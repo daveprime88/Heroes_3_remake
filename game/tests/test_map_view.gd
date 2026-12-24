@@ -269,6 +269,57 @@ func test_taps_wait_for_the_pause_to_end() -> void:
 	eq(mv.preview_goal, goal, "a tap after the pause shows the way")
 	_done(mv)
 
+## After a dialogue the map guards the spots where the player tapped it. The
+## guard ends 3 seconds after the last tap on a guarded spot, so a target
+## under such a spot takes taps again, and at once when a drag of the map
+## starts.
+func test_the_tap_guard_ends_after_three_seconds_or_a_drag() -> void:
+	var mv := _view()
+	var goal := Vector2i(7, 10)
+	var screen: Vector2 = (Vector2(goal) + Vector2(0.5, 0.5)) * mv.TILE - mv.cam
+	eq(mv.TAP_GUARD_MS, 3000, "the guard lasts 3 seconds")
+	mv.guard_taps_at([mv.get_global_transform() * screen])
+	check(absi(mv._guard_until - (Time.get_ticks_msec() + 3000)) <= 100, "the guard starts when the dialogue ends")
+	mv._tap(screen)
+	eq(mv.preview_goal, Vector2i(-1, -1), "a tap on the guarded spot shows no way")
+	# A press on the guarded spot keeps the guard for 3 seconds more.
+	mv._guard_until = Time.get_ticks_msec() + 100
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = mv.get_global_transform() * screen
+	mv._input(press)
+	check(mv._guard_until >= Time.get_ticks_msec() + 2900, "a press on the guarded spot keeps the guard 3 seconds more")
+	check(not mv.guarded_spots.is_empty(), "and keeps the spot")
+	# 3 seconds after the last tap on the spot, the guard has run out.
+	mv._guard_until = Time.get_ticks_msec() - 1
+	mv._tap(screen)
+	eq(mv.preview_goal, goal, "once the guard runs out, a tap on the spot shows the way")
+	check(mv.guarded_spots.is_empty(), "the guard has ended")
+	_done(mv)
+	# A drag that starts on the guarded spot ends the guard at once.
+	mv = _view()
+	screen = (Vector2(goal) + Vector2(0.5, 0.5)) * mv.TILE - mv.cam
+	mv.guard_taps_at([mv.get_global_transform() * screen])
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = screen
+	mv._gui_input(down)
+	var move := InputEventMouseMotion.new()
+	move.position = screen + Vector2(mv.DRAG_START + 10.0, 0)
+	mv._gui_input(move)
+	check(mv.guarded_spots.is_empty(), "a drag of the map ends the guard")
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	up.position = move.position
+	mv._gui_input(up)
+	screen = (Vector2(goal) + Vector2(0.5, 0.5)) * mv.TILE - mv.cam
+	mv._tap(screen)
+	eq(mv.preview_goal, goal, "after the drag a tap on the old spot shows the way at once")
+	_done(mv)
+
 # --- What the player's choices show on the map ----------------------------------
 
 ## Each family's candle stands beside one house. Once Hester lights that
@@ -585,6 +636,11 @@ func test_ambient_motion_settles_a_minute_after_the_last_touch() -> void:
 func test_the_frame_rate_is_capped_at_60() -> void:
 	eq(int(ProjectSettings.get_setting("application/run/max_fps")), 60, "the project caps the frame rate")
 	eq(Engine.max_fps, 60, "the engine runs with the cap")
+
+## The game lets the phone turn its screen off after the phone's own timeout,
+## so a game left open does not keep the screen lit and drain the battery.
+func test_the_phone_screen_timeout_applies() -> void:
+	eq(ProjectSettings.get_setting("display/window/energy_saving/keep_screen_on"), false, "the project lets the screen turn off")
 
 ## Ambient motion redraws the map on every second frame of a 60 Hz screen, 30
 ## times a second, also when the frame times jitter a little round 1/60 s.

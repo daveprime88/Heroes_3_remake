@@ -9,6 +9,10 @@ extends Control
 ## pictures and more columns. Sending troops to the hero works only when the
 ## hero stands at the town or a signal post.
 ##
+## The garrison strip (town_garrison.gd) shows the troops that wait in
+## Saltmere on every page: under a full page, and beside the steward panel
+## along the bottom of the painting.
+##
 ## Each job requires its own switch on the steward page. The troops page
 ## shares the same Auto-send switch. Choosing a plan assigns no jobs.
 ##
@@ -28,6 +32,7 @@ const UnitTile := preload("res://ui/unit_tile.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const UnitLook := preload("res://ui/unit_look.gd")
 const Tap := preload("res://ui/tap.gd")
+const Garrison := preload("res://ui/town_garrison.gd")
 
 const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "Troops", "hero": "Hero"}
 const KEEP_NAMES := {"none": "None", "quarter": "A quarter", "half": "Half"}
@@ -43,9 +48,13 @@ const CARD_MIN := 340.0
 const SMALL_MIN := 220.0
 ## The narrowest troop card. The four kinds share one row at every phone size.
 const TROOP_MIN := 280.0
+## The shape of a troop card's picture: width / height.
+const TROOP_SHAPE := 2.3
 ## A card's picture on a full page is this many times as wide as it is tall,
 ## so that a whole card fits the list's height.
 const PICTURE_SHAPE := 2.0
+## The space between a full page and the garrison strip under it.
+const STRIP_GAP := 8.0
 # A tap this soon after a build or a look opens is part of the tap before it.
 const BUILD_REPEAT_MS := 600
 ## A purchase takes two taps. The first arms its button, and the button then
@@ -62,6 +71,8 @@ var page := "steward"
 var vista: Control
 
 var _panel: PanelContainer
+## The garrison strip.
+var _strip: Garrison
 var _nav: HBoxContainer
 var _content: Control
 var _scroll: ScrollContainer
@@ -131,6 +142,11 @@ func _ready() -> void:
 	_content = UI.vbox(0)
 	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(_content)
+	_strip = Garrison.new()
+	add_child(_strip)
+	# A change to the save while the town is open, such as a hire, a send or
+	# a new day, shows in the strip at once.
+	Game.changed.connect(_show_garrison)
 
 	resized.connect(_layout)
 	_panel.minimum_size_changed.connect(_queue_layout)
@@ -140,9 +156,11 @@ func _ready() -> void:
 	if not Sound.reduced_motion:
 		vista.modulate = Color(0.35, 0.35, 0.45)
 		_panel.modulate.a = 0.0
+		_strip.modulate.a = 0.0
 		var tw := create_tween().set_parallel()
 		tw.tween_property(vista, "modulate", Color.WHITE, 0.9).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(_panel, "modulate:a", 1.0, 0.35).set_delay(0.15)
+		tw.tween_property(_strip, "modulate:a", 1.0, 0.35).set_delay(0.15)
 
 ## Android Back. Closes a question or a page before it leaves the town.
 ## Returns false when the caller should leave the town.
@@ -219,9 +237,10 @@ func _queue_layout() -> void:
 	_layout_queued = true
 	_layout.call_deferred()
 
-## Places the panel. The steward panel hugs the lower left. The other pages
-## cover the painting from the left margin to the right margin, under the top
-## bar.
+## Places the panel and the garrison strip. The steward panel hugs the lower
+## left, and the strip sits beside it along the bottom of the painting. The
+## other pages cover the painting from the left margin to the right margin,
+## under the top bar, and the strip runs across the bottom under them.
 func _layout() -> void:
 	_layout_queued = false
 	if _panel == null:
@@ -240,9 +259,14 @@ func _layout() -> void:
 		var ph := minf(_panel.get_combined_minimum_size().y, max_h)
 		_panel.position = Vector2(MARGIN, h - MARGIN - ph)
 		_panel.size = Vector2(pw, ph)
+		var sx := MARGIN + pw + MARGIN
+		_strip.position = Vector2(sx, h - MARGIN - Garrison.HEIGHT)
+		_strip.size = Vector2(w - MARGIN - sx, Garrison.HEIGHT)
 	else:
 		_panel.position = Vector2(MARGIN, TOP_BAR)
-		_panel.size = Vector2(w - 2 * MARGIN, max_h)
+		_panel.size = Vector2(w - 2 * MARGIN, max_h - Garrison.HEIGHT - STRIP_GAP)
+		_strip.position = Vector2(MARGIN, h - MARGIN - Garrison.HEIGHT)
+		_strip.size = Vector2(w - 2 * MARGIN, Garrison.HEIGHT)
 		# The building and hero cards take their width from the screen, so a
 		# new screen width builds them again.
 		if page in ["buildings", "hero"] and absf(_card_width() - _cards_width) > 0.5:
@@ -274,7 +298,7 @@ func _place_pin() -> void:
 	pos.y = maxf(pos.y, TOP_BAR)
 	_pin.position = pos
 	var box := Rect2(pos, _pin.size)
-	_pin.visible = not box.intersects(_panel.get_rect()) and box.end.y < size.y
+	_pin.visible = not box.intersects(_panel.get_rect()) and not box.intersects(_strip.get_rect()) and box.end.y < size.y
 
 # --- Pages ---------------------------------------------------------------
 
@@ -301,6 +325,7 @@ func _refresh() -> void:
 	_day.text = "Day %d" % int(st["day"])
 	_gold.text = "%d gold  ·  +%d a day" % [int(st["gold"]), Forecast.daily_income(st)]
 	vista.configure(st)
+	_show_garrison()
 	_panel.add_theme_stylebox_override("panel", _page_box(page != "steward"))
 	_fill_nav(town)
 	for c in _content.get_children():
@@ -340,6 +365,13 @@ func _refresh() -> void:
 			p.mouse_filter = Control.MOUSE_FILTER_PASS
 	_queue_layout()
 
+## Shows the troops that wait in Saltmere in the strip. The kinds just hired
+## on the Troops page carry a green "+N".
+func _show_garrison() -> void:
+	if _strip == null or Game.state.is_empty():
+		return
+	_strip.show_troops(_troops_present(Game.state["town"]["garrison"]), _last_hire)
+
 func _fill_nav(_town: Dictionary) -> void:
 	for c in _nav.get_children():
 		_nav.remove_child(c)
@@ -373,6 +405,19 @@ func _text(text: String, px: int, color: Color = UI.INK, min_w: int = 120) -> La
 	var l := UI.label(text, px, color, true)
 	l.custom_minimum_size.x = min_w
 	return l
+
+## A caption with "Tap a picture to look closer." after it, on one line.
+func _caption_with_hint(text: String) -> HBoxContainer:
+	var row := UI.hbox(8)
+	var cap := _caption(text)
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(cap)
+	var hint := UI.label("·  Tap a picture to look closer.", 16, UI.DIM)
+	hint.name = "Hint"
+	hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(hint)
+	return row
 
 func _caption(text: String) -> Label:
 	var l := UI.label(text, 16, UI.DIM)
@@ -1076,11 +1121,16 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 		_building_groups = _building_groups_now(town)
 	else:
 		_unlock_waiting(town)
+	var hint := false
 	for row in _building_order(_building_groups):
 		match row[0]:
 			"next": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
-			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
-			"caption": v.add_child(_caption(row[1]))
+			"hint": hint = true
+			"caption":
+				# The hint shares the first caption's line, to leave the room
+				# to the cards.
+				v.add_child(_caption_with_hint(row[1]) if hint else _caption(row[1]))
+				hint = false
 			"built": _fill_built(v, row[1])
 			"cards":
 				_card_rows(v, row[1], _columns(), func(k: String, w: float, wide: bool) -> Control:
@@ -1699,7 +1749,6 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	var hire: PanelContainer = _troops_hire_card(safe, all, lead == "hire") if can_hire else null
 	if lead != "":
 		v.add_child(send if lead == "send" else hire)
-	v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
 	v.add_child(_troops_recruits_head())
 	var kinds := TroopsInfo.kinds()
 	_card_rows(v, kinds, _troop_columns(), func(t: String, w: float, _wide: bool) -> Control:
@@ -1738,10 +1787,10 @@ func _troops_week_day() -> int:
 			return int(e["day"])
 	return -1
 
-## "Recruits" and, on the right, when the next recruits arrive.
+## "Recruits", the hint that a picture opens a closer look and, on the
+## right, when the next recruits arrive, on one line.
 func _troops_recruits_head() -> Control:
-	var row := UI.hbox(8)
-	row.add_child(_caption("Recruits"))
+	var row := _caption_with_hint("Recruits")
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1770,7 +1819,9 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	var dw := TroopsInfo.dwelling(t)
 	var waiting := int(town["pool"].get(t, 0))
 	var col := UI.vbox(6)
-	var pic := TroopsInfo.picture(t, look, w - 20.0, minf(roundf((w - 20.0) / PICTURE_SHAPE), roundf((_troops_width - 20.0) / PICTURE_SHAPE)))
+	# A little flatter than a building's picture, so the card's name shows
+	# under the send card and the hire card.
+	var pic := TroopsInfo.picture(t, look, w - 20.0, minf(roundf((w - 20.0) / TROOP_SHAPE), roundf((_troops_width - 20.0) / TROOP_SHAPE)))
 	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if look != "locked":
 		pic.ribbon = "%d ready" % waiting
@@ -2706,7 +2757,9 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	var swap := Progression.swap_preview(st, index)
 	var free: bool = swap["no_loss"]
 	var col_w := _card_width()
-	var pic := HeroPicture.new(key, col_w - 10.0 if wide else cw - 20.0, roundf((col_w - 20.0) / 2.1))
+	# A little flatter than on a building card, so a whole choice card with
+	# its Swap button fits the list's height.
+	var pic := HeroPicture.new(key, col_w - 10.0 if wide else cw - 20.0, roundf((col_w - 20.0) / 2.5))
 	pic.name = "PickPicture"
 	pic.ribbon = "Level %d" % int(p["level"])
 	if free:

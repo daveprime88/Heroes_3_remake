@@ -1601,7 +1601,8 @@ func test_the_first_card_is_the_likely_action() -> void:
 		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
 	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
 	ts.show_page("troops")
-	check(_first_in_list(ts) is Label, "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	# The recruits' head row, with the hint, comes first.
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
 	_close()
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
@@ -2219,8 +2220,13 @@ func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
 			eq(ts._scroll.scroll_vertical, moved, "%d: the list stays where the swipe from the %s left it" % [w, c.name])
 			if ts._dialog != null:
 				ts.handle_back()
-			# A tap on the same control still works after the swipe.
+			# A tap on the same control still works after the swipe. The list
+			# is shorter than the page under the garrison strip, so it scrolls
+			# the control into view first.
 			ts._scroll.scroll_vertical = 0
+			for i in range(3):
+				await game.get_tree().process_frame
+			ts._scroll.ensure_control_visible(c)
 			for i in range(3):
 				await game.get_tree().process_frame
 			if c.name != "Benefit":
@@ -3511,3 +3517,106 @@ func test_full_pages_cover_the_painting_and_show_more_cards() -> void:
 		var pic: Control = ts._cards["inn"].find_child("Picture_inn", true, false)
 		check(pic.size.x >= 330.0, "%d: a building picture is %d wide" % [w, int(pic.size.x)])
 		_close()
+
+## The kinds in the strip and their counts, as "type:count" in tier order.
+func _strip_counts(ts: Control) -> Array:
+	var out := []
+	for tile in ts._strip.tiles():
+		out.append("%s:%d" % [tile.type_key, tile.count])
+	return out
+
+## The garrison strip shows on every page, about a fifth of the screen high,
+## with the word "Garrison" and one picture with its count for each kind that
+## waits in Saltmere. Under a full page it is as wide as the page. Beside the
+## steward panel it sits along the bottom of the painting. It never covers the
+## page, the top bar or the pin. With nobody in the garrison it says so and
+## keeps its height. Widths: both phones, the desktop, and a phone with a
+## cutout on one side (1540).
+func test_the_garrison_strip_shows_on_every_page() -> void:
+	var Garrison: Script = load("res://ui/town_garrison.gd")
+	var cases := {"empty": {}, "two": {"briar_scout": 8, "quay_guard": 12},
+		"four": {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}}
+	check(Garrison.HEIGHT >= 0.17 * 720 and Garrison.HEIGHT <= 0.21 * 720, "the strip is about a fifth of the screen: %d" % int(Garrison.HEIGHT))
+	for w in [1280, 1540, 1560, 1600]:
+		for c in cases:
+			_fresh(1500)
+			game.state["town"]["garrison"] = cases[c].duplicate()
+			var ts := _screen(true, false, w, 720)
+			for pg in ["steward", "buildings", "troops", "hero"]:
+				ts.show_page(pg)
+				for i in range(4):
+					await game.get_tree().process_frame
+				var at := "%d %s %s" % [w, c, pg]
+				var strip: Control = ts._strip
+				var r: Rect2 = strip.get_global_rect()
+				var p: Rect2 = ts._panel.get_global_rect()
+				check(strip.is_visible_in_tree(), "%s: the strip shows" % at)
+				eq(r.size.y, Garrison.HEIGHT, "%s: the strip keeps its height" % at)
+				check(Rect2(0, ts.TOP_BAR, w, 720 - ts.TOP_BAR).encloses(r), "%s: the strip is on the screen under the top bar: %s" % [at, str(r)])
+				check(not r.intersects(p), "%s: the strip and the page do not overlap: %s %s" % [at, str(r), str(p)])
+				check(not ts._pin.visible or not r.intersects(ts._pin.get_global_rect()), "%s: the pin is clear of the strip" % at)
+				eq(r.end.y, 720 - ts.MARGIN, "%s: the strip sits at the bottom" % at)
+				if pg == "steward":
+					check(r.position.x >= p.end.x + 8, "%s: the strip is beside the steward panel" % at)
+					eq(r.end.x, w - ts.MARGIN, "%s: the strip reaches the right margin" % at)
+					check(r.size.x >= 400, "%s: the strip is %d wide" % [at, int(r.size.x)])
+				else:
+					eq(r.position.x, ts.MARGIN, "%s: the strip starts at the left margin" % at)
+					eq(r.size.x, p.size.x, "%s: the strip is as wide as the page" % at)
+					check(p.end.y < r.position.y, "%s: the page ends above the strip" % at)
+				var text := _all_text(strip)
+				check(text.contains("Garrison"), "%s: the strip says Garrison" % at)
+				var want := []
+				for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden"]:
+					if cases[c].has(t):
+						want.append("%s:%d" % [t, cases[c][t]])
+				eq(_strip_counts(ts), want, "%s: a picture for each kind, in tier order" % at)
+				eq(text.contains("No troops wait here"), c == "empty", "%s: an empty garrison says so" % at)
+				for tile in ts._strip.tiles():
+					check(tile.size.y >= UI.TOUCH and tile.size.x >= UI.TOUCH, "%s: a picture is %s" % [at, str(tile.size)])
+					check(r.encloses(tile.get_global_rect()), "%s: a picture fits the strip" % at)
+					eq(tile.label_text(), str(tile.count), "%s: the count in the band" % at)
+				for n in strip.find_children("*", "Label", true, false):
+					var l := n as Label
+					if l.is_visible_in_tree():
+						check(l.get_minimum_size().x <= l.size.x + 1, "%s: label '%s' clipped" % [at, l.text])
+			_close()
+
+## The strip follows each change to the garrison at once: a hire marks the
+## kind with a green "+N", a send empties it, troops that Auto-send takes on
+## the way leave it, and Hester's hire on a new day fills it.
+func test_the_garrison_strip_follows_each_change() -> void:
+	_fresh(1500)
+	game.state["town"]["pool"] = {"quay_guard": 8}
+	var ts := _screen(true, false, 1600, 720)
+	ts.show_page("troops")
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "nobody waits at first")
+	ts._hire_some("quay_guard", 4, true)
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), ["quay_guard:4"], "a hire shows at once")
+	eq(ts._strip.tiles()[0].badge, "+4", "the hired troops carry +4")
+	ts.call_troops()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "a send empties the strip")
+	check(_all_text(ts._strip).contains("No troops wait here"), "and it says so")
+	# Auto-send takes troops on the way. The map saves and tells the game.
+	game.state["town"]["garrison"] = {"briar_scout": 6}
+	game.changed.emit()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), ["briar_scout:6"], "the strip follows the save")
+	game.state["town"]["auto_send"] = true
+	Town.call_reinforcements(game.state)
+	game.changed.emit()
+	await game.get_tree().process_frame
+	eq(_strip_counts(ts), [], "troops that Auto-send took are gone")
+	# Hester hires on the new day, into the garrison.
+	game.state["town"]["auto_recruit"] = true
+	game.state["town"]["pool"] = {"quay_guard": 5}
+	game.state["gold"] = 3000
+	game.end_day()
+	await game.get_tree().process_frame
+	var hired: int = int(game.state["town"]["garrison"].get("quay_guard", 0))
+	check(hired > 0, "Hester hired on the new day")
+	eq(_strip_counts(ts), ["quay_guard:%d" % hired], "the new day's hire shows at once")
+	_close()

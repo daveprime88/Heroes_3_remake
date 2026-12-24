@@ -187,10 +187,6 @@ func _process(_delta: float) -> void:
 	for b in _choices.get_children():
 		b.mouse_filter = Control.MOUSE_FILTER_STOP
 
-## Where the story box is on the canvas.
-func box_rect() -> Rect2:
-	return _box.get_global_rect()
-
 func _fill(s: String) -> String:
 	return s.replace("{hero}", Game.state.get("hero", {}).get("name", "Captain"))
 

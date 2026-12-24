@@ -3,6 +3,8 @@ extends SceneTree
 ## The release checks select Dummy. A local run with --audio-driver CoreAudio
 ## and -- --native also fails if the engine falls back to silent output.
 
+const SoundExit := preload("res://tests/sound_exit.gd")
+
 var _failures: Array[String] = []
 var _sound: Node
 var _main: Control
@@ -45,7 +47,7 @@ func _run() -> void:
 	await _test_back()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(_sound.settings_path))
 	_main.free()
-	await _sound.release()
+	await SoundExit.release(self)
 	for failure in _failures:
 		print("  FAIL " + failure)
 	print("%d passed, %d failed" % [3 if _failures.is_empty() else 0, _failures.size()])

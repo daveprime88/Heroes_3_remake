@@ -5,6 +5,8 @@ extends SceneTree
 ## Exits with code 1 if any test fails. The log must not report leaked
 ## instances at exit, because every test releases its playbacks.
 
+const SoundExit := preload("res://tests/sound_exit.gd")
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -30,5 +32,5 @@ func _run() -> void:
 			for f in suite.failures:
 				print("       " + f)
 	print("%d passed, %d failed" % [passed, failed])
-	await root.get_node("Sound").release()
+	await SoundExit.release(self)
 	quit(1 if failed > 0 else 0)

@@ -5,6 +5,8 @@ extends SceneTree
 ##   Godot --headless --path . --script res://tests/run_story_tests.gd
 ## Exits with code 1 if any test fails.
 
+const SoundExit := preload("res://tests/sound_exit.gd")
+
 const SUITES := ["res://tests/test_story.gd", "res://tests/test_story_flow.gd", "res://tests/test_moment_flow.gd"]
 
 func _initialize() -> void:
@@ -36,5 +38,5 @@ func _run() -> void:
 					print("       " + f)
 	game.delete_save()
 	print("%d passed, %d failed" % [passed, failed])
-	await root.get_node("Sound").release()
+	await SoundExit.release(self)
 	quit(1 if failed > 0 else 0)

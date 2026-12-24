@@ -4,6 +4,8 @@ extends SceneTree
 ##   Godot --headless --audio-driver Dummy --path . --script res://tests/run_adventure_tests.gd
 ## Exits with code 1 if any test fails. It never writes a save.
 
+const SoundExit := preload("res://tests/sound_exit.gd")
+
 const SUITES := [
 	"res://tests/test_journey.gd",
 	"res://tests/test_adventure_screen.gd",
@@ -45,5 +47,5 @@ func _run() -> void:
 	for c in holder.get_children():
 		c.free()
 	print("%d passed, %d failed" % [passed, failed])
-	await root.get_node("Sound").release()
+	await SoundExit.release(self)
 	quit(1 if failed > 0 else 0)

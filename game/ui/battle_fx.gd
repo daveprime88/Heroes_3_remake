@@ -51,6 +51,11 @@ func update(delta: float) -> void:
 	flash_t = maxf(0.0, flash_t - delta)
 	shake = maxf(0.0, shake - delta * 40.0)
 
+## True while any effect moves: particles, shapes, the flash, the shake or
+## the dimmed sky.
+func busy() -> bool:
+	return not parts.is_empty() or not shapes.is_empty() or flash_t > 0.0 or shake > 0.0 or dim > 0.0
+
 # --- Spawning ------------------------------------------------------------
 
 ## Throws `n` particles out from `pos`. Options: dir and spread (radians) aim

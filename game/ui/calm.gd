@@ -1,0 +1,57 @@
+extends RefCounted
+## When ambient motion may settle to save power.
+##
+## Ambient motion is the life on a screen at rest: water light, flames, smoke,
+## fireflies, the town painting's mist and gulls, and the breathing of troops
+## in a battle. It runs while the player plays. After SETTLE_AFTER_MS without
+## a touch, a key or a new screen, the map, the town painting and a battle
+## hold still, and the phone draws no frames until the next touch. The first
+## touch starts the motion again, so a tap never meets a screen that looks
+## stuck.
+##
+## The clock starts at the first call. Until then nothing settles, so a test
+## that builds a screen without the main scene sees ambient motion.
+
+## Milliseconds without a touch before ambient motion settles.
+const SETTLE_AFTER_MS := 60000
+
+static var _touch_ms := 0
+static var _started := false
+static var _hooked := false
+
+## Records a touch now. Call it on input and when a new screen opens.
+static func touched() -> void:
+	_touch_ms = Time.get_ticks_msec()
+	_started = true
+	_hook()
+
+## True once SETTLE_AFTER_MS have passed since the last touch.
+static func settled() -> bool:
+	return _started and Time.get_ticks_msec() - _touch_ms > SETTLE_AFTER_MS
+
+## Milliseconds since the last touch, or -1 before the first.
+static func idle_ms() -> int:
+	return Time.get_ticks_msec() - _touch_ms if _started else -1
+
+## Moves the last touch `ms` milliseconds into the past, for tests and the
+## benchmark.
+static func pretend_idle(ms: int) -> void:
+	_touch_ms = Time.get_ticks_msec() - ms
+	_started = true
+	_hook()
+
+## Listens to every input event of the main window, so that a touch anywhere
+## counts, also on a panel that handles the event itself.
+static func _hook() -> void:
+	if _hooked:
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return
+	_hooked = true
+	tree.root.window_input.connect(_on_input)
+
+static func _on_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey \
+			or event is InputEventScreenDrag or (event is InputEventMouseMotion and event.button_mask != 0):
+		_touch_ms = Time.get_ticks_msec()

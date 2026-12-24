@@ -2911,3 +2911,39 @@ func test_a_drag_moves_the_map_layers_without_redrawing_them() -> void:
 	check(mv._anim > anim, "ambient motion runs again after the drag")
 	mv._world.draw.disconnect(_count_world_draws)
 	sound.reduced_motion = before
+
+## With reduced motion the map draws its objects only after a change, and a
+## minute after the last touch the ambient motion settles, so a phone left on
+## the map draws nothing. A touch starts the motion again.
+func test_the_map_draws_nothing_at_rest_once_settled() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	await _make("guardian", Vector2i(12, 10))
+	var mv: Control = adv.map
+	mv._world.draw.connect(_count_world_draws)
+	sound.reduced_motion = true
+	await _frames(3)
+	_world_draws = 0
+	await _frames(10)
+	eq(_world_draws, 0, "reduced motion: no redraws at rest")
+	sound.reduced_motion = false
+	await _frames(2)
+	_world_draws = 0
+	await tree.create_timer(0.3).timeout
+	check(_world_draws >= 3, "ambient motion redraws the objects: %d in 0.3 s" % _world_draws)
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	await _frames(3)
+	_world_draws = 0
+	var anim: float = mv._anim
+	await tree.create_timer(0.3).timeout
+	eq(_world_draws, 0, "settled: no redraws")
+	eq(mv._anim, anim, "settled: nothing moves")
+	var key := InputEventKey.new()
+	key.keycode = KEY_SHIFT
+	key.pressed = true
+	tree.root.push_input(key)
+	await tree.create_timer(0.2).timeout
+	check(mv._anim > anim and _world_draws > 0, "a touch starts the motion again")
+	mv._world.draw.disconnect(_count_world_draws)
+	sound.reduced_motion = before

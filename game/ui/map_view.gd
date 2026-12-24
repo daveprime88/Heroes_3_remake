@@ -17,8 +17,10 @@ extends Control
 ## rate. The world and hero layers draw LAYER_MARGIN pixels beyond the view
 ## and redraw when the view has moved half that far, when something changes,
 ## and about 30 times a second for ambient motion. Ambient motion stops while
-## a finger drags the map. With Sound.reduced_motion on, the ambient animation
-## stops and the map only redraws when something changes.
+## a finger drags the map, and settles after `Calm.SETTLE_AFTER_MS` without a
+## touch, so a phone left on the map draws no frames. With
+## Sound.reduced_motion on, the ambient animation stops and the map only
+## redraws when something changes.
 ##
 ## The drawing code draws on `_ci`, the layer that is drawing. A new kind of
 ## object draws in `_draw_object()` with the helpers or with `_ci.draw_*()`.
@@ -40,6 +42,7 @@ signal preview_changed
 const MapPaint := preload("res://ui/map/paint.gd")
 const MapArt := preload("res://ui/map/sprites.gd")
 const GoldCandle := preload("res://ui/gold_candle.gd")
+const Calm := preload("res://ui/calm.gd")
 const GROUND := preload("res://ui/map/ground.gdshader")
 const FOG := preload("res://ui/map/fog.gdshader")
 const TILE := 72.0
@@ -125,6 +128,8 @@ func _ready() -> void:
 	resized.connect(_on_resized)
 	if not Game.changed.is_connected(_mark_dirty):
 		Game.changed.connect(_mark_dirty)
+	# A new map is something new to look at, so its ambient motion starts.
+	Calm.touched()
 
 func _enter_tree() -> void:
 	if not RenderingServer.frame_pre_draw.is_connected(_place_layers):
@@ -157,10 +162,11 @@ func _still() -> bool:
 	var s := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Sound")
 	return s != null and bool(s.get("reduced_motion"))
 
-## True while ambient motion runs: reduced motion is off and no finger drags
-## the map.
+## True while ambient motion runs: reduced motion is off, no finger drags the
+## map, and the player touched the screen in the last `Calm.SETTLE_AFTER_MS`.
+## A walk keeps it running.
 func ambient_running() -> bool:
-	return not _still() and not finger_drags()
+	return not _still() and not finger_drags() and (walking or not Calm.settled())
 
 ## True while a finger is down on the map and drags it.
 func finger_drags() -> bool:
@@ -212,6 +218,10 @@ func _process(delta: float) -> void:
 		# The objective marker points from the edge of the view, so it
 		# follows every move of the view.
 		_top.queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey:
+		Calm.touched()
 
 ## True once the view has moved far enough from `drawn_cam` that the edge of
 ## a layer drawn there with `margin` could come into view.

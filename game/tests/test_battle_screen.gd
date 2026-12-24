@@ -1428,3 +1428,55 @@ func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	game.save_path = was
 	game.new_game("guardian", 5)
+
+# --- Redraws at rest ------------------------------------------------------------
+
+## A battle at rest redraws at most 30 times a second, so a phone does not draw
+## every frame while the player thinks. A touch makes it redraw on every frame
+## for a moment, so a tap's highlight shows at once. Reduced motion keeps the
+## same pace, because the active ring still pulses. Once ambient motion has
+## settled the troops hold still and nothing redraws. Anything that moves
+## redraws every frame.
+func test_a_battle_at_rest_redraws_at_most_30_times_a_second() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}]))
+	check(bs._can_act() and not bs._playing, "the player's turn, at rest")
+	bs._schedule_redraw(0.0)
+	Calm.pretend_idle(5000)
+	var asked := 0
+	for i in 60:
+		if bs._schedule_redraw(1.0 / 60.0):
+			asked += 1
+	check(asked >= 28 and asked <= 31, "at rest: %d redraws in 60 frames of a 60 Hz second" % asked)
+	Calm.touched()
+	asked = 0
+	for i in 10:
+		if bs._schedule_redraw(1.0 / 60.0):
+			asked += 1
+	eq(asked, 10, "just after a touch every frame redraws")
+	var was: bool = Sound.reduced_motion
+	Sound.reduced_motion = true
+	Calm.pretend_idle(5000)
+	asked = 0
+	for i in 60:
+		if bs._schedule_redraw(1.0 / 60.0):
+			asked += 1
+	check(asked >= 28 and asked <= 31, "reduced motion: %d redraws in 60 frames" % asked)
+	Sound.reduced_motion = was
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	asked = 0
+	for i in 60:
+		if bs._schedule_redraw(1.0 / 60.0):
+			asked += 1
+	eq(asked, 0, "settled: no redraws at rest")
+	var t: float = bs._time
+	bs._process(0.1)
+	eq(bs._time, t, "settled: the troops hold still")
+	bs.fx.burst(Vector2(400, 300), Color.WHITE, 4, 50.0, 0.5, 3.0)
+	asked = 0
+	for i in 10:
+		if bs._schedule_redraw(1.0 / 60.0):
+			asked += 1
+	eq(asked, 10, "a burst of sparks redraws every frame")
+	Calm.touched()
+	_close(bs)

@@ -28,6 +28,7 @@ import pyloudnorm
 import soundfile as sf
 from scipy import ndimage, signal
 
+import acoustic
 from notation import Note
 
 SR = 44100
@@ -297,6 +298,7 @@ def stereo_reverb(x: np.ndarray, ir: np.ndarray) -> np.ndarray:
 
 def mix(piece: Piece, workers: int = 6) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Render every part, mix them and return (stereo mix, dry stems)."""
+    piece = acoustic.balance(piece)
     with futures.ThreadPoolExecutor(workers) as pool:
         stems = list(pool.map(lambda p: render_part(p, piece), piece.parts))
     n = max(len(s) for s in stems)
@@ -313,6 +315,7 @@ def mix(piece: Piece, workers: int = 6) -> tuple[np.ndarray, dict[str, np.ndarra
             mid, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2 * part.width
             x = np.stack([mid + side, mid - side], axis=1)
         x *= db(part.gain_db)
+        acoustic.phrase(x, piece, part, SR)
         named[part.name] = x
         dry += x
         send += x * part.reverb

@@ -15,6 +15,7 @@ import configparser
 import importlib
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -27,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
+import acoustic  # noqa: E402
+import analyse  # noqa: E402
 import engine  # noqa: E402
 from notation import Chord, chord, chord_at, pitch, seq, voice  # noqa: E402
 from render import EFFECTS, ENDINGS, MUSIC  # noqa: E402
@@ -73,6 +76,39 @@ def build(name: str) -> engine.Piece:
 
 def rms_db(y: np.ndarray) -> float:
     return 20 * math.log10(math.sqrt(float((y ** 2).mean())))
+
+
+class AcousticMix(unittest.TestCase):
+
+    def test_review_measures_the_repeat_even_before_godot_imports_an_ending(self):
+        """Both exports and game files skip the opening so the review checks the join players hear."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ENDINGS:
+                expected = engine.loop_start_frame(build(name))
+                for folder in (Path(tmp), AUDIO):
+                    self.assertEqual(analyse.loop_frame(folder / f"{name}.ogg", engine.SR), expected)
+
+    def test_mix_uses_only_scored_parts_and_keeps_the_source_balance(self):
+        """Every fader has a recorded part and mixing twice cannot accumulate level changes."""
+        self.assertEqual(set(acoustic.TRIMS), set(LOOPS))
+        for name in LOOPS:
+            with self.subTest(name):
+                piece = build(name)
+                names = {p.name for p in piece.parts}
+                self.assertLessEqual(set(acoustic.TRIMS[name]), names)
+                self.assertLessEqual(set(acoustic.RIDES.get(name, {})), names)
+                mixed = acoustic.balance(piece)
+                self.assertEqual(piece, build(name))
+                self.assertEqual(mixed, acoustic.balance(piece))
+
+    def test_stings_bypass_the_music_mix(self):
+        """A sting can share the music's instruments without changing its level or release."""
+        part = next(p for p in build("map").parts if p.name == "violins")
+        sting = engine.Piece("sting", bpm=100, beats=4, parts=[part], loop=False)
+        self.assertIs(acoustic.balance(sting), sting)
+        samples = np.ones((engine.SR, 2))
+        acoustic.phrase(samples, sting, part, engine.SR)
+        np.testing.assert_array_equal(samples, 1.0)
 
 
 class MusicFiles(unittest.TestCase):

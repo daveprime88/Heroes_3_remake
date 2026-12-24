@@ -5,9 +5,9 @@ Usage:
     python -B analyse.py ../../game/assets/audio                 # print a table
     python -B analyse.py ../../game/assets/audio --png /tmp/plots  # also draw spectrograms
 
-The seam figures compare the end of a music file with its start, as a
-looping player hears them. ``seam_jump`` is the step between the last and
-first sample, divided by the 99.9th percentile of steps between neighbouring
+The seam figures compare the end of a music file with the start of its
+loop. The two endings skip the opening on repeat. ``seam_jump`` is the step
+at the join divided by the 99.9th percentile of steps between neighbouring
 samples in the whole file. A value near or below 1 means the seam is no
 larger than an ordinary step in the music. ``seam_db`` is the loudness
 change across the seam, measured on 0.4 s each side.
@@ -16,6 +16,7 @@ change across the seam, measured on 0.4 s each side.
 from __future__ import annotations
 
 import argparse
+import configparser
 import json
 import math
 import sys
@@ -29,6 +30,15 @@ from scipy import signal
 
 def db(x: float) -> float:
     return 20 * math.log10(max(x, 1e-12))
+
+
+def loop_frame(path: Path, sr: int) -> int:
+    """Use the Godot repeat point, or the score for an export before import."""
+    settings = configparser.ConfigParser(interpolation=None, strict=False)
+    if settings.read(f"{path}.import"):
+        return round(settings.getfloat("params", "loop_offset") * sr)
+    from render import ENDINGS, loop_offset
+    return round(loop_offset(path.stem) * sr) if path.stem in ENDINGS else 0
 
 
 def measure(path: Path) -> dict:
@@ -47,11 +57,13 @@ def measure(path: Path) -> dict:
     meter = pyloudnorm.Meter(sr, block_size=min(0.4, len(x) / sr * 0.9))
     info["lufs"] = round(meter.integrated_loudness(x), 1)
     if path.suffix == ".ogg":
+        start = loop_frame(path, sr)
+        info["loop_frame"] = start
         steps = np.abs(np.diff(x, axis=0)).max(axis=1)
         ref = np.percentile(steps, 99.9)
-        info["seam_jump"] = round(float(np.abs(x[0] - x[-1]).max() / ref), 3)
+        info["seam_jump"] = round(float(np.abs(x[start] - x[-1]).max() / ref), 3)
         w = int(0.4 * sr)
-        info["seam_db"] = round(db(np.sqrt((x[:w] ** 2).mean())) - db(np.sqrt((x[-w:] ** 2).mean())), 2)
+        info["seam_db"] = round(db(np.sqrt((x[start:start + w] ** 2).mean())) - db(np.sqrt((x[-w:] ** 2).mean())), 2)
         # Short-term loudness range shows whether the track has real dynamics.
         st = short_term(x, sr)
         info["short_term_lufs_min_max"] = [round(float(np.percentile(st, 5)), 1),

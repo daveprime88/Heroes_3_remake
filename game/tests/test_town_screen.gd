@@ -3799,3 +3799,24 @@ func test_the_town_painting_settles_without_a_touch() -> void:
 	check(vista._t > t, "a touch starts the motion again")
 	sound.reduced_motion = before
 	_close()
+
+## The town painting moves 20 times a second on a 60 Hz screen, on every
+## third frame, also when the frame times jitter a little round 1/60 s.
+func test_the_town_painting_keeps_its_pace_when_frame_times_jitter() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = game.get_node("/root/Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	_fresh()
+	var ts := _screen(true)
+	var vista: Control = ts.vista
+	Calm.touched()
+	vista._process(0.1)
+	var steps := 0
+	for i in 60:
+		vista._process(0.0166 if i % 2 == 0 else 0.0167)
+		if vista._acc == 0.0:
+			steps += 1
+	check(steps >= 19 and steps <= 21, "60 frames of about 1/60 s: %d steps of the painting" % steps)
+	sound.reduced_motion = before
+	_close()

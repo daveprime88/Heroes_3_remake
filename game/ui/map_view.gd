@@ -59,7 +59,7 @@ const LAYER_MARGIN := 256.0
 ## The view counts as moving for this many seconds after it last moved.
 const MOVING_HOLD := 0.6
 ## Ambient motion redraws the world layer at most this often, in seconds.
-const AMBIENT_STEP := 1.0 / 30.0
+const AMBIENT_STEP := Calm.AMBIENT_STEP
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
@@ -288,8 +288,29 @@ func clamp_cam(c: Vector2) -> Vector2:
 	return _clamp_cam(c)
 
 ## Asks for a redraw after a change the map cannot see, such as a camera move.
+## A tween moves the camera after _process, so the layers that the move needs
+## redraw here, in time for the frame that shows the move.
 func mark_dirty() -> void:
 	_mark_dirty()
+	_follow_cam()
+
+## Notes a move of the camera, so that the world and hero layers draw beyond
+## the view, and redraws each layer that the move leaves out of place: the
+## world and hero layers once the view nears their edge, and the top layer,
+## whose objective arrow stays at the edge of the view, on any move.
+func _follow_cam() -> void:
+	if _world == null:
+		return
+	if cam != _seen_cam:
+		_seen_cam = cam
+		_moving_t = MOVING_HOLD
+		_margin = LAYER_MARGIN
+	if _drifted(_world_cam, _world_margin):
+		_world.queue_redraw()
+	if _drifted(_hero_cam, _hero_margin):
+		_hero_layer.queue_redraw()
+	if cam != _top_cam:
+		_top.queue_redraw()
 
 func follow_hero() -> void:
 	center_on(hero_px)

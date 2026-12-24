@@ -518,7 +518,7 @@ func _schedule_redraw(delta: float) -> bool:
 	var idle := Calm.idle_ms()
 	var fresh := idle < 0 or idle < TOUCH_FRESH * 1000.0
 	_redraw_t += delta
-	var due := busy or _was_busy or fresh or (_redraw_t >= 1.0 / 30.0 and not Calm.settled())
+	var due := busy or _was_busy or fresh or (_redraw_t >= Calm.AMBIENT_STEP and not Calm.settled())
 	if due:
 		_redraw_t = 0.0
 		queue_redraw()

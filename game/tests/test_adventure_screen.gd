@@ -3019,3 +3019,60 @@ func test_a_new_map_uses_the_ground_baked_before() -> void:
 	check(adv.map._bake_vp == ground and adv.map._mask_vp == mask, "the next map uses the same bake")
 	await _frames(2)
 	check(is_instance_valid(ground) and ground.get_parent() == tree.root, "the bake waits under the scene root")
+
+## The End day button stops its pulse once ambient motion has settled, so a
+## phone left on the map with no moves draws no frames. A touch starts the
+## pulse again.
+func test_the_end_day_glow_holds_still_once_settled() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", Vector2i(12, 10))
+	game.state["hero"]["mp"] = 0
+	adv._info.text = Adventure.HINTS["end_day"]
+	Calm.touched()
+	var seen := {}
+	for i in 6:
+		adv._glow_town(true)
+		seen[adv._end_day_btn.self_modulate] = true
+		await tree.create_timer(0.08).timeout
+	check(adv._end_day_glow, "the End day button glows while the hero has no moves")
+	check(seen.size() > 1, "the End day glow pulses after a touch")
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	adv._glow_town(true)
+	seen = {}
+	for i in 6:
+		adv._glow_town(true)
+		seen[adv._end_day_btn.self_modulate] = true
+		await tree.create_timer(0.08).timeout
+	eq(seen.size(), 1, "settled: the End day glow holds still")
+	check(adv._end_day_glow, "settled: the gold frame stays")
+	Calm.touched()
+	sound.reduced_motion = before
+
+## A glide of the view, as the Hero and Goal buttons make, moves the camera in
+## a tween, after the map's _process. The map redraws its top layer for each
+## step of the glide, so the objective arrow stays at the edge of the view and
+## the world layer covers the view.
+func test_a_camera_glide_redraws_the_top_layer_on_each_step() -> void:
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", World.START)
+	await _frames(3)
+	var mv: Control = adv.map
+	adv.look_at_world(mv.cell_center(Vector2i(14, 22)))
+	var last: Vector2 = mv.cam
+	var steps := 0
+	for i in 30:
+		# The frame has ended: the tween moved the camera and the map drew.
+		await tree.process_frame
+		if mv.cam.distance_to(last) < 0.5:
+			continue
+		steps += 1
+		check(mv._top_cam == mv.cam, "step %d: the top layer drew at the camera that shows it" % steps)
+		check(not mv._drifted(mv._world_cam, mv._world_margin), "step %d: the world layer covers the view" % steps)
+		last = mv.cam
+	check(steps >= 5, "the view glides in several steps: %d" % steps)
+	sound.reduced_motion = before

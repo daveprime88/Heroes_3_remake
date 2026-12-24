@@ -182,7 +182,9 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	_acc += delta
-	if _acc < 1.0 / FPS:
+	# A little under 1/FPS, so that three frames of a 60 Hz screen always
+	# reach it, also when frame times jitter round 1/60 s.
+	if _acc < 0.9 / FPS:
 		return
 	_acc = 0.0
 	for i in range(1, _layers.size()):

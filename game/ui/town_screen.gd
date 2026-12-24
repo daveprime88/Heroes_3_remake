@@ -914,7 +914,9 @@ func open_steward_help() -> void:
 	left.add_child(_text(steward_line(out), 18, UI.INK, 260))
 	var keeps := ""
 	if town["plan"] == "defence":
-		keeps = " On Defence she keeps %d for the Bell Tower and a Bell Warden." % int(Town.DEFENCE_KEEPS["bronze"])
+		# The rule starts when the Hill Stables stand. Before that she may
+		# spend the bell bronze, so the line says when it starts.
+		keeps = " Once the Hill Stables stand, she keeps %d for the Bell Tower and a Bell Warden." % int(Town.DEFENCE_KEEPS["bronze"])
 	var mats := _help_fact(_material_pic("timber", 40),
 		"Hester skips what lacks timber, stone or bell bronze. She never buys them.%s" % keeps)
 	mats.name = "MaterialsHelp"

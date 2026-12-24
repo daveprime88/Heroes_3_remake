@@ -3542,8 +3542,8 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 		eq(icon.shows, Materials.materials_of(Town.price(next.get_meta("building"))), "the chip shows the building's materials")
 	_named(ts, "Steward help").pressed.emit()
 	var help: Control = ts._dialog.find_child("MaterialsHelp", true, false)
-	check(help != null and _all_text(help).contains("She never buys them.") and _all_text(help).contains("On Defence she keeps 3"),
-		"the help says Hester never buys materials and keeps bell bronze")
+	check(help != null and _all_text(help).contains("She never buys them.") and _all_text(help).contains("Once the Hill Stables stand, she keeps 3"),
+		"the help says Hester never buys materials and keeps bell bronze once the Stables stand")
 	_close()
 	game.state["stock"] = {"timber": 5, "stone": 3, "bronze": 3}
 	ts = _screen(true)
@@ -3578,6 +3578,26 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	eq(ts.find_child("Picture_belltower", true, false).tag, "Needs materials", "the plan's next building waits for materials")
 	check(_all_text(ts).contains("3 more stone needed"), "it says what it lacks")
 	check(ts.find_child("Skips", true, false) == null, "no building is skipped when none is built")
+	_close()
+
+## Before the Hill Stables stand, the Defence plan keeps no bell bronze, and
+## Hester may build the Anchor Forge with it. The help says when the keep
+## starts, so it never promises bronze that she then spends.
+func test_the_defence_keep_says_when_it_starts() -> void:
+	_fresh(3000)
+	game.state["town"]["plan"] = "defence"
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["built"]["briar"] = true
+	game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+	eq(Town.kept_for(game.state, "forge"), {}, "no keep before the Stables")
+	eq(Town.steward_next(game.state).get("key", ""), "forge", "Hester builds the Forge with the only bronze")
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	check(ts.find_child("Keeps", true, false) == null, "the page shows no keep before the Stables")
+	_named(ts, "Steward help").pressed.emit()
+	var help := _all_text(ts._dialog.find_child("MaterialsHelp", true, false))
+	check(help.contains("Once the Hill Stables stand"), "the help says when the keep starts: " + help)
 	_close()
 
 ## With Auto-build on, the pin over the painting and the "Next" tag on the

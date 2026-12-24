@@ -1520,14 +1520,16 @@ func _missing_gold(n: int) -> Control:
 
 ## A material that a building lacks: its picture and how many more, then
 ## the picture and name of the site that sends it and, once the market is
-## open, a purchase of what is missing. The purchase takes two taps.
-func _missing_material(m: String, n: int, building: String) -> Control:
-	var box := UI.vbox(4)
+## open, a purchase of what is missing. The purchase takes two taps. After a
+## purchase `after` runs, if it is valid. `compact` puts it all on one row
+## of 56 px, for the closer look, which must fit the screen with two
+## materials missing.
+func _missing_material(m: String, n: int, building: String, after := Callable(), compact := false) -> Control:
+	var box: BoxContainer = UI.hbox(10) if compact else UI.vbox(4)
 	box.name = "Missing_" + m
 	var row := UI.hbox(6)
 	row.add_child(_material_pic(m, 22))
 	row.add_child(_text(_more_needed(m, n), 16, UI.DIM, 90))
-	box.add_child(row)
 	var from := UI.hbox(8)
 	from.name = "Source"
 	var site := _material_pic(Materials.TABLE[m]["site"], 44)
@@ -1536,15 +1538,32 @@ func _missing_material(m: String, n: int, building: String) -> Control:
 	var l := _text("From the %s" % String(Materials.TABLE[m]["site_name"]).to_lower(), 16, UI.DIM, 80)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	from.add_child(l)
-	box.add_child(from)
-	# The purchase takes the card's whole width, so "Tap again" fits in it.
+	if compact:
+		var words := UI.vbox(0)
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		words.add_child(row)
+		l.size_flags_vertical = Control.SIZE_FILL
+		words.add_child(l)
+		from.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		from.add_child(words)
+		box.add_child(from)
+	else:
+		from.add_child(l)
+		box.add_child(row)
+		box.add_child(from)
+	# On a card the purchase takes the card's whole width, so "Tap again"
+	# fits in it. On one row it keeps the width that "Tap again" needs.
 	if Materials.market_open(Game.state):
 		var cost := n * int(Materials.MARKET[m])
-		var buy := _spend_button("Buy %d · %d" % [n, cost], cost, func(): _trade(m, n, building), func(): return false)
+		var buy := _spend_button("Buy %d · %d" % [n, cost], cost, func(): _trade(m, n, building, after), func(): return false)
 		buy.name = "Trade_" + m
 		buy.disabled = int(Game.state["gold"]) < cost
-		buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if compact:
+			buy.custom_minimum_size.x = 220
+			buy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		else:
+			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		box.add_child(buy)
 	return box
 
@@ -1563,8 +1582,9 @@ static func _material_pic(key: String, px: float) -> TextureRect:
 	return pic
 
 ## Buys `n` of material `m` at the market for the card of `building`, which
-## keeps its place in the list.
-func _trade(m: String, n: int, building: String) -> void:
+## keeps its place in the list. `after` runs last, if it is valid, such as
+## the closer look that opens again with the new stock.
+func _trade(m: String, n: int, building: String, after := Callable()) -> void:
 	var bought := 0
 	for i in n:
 		if Town.trade(Game.state, m):
@@ -1573,6 +1593,8 @@ func _trade(m: String, n: int, building: String) -> void:
 		Game.save()
 		Game.changed.emit()
 	_refresh_in_place(func(): return _cards.get(building))
+	if after.is_valid():
+		after.call()
 
 ## Calls `cb` on a tap: a press and a release close together, both on the
 ## control and on the screen. A swipe that starts here scrolls the page and
@@ -1678,8 +1700,9 @@ func open_building(key: String, back := Callable()) -> void:
 	col.add_child(_text(status, 17, UI.GREEN if look == "built" else UI.DIM, 300))
 	if look == "short":
 		var short := Materials.shortfall(Game.state, Town.price(key), false)
+		# A purchase here opens the look again, so it shows the new stock.
 		for m in Materials.materials_of(short):
-			col.add_child(_missing_material(m, int(short[m]), key))
+			col.add_child(_missing_material(m, int(short[m]), key, again, true))
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_child(UI.button("Close", _dismiss, 140))

@@ -3624,6 +3624,53 @@ func test_the_next_pin_follows_the_building_hester_builds() -> void:
 	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
 	eq(Forecast.marked_next(game.state), "belltower", "when every building lacks a material, the plan's choice is marked")
 
+## The closer look of a building that lacks two materials fits a 720 px
+## screen. A purchase at the market in the look opens it again with the new
+## stock, so the look never offers to buy a material that is already there.
+func test_the_closer_look_fits_and_updates_after_a_purchase() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(5000)
+		game.state["town"]["built"]["briar"] = true
+		game.state["town"]["built"]["stables"] = true
+		game.state["town"]["built"]["market"] = true
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		ts.open_building("belltower")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var screen := Rect2(Vector2.ZERO, Vector2(w, 720))
+		check(ts._dialog.find_child("Missing_stone", true, false) != null and ts._dialog.find_child("Missing_bronze", true, false) != null,
+			"%d: the look names both materials" % w)
+		for n in ts._dialog.find_children("*", "Button", true, false):
+			var b := n as Button
+			if b.is_visible_in_tree():
+				check(screen.encloses(b.get_global_rect()), "%d: %s fits the screen: %s" % [w, b.text, str(b.get_global_rect())])
+				check(b.get_global_rect().size.y >= UI.TOUCH, "%d: %s is %d px high" % [w, b.text, int(b.get_global_rect().size.y)])
+		var trade: Button = ts._dialog.find_child("Trade_stone", true, false)
+		eq(trade.text, "Buy 3 · 600", "%d: the look sells the missing stone" % w)
+		await _two_taps(trade)
+		eq(Materials.have(game.state, "stone"), 3, "%d: the look bought 3 stone" % w)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "CloserLook", "%d: the look stays open" % w)
+		check(ts._dialog.find_child("Missing_stone", true, false) == null, "%d: the look no longer asks for stone" % w)
+		check(not is_instance_valid(trade), "%d: the old purchase button is gone" % w)
+		var bronze: Button = ts._dialog.find_child("Trade_bronze", true, false)
+		check(bronze != null, "%d: the look still sells the missing bell bronze" % w)
+		if bronze != null:
+			await _two_taps(bronze)
+			for i in range(2):
+				await game.get_tree().process_frame
+		eq(game.state["stock"], {"timber": 0, "stone": 3, "bronze": 1}, "%d: each material bought once" % w)
+		eq(int(game.state["gold"]), 4050, "%d: for 600 and 350 gold" % w)
+		check(ts._dialog.find_child("Missing_bronze", true, false) == null, "%d: nothing is missing now" % w)
+		var build := _button(ts._dialog, "Build")
+		check(build != null and build.disabled, "%d: the look's Build button waits before it takes a tap" % w)
+		await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 100)
+		check(build != null and not build.disabled, "%d: then the Bell Tower can be built from the look" % w)
+		_close()
+
 ## Arming a purchase of a material, or a Build button with materials, keeps
 ## the page as wide as it was, so the second tap lands where the first did.
 func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:

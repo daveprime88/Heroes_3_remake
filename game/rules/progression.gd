@@ -197,6 +197,40 @@ static func pending_levels(state: Dictionary) -> int:
 	var h: Dictionary = state["hero"]
 	return level_for_xp(int(h["xp"])) - 1 - h.get("picks", []).size()
 
+## The save key, under "hero", of the spells whose card the player has seen
+## in the spellbook.
+const SEEN_SPELLS := "seen_spells"
+
+## The spells the hero knows whose card the player has not yet seen in the
+## spellbook, in the order of `stats()`. A building, a level-up and a shrine
+## all add a spell this way. A save without the seen list marks nothing.
+static func unseen_spells(state: Dictionary) -> Array:
+	var h = state.get("hero")
+	if not h is Dictionary or not h.get(SEEN_SPELLS) is Array:
+		return []
+	var seen: Array = h[SEEN_SPELLS]
+	var out := []
+	for sp in stats(state)["spells"]:
+		if not sp in seen:
+			out.append(sp)
+	return out
+
+## Starts the seen list of a new game or of a save from before the list
+## existed: every spell the hero knows now counts as seen.
+static func start_seen_spells(state: Dictionary) -> void:
+	var h = state.get("hero")
+	if h is Dictionary and not h.get(SEEN_SPELLS) is Array:
+		h[SEEN_SPELLS] = stats(state)["spells"].duplicate()
+
+## Records that the player has seen every spell card, as an open spellbook
+## shows all six. Returns true if a spell was new.
+static func see_spells(state: Dictionary) -> bool:
+	var fresh := unseen_spells(state)
+	if fresh.is_empty():
+		return false
+	state["hero"][SEEN_SPELLS].append_array(fresh)
+	return true
+
 static func choose(state: Dictionary, key: String) -> bool:
 	if pending_levels(state) <= 0:
 		return false

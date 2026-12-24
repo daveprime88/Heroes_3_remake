@@ -3107,6 +3107,12 @@ func _spell_card(key: String, w: float, wide := false) -> PanelContainer:
 	pic.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	pic.tapped.connect(func(_k): open.call())
+	# A spell whose card the player has not yet seen in the spellbook has a
+	# gold mark on its painting until the book opens.
+	if key in Progression.unseen_spells(Game.state):
+		var mark: Control = preload("res://ui/new_mark.gd").new(34.0)
+		mark.position = Vector2(8, 8)
+		pic.add_child(mark)
 	var words := UI.vbox(2)
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var n := UI.label(Creatures.SPELLS[key]["name"], 18, UI.GOLD)
@@ -3201,15 +3207,21 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	_tappable(card, func(): open_pick(index))
 	return card
 
-## The spellbook as a guide. `at` names a spell to show first: its card is
-## lit, and its picture plays unless motion is reduced. Close and Android
-## Back close it and then run `back`, if given.
+## The spellbook as a guide over the whole screen. `at` names a spell to
+## show first: its card is lit, and its picture plays unless motion is
+## reduced. Close and Android Back close it and then run `back`, if given.
+## The open book counts every spell as seen, so the new marks on the Hero
+## page's spell cards go.
 func _open_spellbook(at := "", back := Callable()) -> void:
 	_close_dialog()
 	var book := Spellbook.new()
 	_dialog = book.guide(_dismiss)
 	_dialog_back = back
 	add_child(_dialog)
+	var row := _scroll.find_child("Spells", true, false)
+	if row != null:
+		for mark in row.find_children("NewMark", "", true, false):
+			mark.queue_free()
 	if book.cards.has(at):
 		var card: Button = book.cards[at]
 		card.add_theme_stylebox_override("normal", card.get_theme_stylebox("hover"))

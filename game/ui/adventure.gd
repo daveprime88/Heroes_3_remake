@@ -19,6 +19,7 @@ const Minimap := preload("res://ui/minimap.gd")
 const Journey := preload("res://ui/journey.gd")
 const HeroSheet := preload("res://ui/hero_sheet.gd")
 const DayChange := preload("res://ui/day_change.gd")
+const NewMark := preload("res://ui/new_mark.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
 
 ## Sidebar width limits. The sidebar takes about a fifth of the screen.
@@ -129,6 +130,9 @@ var _mana_bar: Control
 var _army_strip: Control
 var _comp_faces: VBoxContainer
 var _spells: Label
+## The gold mark beside the spells while the hero knows a spell whose card
+## the player has not yet seen in the spellbook.
+var _spell_mark: Control
 var _spell_names: Array = []
 var _action: PanelContainer
 var _action_text: Label
@@ -372,7 +376,15 @@ func _build_sidebar() -> void:
 	_spells.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_spells.custom_minimum_size.x = 40
 	_spells.resized.connect(_fit_spells)
-	who.add_child(_spells)
+	_spells.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# A gold mark before the spells while one is new to the spellbook.
+	var spell_row := UI.hbox(4)
+	spell_row.name = "SpellRow"
+	_spell_mark = NewMark.new(20.0)
+	_spell_mark.visible = false
+	spell_row.add_child(_spell_mark)
+	spell_row.add_child(_spells)
+	who.add_child(spell_row)
 	hrow.add_child(who)
 	# Companions travel with the army. Their faces sit at the card's edge.
 	_comp_faces = UI.vbox(4)
@@ -726,16 +738,16 @@ func _process(delta: float) -> void:
 		minimap.queue_redraw()
 		_route_marks.queue_redraw()
 
-## Shows `text` on a small plate for a few seconds. With `at`, a point on the
+## Shows `text` on a small plate for `seconds`. With `at`, a point on the
 ## big map such as the hero, the plate floats just above that point and
 ## follows it as the view moves. Without it, the plate sits at the top of
 ## the map.
-func toast(text: String, at := Vector2(-1, -1), icon: Texture2D = null) -> void:
+func toast(text: String, at := Vector2(-1, -1), icon: Texture2D = null, seconds := 3.2) -> void:
 	_toast.text = text
 	_toast_icon.texture = icon
 	_toast_icon.visible = icon != null
 	_toast_at = at
-	_toast_t = 3.2
+	_toast_t = seconds
 	_toast_plate.modulate.a = 1.0
 	_toast_plate.visible = true
 	_place_toast()
@@ -786,6 +798,9 @@ func _refresh() -> void:
 		names.append(Creatures.SPELLS[sp]["name"])
 	_spell_names = names
 	_fit_spells()
+	var new_spell := not Progression.unseen_spells(Game.state).is_empty()
+	if _spell_mark.visible != new_spell:
+		_spell_mark.visible = new_spell
 	var day := int(Game.state["day"])
 	_day.text = "Day %d  ·  week %d" % [day, (day - 1) / 7 + 1]
 	var income := Town.income(Game.state["town"]) + int(Game.state["mines"]) * 200

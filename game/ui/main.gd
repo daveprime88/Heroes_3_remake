@@ -375,8 +375,12 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 		# gold does. A log page's experience can bring a level.
 		Sound.sfx("pickup")
 		var f := World.object_by_id(r.substr(5))
-		adventure.toast(gain_text(f["gives"]), adventure.map.hero_px, ResourceArt.texture(ResourceArt.find_key(f)))
-		_check_level.call_deferred()
+		var icon := ResourceArt.texture(ResourceArt.find_key(f))
+		if int(f["gives"].get("xp", 0)) > 0:
+			_xp_found(int(f["gives"]["xp"]), World.clue(f, Game.state), icon)
+		else:
+			adventure.toast(gain_text(f["gives"]), adventure.map.hero_px, icon)
+			_check_level.call_deferred()
 	elif r.begins_with("@claim:"):
 		Sound.sfx("pickup")
 		_claimed(r.substr(7))
@@ -597,6 +601,8 @@ func story(key: String, after: Callable = Callable()) -> void:
 	Game.state["pending_story"] = key
 	Game.save()
 	_pages(pages, func(effect):
+		# True when an experience line waits on the map before the level-up.
+		var level_soon := false
 		Game.state["pending_story"] = "ending" if effect.begins_with("ending_") else ""
 		if effect == "":
 			# The first Not now to a hearth says once that its candle offers again.
@@ -608,7 +614,11 @@ func story(key: String, after: Callable = Callable()) -> void:
 				adventure.toast(HEARTH_LATER)
 		else:
 			var before := int(Game.state["gold"])
+			var xp_before := int(Game.state["hero"]["xp"])
 			Game.apply_effect(effect)
+			var xp_gained := int(Game.state["hero"]["xp"]) - xp_before
+			if effect == "chest_xp" and xp_gained > 0 and is_instance_valid(adventure):
+				level_soon = _xp_found(xp_gained, "", ResourceArt.texture("log_page"))
 			if effect.begins_with("hearths:") and is_instance_valid(adventure):
 				var lit := (before - int(Game.state["gold"])) / World.HOME_COST
 				if lit > 0:
@@ -626,7 +636,8 @@ func story(key: String, after: Callable = Callable()) -> void:
 			_find_toast = HeroCards.find_text(Game.state, World.SCENE_FINDS[key])
 		if after.is_valid():
 			after.call(effect)
-		_check_level.call_deferred())
+		if not level_soon:
+			_check_level.call_deferred())
 
 ## What the map says when the player answers Not now to a hearth at its
 ## candle, so she knows the offer is not gone.
@@ -730,6 +741,59 @@ func _show_find() -> void:
 	_find_toast = ""
 	_find_icon = null
 	_find_at_hero = false
+
+## How long the experience line of a find stays at the hero before the
+## level-up that it reached opens, in milliseconds.
+const LEVEL_PAUSE_MS := 1300
+## How long a find's line stays when it carries a clue, in seconds.
+const CLUE_SECONDS := 6.5
+
+## Shows `gained` experience from a find rising at the hero, with `icon`:
+## the gain and what is left, as `xp_line()` words it. `clue` is a second
+## line. A find that reaches a level says so, and the level-up opens
+## LEVEL_PAUSE_MS later, so the player sees the line first. Its clue then
+## shows after the level-up. Returns true when the level-up waits.
+func _xp_found(gained: int, clue: String, icon: Texture2D) -> bool:
+	var xp := int(Game.state["hero"]["xp"])
+	var line := xp_line(xp - gained, xp)
+	var reached := Progression.level_for_xp(xp) > Progression.level_for_xp(xp - gained)
+	if not reached:
+		if clue != "":
+			adventure.toast(line + "\n" + clue, adventure.map.hero_px, icon, CLUE_SECONDS)
+		else:
+			adventure.toast(line, adventure.map.hero_px, icon)
+		return false
+	adventure.toast(line, adventure.map.hero_px, icon)
+	if clue != "":
+		_find_toast = clue
+		_find_icon = icon
+		_find_at_hero = true
+	# A tap in the pause must not start a walk that the level-up then cuts.
+	adventure.map.taps_ignored_until = maxi(adventure.map.taps_ignored_until, Time.get_ticks_msec() + LEVEL_PAUSE_MS + 200)
+	get_tree().create_timer(LEVEL_PAUSE_MS / 1000.0).timeout.connect(_level_after_pause)
+	return true
+
+## Opens the level-up after the pause of an experience find. If the player
+## opened the town in the pause, the level-up waits until the town closes.
+func _level_after_pause() -> void:
+	for c in get_children():
+		if c.has_meta("town") and not c.is_queued_for_deletion():
+			c.tree_exited.connect(func(): _check_level.call_deferred(), CONNECT_ONE_SHOT)
+			return
+	_check_level()
+
+## The experience line of a find that took the hero from `before` to
+## `after` experience: "+20 XP · 40 to level 4", or "+20 XP · Level 4 ready"
+## when it reached a level, or "+20 XP · Highest level".
+static func xp_line(before: int, after: int) -> String:
+	var gain := "+%d XP" % (after - before)
+	var level := Progression.level_for_xp(after)
+	if level > Progression.level_for_xp(before):
+		return "%s · Level %d ready" % [gain, level]
+	var left := Progression.xp_to_next(after)
+	if left <= 0:
+		return gain + " · Highest level"
+	return "%s · %d to level %d" % [gain, left, level + 1]
 
 ## What a find gives, such as "+1 timber" or "+20 xp".
 static func gain_text(gives: Dictionary) -> String:

@@ -6,7 +6,8 @@ extends Control
 ## the week's recruits that are still ready to hire, as troop tiles with
 ## their counts, a building that Hester built as its picture with its name and
 ## what it gives, and the troops she hired, which wait in town. Only news with
-## no picture stays a short line of text.
+## no picture stays a short line of text. On a day that starts no week, one
+## line under the day says how many days remain until the next recruits.
 ##
 ## It lasts about 1.5 seconds, or 0.9 seconds for a night on a journey, so a
 ## walk of several days stays quick. A night that brings more than gold holds
@@ -84,6 +85,7 @@ var _dawn := 0.0
 var _column: VBoxContainer
 var _title: Label
 var _week: Label
+var _recruits: Label
 var _report: VBoxContainer
 var _coin: Control
 
@@ -281,14 +283,27 @@ func _ready() -> void:
 	_week.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_week.visible = week_begins
 	_column.add_child(_week)
+	# On the other days of a week, one line says when the next recruits come.
+	_recruits = UI.label(recruits_line(day), 22, UI.INK)
+	_recruits.name = "RecruitsIn"
+	_recruits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_recruits.visible = not week_begins
+	_column.add_child(_recruits)
 	_report = _build_report()
 	_report.visible = not entries.is_empty()
 	_column.add_child(_report)
-	for c in [_title, _week]:
+	for c in [_title, _week, _recruits]:
 		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ignore_mouse(_report)
 	resized.connect(func(): _column.custom_minimum_size.x = _width())
 	_apply()
+
+## The days from the morning of `on_day` to the next week's recruits, as
+## "Recruits tomorrow" or "Recruits in 3 days". A week begins on days 1, 8,
+## 15 and so on.
+static func recruits_line(on_day: int) -> String:
+	var days := 7 - (on_day - 1) % 7
+	return "Recruits tomorrow" if days == 1 else "Recruits in %d days" % days
 
 func _width() -> float:
 	return minf(1000.0, maxf(size.x - 120.0, 400.0))

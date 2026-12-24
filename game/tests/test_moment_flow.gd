@@ -342,8 +342,9 @@ func test_a_find_and_a_claim_rise_with_their_picture() -> void:
 	eq(adv._toast.text, "+1 stone", "the stone find's toast")
 	check(adv._toast_icon.visible and adv._toast_icon.texture == ResourceArt.texture("stone"), "the toast shows the stone")
 	eq(adv._toast_at, adv.map.hero_px, "the toast rises from the hero")
-	main._on_reached("@got:page_glade", {})
-	eq(adv._toast.text, "+20 xp", "the log page's toast")
+	var page := World.object_by_id("page_glade")
+	main._on_reached(game.interact(page), page)
+	eq(adv._toast.text, "+20 XP · 40 to level 2\n" + String(page["clue"]), "the log page's toast")
 	check(adv._toast_icon.texture == ResourceArt.texture("log_page"), "the toast shows the log page")
 	await _frames()
 	main._on_reached("@claim:sawmill", {})
@@ -353,6 +354,80 @@ func test_a_find_and_a_claim_rise_with_their_picture() -> void:
 	eq(adv._toast.text, "The bell foundry sends 1 bell bronze each morning.", "a visit to an owned site")
 	check(adv._toast_icon.texture == ResourceArt.texture("bronze"), "the visit shows the bell bronze")
 	adv.toast("")
+	_kill()
+
+## The experience line of a find says what is left to the next level, or
+## that the find reached one.
+func test_the_experience_line_counts_to_the_next_level() -> void:
+	eq(Main.xp_line(0, 20), "+20 XP · 40 to level 2", "a page at the start")
+	eq(Main.xp_line(140, 160), "+20 XP · Level 3 ready", "a page that reaches level 3")
+	eq(Main.xp_line(170, 290), "+120 XP · 10 to level 4", "the chest at level 3")
+	eq(Main.xp_line(40, 160), "+120 XP · Level 3 ready", "the chest across two levels")
+	eq(Main.xp_line(1400, 1420), "+20 XP · Highest level", "a page at the highest level")
+
+## Each log page has one short clue in the log's voice that points at a camp
+## or a find that the player can still use. A page whose place is done shows
+## no clue.
+func test_each_log_page_gives_one_clue() -> void:
+	_new_save("guardian", 94)
+	for id in ["page_glade", "page_mill", "page_harbour"]:
+		var page := World.object_by_id(id)
+		var clue: String = World.clue(page, game.state)
+		check(clue.begins_with("Log: ") and clue.length() <= 100 and clue.split(". ").size() <= 2, "%s: %s" % [id, clue])
+		check(not World.object_by_id(String(page["clue_at"])).is_empty(), id + " points at a place on the map")
+		game.state["done"][page["clue_at"]] = true
+		eq(World.clue(page, game.state), "", id + ": no clue once its place is done")
+	game.state = {}
+
+## A log page that reaches a level says so at the hero first. The level-up
+## opens after a short pause, and the page's clue rises after the choice.
+func test_a_page_that_reaches_a_level_says_so_before_the_level_up() -> void:
+	_new_save("guardian", 95)
+	game.state["hero"]["xp"] = 45
+	game.save()
+	await _continue_game()
+	await _frames()
+	var adv: Control = main.adventure
+	var page := World.object_by_id("page_glade")
+	main._on_reached(game.interact(page), page)
+	eq(adv._toast.text, "+20 XP · Level 2 ready", "the line names the level")
+	eq(adv._toast_at, adv.map.hero_px, "the line rises from the hero")
+	await _frames(3)
+	check(_levelup() == null, "the level-up waits while the line shows")
+	check(adv.map.taps_ignored_until > Time.get_ticks_msec(), "a tap in the pause gives no order")
+	await _wait(Main.LEVEL_PAUSE_MS / 1000.0 + 0.2)
+	var ov := _levelup()
+	check(ov != null, "the level-up opens after the pause")
+	if ov == null:
+		_kill()
+		return
+	_button_in(ov, "Choose").pressed.emit()
+	await _frames(3)
+	eq(adv._toast.text, String(page["clue"]), "the clue rises after the choice")
+	eq(adv._toast_at, adv.map.hero_px, "the clue rises from the hero")
+	_kill()
+
+## The chest's experience rises from the hero with what is left to the next
+## level.
+func test_the_chest_shows_its_experience_at_the_hero() -> void:
+	_new_save("guardian", 96)
+	game.state["hero"]["xp"] = 170
+	game.state["hero"]["picks"] = [{"level": 2, "offers": ["attack", "defense"], "pick": "attack"},
+		{"level": 3, "offers": ["attack", "defense"], "pick": "defense"}]
+	game.save()
+	await _continue_game()
+	await _frames()
+	main.story("chest")
+	await _frames()
+	var d := _dialogue()
+	check(d != null, "the chest opens")
+	if d == null:
+		_kill()
+		return
+	d._choose("chest_xp")
+	await _frames(3)
+	eq(main.adventure._toast.text, "+120 XP · 10 to level 4", "the chest's line")
+	check(_levelup() == null, "no level yet")
 	_kill()
 
 ## How to play names the three materials and where to read more.

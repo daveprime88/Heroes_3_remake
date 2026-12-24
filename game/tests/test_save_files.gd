@@ -345,6 +345,7 @@ func test_every_name_the_game_writes_passes_the_check() -> void:
 	s["hero"]["artifacts"] = Progression.ARTIFACTS.keys()
 	s["hero"]["learned"] = Creatures.SPELLS.keys()
 	s["town"]["spells"] = Creatures.SPELLS.keys()
+	s["hero"][Progression.SEEN_SPELLS] = Creatures.SPELLS.keys()
 	s["hero"]["picks"] = []
 	for key in Progression.UPGRADES:
 		s["hero"]["picks"].append({"level": 2, "offers": [key, "attack"], "pick": key})
@@ -532,4 +533,96 @@ func test_a_new_adventure_stopped_before_it_saves_keeps_the_old_one() -> void:
 	check(h.load_game(), "loads")
 	eq(h.state["hero"]["class"], "guardian", "the old adventure")
 	eq(int(h.state["day"]), 2, "the day of the old adventure")
+	_done()
+
+## Teaches `g`'s hero spells `way`: a building, a level-up or the standing
+## stones. Returns the new spells.
+func _learn(g: Node, way: String) -> Array:
+	match way:
+		"building":
+			g.state["gold"] = 5000
+			g.state["stock"] = {"timber": 9, "stone": 9, "bronze": 9}
+			check(Town.build(g.state, "study", false), "the Lamp Study is built")
+			return ["mend", "ward"]
+		"level-up":
+			g.state["hero"]["xp"] = 70
+			for s in range(1, 400):
+				g.state["seed"] = s
+				for key in Progression.offers(g.state, 2):
+					if String(key).begins_with("spell:"):
+						check(Progression.choose(g.state, key), "the level-up teaches a spell")
+						return [String(key).substr(6)]
+		"shrine":
+			var stones := World.object_by_id("shrine_star")
+			eq(g.interact(stones), "shrine", "the standing stones teach")
+			return [String(stones["spell"])]
+	return []
+
+## A spell that the hero learns by a building, a level-up or the standing
+## stones is new until the spellbook opens. The save keeps the new mark, and
+## the save after the book keeps it gone.
+func test_a_new_spell_stays_marked_until_the_book_opens() -> void:
+	for way in ["building", "level-up", "shrine"]:
+		var g := _game("marks_" + way)
+		g.new_game("spellcaster", 31)
+		eq(Progression.unseen_spells(g.state), [], way + ": no mark at the start")
+		var spells := _learn(g, way)
+		check(not spells.is_empty() and spells.all(func(sp): return sp in g.stats()["spells"]), way + ": the hero knows %s" % [spells])
+		eq(Progression.unseen_spells(g.state), spells, way + ": the new spell is marked")
+		check(g.save(), way + ": saved")
+		var after := _restart(g)
+		check(after.load_game(), way + ": the game loads")
+		eq(Progression.unseen_spells(after.state), spells, way + ": the save keeps the mark")
+		check(Progression.see_spells(after.state), way + ": the book shows a new spell")
+		eq(Progression.unseen_spells(after.state), [], way + ": the open book removes the mark")
+		check(not Progression.see_spells(after.state), way + ": a second look changes nothing")
+		check(after.save(), way + ": saved after the book")
+		var again := _restart(after)
+		check(again.load_game(), way + ": the game loads again")
+		eq(Progression.unseen_spells(again.state), [], way + ": the mark stays gone")
+	_done()
+
+## A save from before the new marks loads with none, also for a spell that
+## it learned before the update. A spell learned after the update is marked.
+func test_a_save_from_before_the_marks_loads_with_none() -> void:
+	var old := _game("marks_old_source")
+	old.save_enabled = false
+	old.new_game("spellcaster", 32)
+	Town.restore(old.state["town"], "study")
+	old.state["hero"].erase(Progression.SEEN_SPELLS)
+	eq(Progression.unseen_spells(old.state), [], "a game without the list marks nothing")
+	var g := _game("marks_old")
+	_write(g.save_path, old.snapshot())
+	check(g.load_game(), "the old save loads")
+	eq(Progression.unseen_spells(g.state), [], "no mark after the load")
+	Town.restore(g.state["town"], "library")
+	eq(Progression.unseen_spells(g.state), ["haste", "starfall"], "spells learned after the update are marked")
+	_done()
+
+## A spell card seen in a battle stays seen after the battle is lost and the
+## game goes back to the checkpoint.
+func test_a_lost_battle_keeps_the_spells_seen_in_it() -> void:
+	var g := _game("marks_defeat")
+	g.save_enabled = false
+	g.new_game("spellcaster", 33)
+	Town.restore(g.state["town"], "study")
+	g.state["army"] = [{"type": "quay_guard", "count": 1}]
+	var b: Battle = g.begin_battle("lantern_market")
+	eq(Progression.unseen_spells(g.state), ["mend", "ward"], "the Lamp Study's spells are new")
+	check(Progression.see_spells(g.state), "the book opened in the battle")
+	b.apply({"t": "auto"})
+	eq(b.outcome, "lose", "one guard loses")
+	g.finish_battle(b)
+	eq(Progression.unseen_spells(g.state), [], "the spells stay seen")
+	_done()
+
+## A save whose seen spells are not a list of spells does not load.
+func test_a_save_with_a_broken_seen_list_is_not_loaded() -> void:
+	var src := _game("marks_shape_source")
+	src.save_enabled = false
+	src.new_game("spellcaster", 34)
+	for bad in ["mend", ["mend", "fireball"], [3]]:
+		var s: Dictionary = GameScript._from_json(JSON.parse_string(src.snapshot()))
+		s["hero"][Progression.SEEN_SPELLS] = bad
+		check(GameScript._check_state(s) != "", "the check refuses %s" % [bad])
 	_done()

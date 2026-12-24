@@ -6,6 +6,7 @@ extends "res://tests/test_case.gd"
 var BattleScreen: Script = load("res://ui/battle_screen.gd")
 var XpBar: Script = load("res://ui/xp_bar.gd")
 var Pictures: Script = load("res://ui/result_pictures.gd")
+var BookChecks: Script = load("res://tests/book_checks.gd")
 
 func _data(player: Array, enemy: Array) -> Dictionary:
 	return {
@@ -1489,3 +1490,43 @@ func test_count_plates_of_stacks_face_to_face_do_not_touch() -> void:
 	bs._sync_all()
 	eq(bs._plate_side(guard), bs._rest_face(guard), "a stack between two others keeps its plate at the front")
 	_close(bs)
+
+## In a battle the spellbook covers the whole field on an opaque backdrop,
+## with the same layout as in town, at 1600, 1560 and 1280. Choosing a spell
+## closes the book and shows its targets on the field. Android Back closes
+## the book without an order.
+func test_the_battle_spellbook_covers_the_field() -> void:
+	for w in [1600, 1560, 1280]:
+		var bs := _screen_sized(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}]), Vector2(w, 720))
+		bs._open_spells()
+		eq(BookChecks.problems(bs._spell_popup, bs.get_parent().get_global_rect()), [], "width %d" % w)
+		check(bs.handle_back() and bs._spell_popup == null, "width %d: Back closes the book" % w)
+		eq(bs.battle.commands.size(), 0, "width %d: Back gives no order" % w)
+		bs._open_spells()
+		var book: Control = bs._spell_popup.find_child("Spellbook", true, false)
+		book.cards["ember"].pressed.emit()
+		check(bs._spell_popup == null, "width %d: a chosen spell closes the book" % w)
+		eq(bs.spell_mode, "ember", "width %d: the field asks for a target" % w)
+		eq(bs.battle.commands.size(), 0, "width %d: choosing casts nothing" % w)
+		_close_sized(bs)
+
+## A spell new to the spellbook puts a gold mark on Spells. Opening the book
+## removes it, also for the next battle.
+func test_spells_carries_a_mark_for_a_new_spell() -> void:
+	game.new_game("spellcaster", 41)
+	Town.restore(game.state["town"], "study")
+	var data := _data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}])
+	data["hero"]["spells"] = game.stats()["spells"]
+	var bs := _screen_sized(data, Vector2(1280, 720))
+	var mark: Control = bs._btn_spell.get_node("NewMark")
+	check(mark.visible, "Spells carries the mark")
+	check(bs._btn_spell.get_global_rect().encloses(mark.get_global_rect()), "the mark sits on the button")
+	bs._open_spells()
+	var book: Control = bs._spell_popup.find_child("Spellbook", true, false)
+	eq(book.fresh, ["mend", "ward"], "the book marks the Lamp Study's spells")
+	check(not mark.visible, "the open book removes the mark from Spells")
+	bs.handle_back()
+	_close_sized(bs)
+	var again := _screen_sized(data, Vector2(1280, 720))
+	check(not again._btn_spell.get_node("NewMark").visible, "the next battle has no mark")
+	_close_sized(again)

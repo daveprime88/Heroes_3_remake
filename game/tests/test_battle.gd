@@ -293,3 +293,73 @@ func test_group_text_uses_the_right_number() -> void:
 	eq(Creatures.group_text("fog_wisp", 6), "6 Fog Wisps", "six wisps")
 	eq(Creatures.group_text("moth_swarm", 1), "1 Lantern Moth", "one moth")
 	eq(Creatures.group_text("moth_swarm", 20), "20 Lantern Moths", "twenty moths")
+
+# --- Quick combat for the player's side (playtest F20) -------------------------
+
+## Wren's first fight, as the game sets it up: her starting army against the
+## glade wisps, with `rule` for Quick combat.
+func _glade(seed_value: int, rule: int) -> Dictionary:
+	return {
+		"player": [{"type": "quay_guard", "count": 14}, {"type": "briar_scout", "count": 7}, {"type": "hillrunner", "count": 2}],
+		"enemy": [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 5}],
+		"hero": {"attack": 2, "defense": 2, "power": 1, "mana": 10, "morale": 1, "spells": ["glimmer", "ward"]},
+		"seed": seed_value, "obstacles": 3, "quick_rules": rule,
+	}
+
+## Under the earlier rule the fast Hillrunners rode into the reach of both
+## wisp stacks on their first turn and fell. Now they wait out of reach until
+## the wisps come, so Quick combat loses far fewer of them, and still wins.
+func test_quick_combat_keeps_the_riders_out_of_reach_at_first() -> void:
+	var lost := {1: 0, 2: 0}
+	var wins := {1: 0, 2: 0}
+	for seed_value in range(1, 41):
+		for rule in [1, 2]:
+			var b := _auto(_glade(seed_value, rule))
+			lost[rule] += int(b.losses("player").get("hillrunner", 0))
+			wins[rule] += 1 if b.outcome == "win" else 0
+			if rule == 2 and seed_value == 1:
+				# The riders' first turn ends where no wisp can strike them.
+				var b2 := Battle.new()
+				b2.setup(_glade(1, 2))
+				b2.start()
+				b2.auto_player = true
+				var rider: Dictionary = b2.stacks[2]
+				while b2.active_id != rider["id"]:
+					b2.active_id = -1
+					b2._next_turn()
+				b2._ai_turn(rider)
+				for w in b2.side_alive("enemy"):
+					var near := false
+					for c in b2.reach(w):
+						near = near or Hex.adjacent(c, rider["pos"])
+					check(not near, "wisps %d cannot reach the riders at %s" % [w["id"], rider["pos"]])
+	eq(wins[2], wins[1], "Quick combat wins as often")
+	check(lost[2] * 3 <= lost[1], "riders lost: %d now, %d before" % [lost[2], lost[1]])
+
+## A stack that a wall of obstacles parts from the last enemy walks round the
+## wall. Before, both stacks could hold their ground until the turn limit.
+func test_quick_combat_walks_round_a_wall_to_the_last_enemy() -> void:
+	var data := {
+		"player": [{"type": "quay_guard", "count": 13}],
+		"enemy": [{"type": "reed_drake", "count": 4}, {"type": "coal_sprite", "count": 8}, {"type": "dusk_moth", "count": 6}],
+		"enemy_bonus": {"atk": 1, "def": 1}, "obstacles": 5, "seed": 868, "mark_rules": 2, "quick_rules": 2,
+		"hero": {"archery": 0, "attack": 2, "defense": 3, "luck": 0, "mana": 21, "morale": 2, "power": 1, "spells": ["glimmer", "ward"]},
+	}
+	var b := _auto(data)
+	check(b.outcome != "", "the battle ends, after %d rounds" % b.round_no)
+
+## A battle that an earlier build saved replays under the Quick combat rule
+## that the player saw. A new battle records the new rule.
+func test_an_earlier_battle_keeps_its_quick_combat_rule() -> void:
+	game.new_game("guardian", 3)
+	var b: Battle = game.begin_battle("glade_wisps")
+	eq(int(game.state["battle"]["setup"].get("quick_rules", 0)), 2, "a new battle records rule 2")
+	eq(b.quick_rules, 2, "a new battle plays rule 2")
+	game.state["battle"]["setup"].erase("quick_rules")
+	game.state["battle"]["commands"] = [{"t": "auto"}]
+	var r: Battle = game.resume_battle()
+	eq(r.quick_rules, 1, "a battle from an earlier build plays rule 1")
+	var old: Dictionary = game.state["battle"]["setup"].duplicate(true)
+	old["quick_rules"] = 1
+	eq(JSON.stringify(Game._to_json(r.events)), JSON.stringify(Game._to_json(Battle.replay(old, [{"t": "auto"}]).events)), "the same events as rule 1")
+	game.state["battle"] = {}

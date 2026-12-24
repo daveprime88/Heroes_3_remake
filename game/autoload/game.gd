@@ -1147,6 +1147,7 @@ func battle_setup(object_id: String) -> Dictionary:
 		"enemy_bonus": o.get("bonus", {"atk": 0, "def": 0}),
 		"protect": o.get("protect", ""),
 		"mark_rules": 2,
+		"quick_rules": 2,
 	}
 
 ## Saves the checkpoint before a battle. The battle itself is saved as its
@@ -1175,6 +1176,10 @@ func resume_battle() -> Battle:
 	if not setup.has("mark_rules"):
 		setup = setup.duplicate(true)
 		setup["mark_rules"] = 1
+	# The same holds for the way Quick combat moves the player's stacks.
+	if not setup.has("quick_rules"):
+		setup = setup.duplicate(true)
+		setup["quick_rules"] = 1
 	# JSON stored cells as arrays. The rules accept both forms.
 	return Battle.replay(setup, state["battle"]["commands"])
 

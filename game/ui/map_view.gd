@@ -3,15 +3,26 @@ extends Control
 ## into paths. The first tap on a tile previews the path. A second tap on the
 ## same tile walks it. Dragging pans the view.
 ##
-## The map draws in four layers:
-## 1. The ground: a texture baked once from `map/paint.gd` (meadow, water,
+## The map draws in five layers, each a child node:
+## 1. `_ground`: a texture baked once from `map/paint.gd` (meadow, water,
 ##    roads, trees, cliffs and buildings). A shader moves light on the water.
-## 2. This control: everything that changes with the story, the objects, the
-##    hero and small ambient details.
-## 3. The fog: a starfield shader with soft edges round the explored tiles.
-## 4. The path preview and the objective marker, which show through the fog.
-## With Sound.reduced_motion on, the ambient animation stops and the map only
-## redraws when something changes.
+## 2. `_world`: everything that changes with the story, the objects and small
+##    ambient details, from `_draw_world()`.
+## 3. `_hero_layer`: the hero and the dust of a walk.
+## 4. `_fog`: a starfield shader with soft edges round the explored tiles.
+## 5. `_top`: the path preview and the objective marker, which show through
+##    the fog.
+##
+## A drag only moves the layers, so the view follows the finger at the display
+## rate. The world and hero layers draw LAYER_MARGIN pixels beyond the view
+## and redraw when the view has moved half that far, when something changes,
+## and about 30 times a second for ambient motion. Ambient motion stops while
+## a finger drags the map. With Sound.reduced_motion on, the ambient animation
+## stops and the map only redraws when something changes.
+##
+## The drawing code draws on `_ci`, the layer that is drawing. A new kind of
+## object draws in `_draw_object()` with the helpers or with `_ci.draw_*()`.
+## A bare `draw_*()` call fails, because this control draws nothing itself.
 
 signal walk_requested(path: Array, costs: Array, target: Dictionary)
 signal object_tapped(obj: Dictionary)
@@ -38,6 +49,14 @@ const DRAG_START := 14.0
 const MAX_BAKE_SCALE := 1.49
 ## Unexplored texels round the fog mask, so the world edge is always dark.
 const FOG_PAD := 2
+## While the view moves, the world and hero layers draw this many pixels
+## beyond each edge of the view, so a drag can move them without a redraw.
+## At rest they draw only the view, which costs about half as much.
+const LAYER_MARGIN := 256.0
+## The view counts as moving for this many seconds after it last moved.
+const MOVING_HOLD := 0.6
+## Ambient motion redraws the world layer at most this often, in seconds.
+const AMBIENT_STEP := 1.0 / 30.0
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO
@@ -57,10 +76,29 @@ var _anim := 0.0
 var _since_draw := 0.0
 var _dirty := true
 var _centred := false
+## The camera when the world, hero and top layers last drew. Each layer sits
+## at its camera minus the live camera, so a drag moves it without a redraw.
+var _world_cam := Vector2.ZERO
+var _hero_cam := Vector2.ZERO
+var _top_cam := Vector2.ZERO
+var _hero_due := true
+var _was_walking := false
+var _shader_anim := -1.0
+## The margin that each layer drew with, and the seconds the view still
+## counts as moving.
+var _world_margin := 0.0
+var _hero_margin := 0.0
+var _margin := 0.0
+var _moving_t := 0.0
+var _seen_cam := Vector2(INF, INF)
 
 var _ground: Node2D
+var _world: Node2D
+var _hero_layer: Node2D
 var _fog: Node2D
 var _top: Node2D
+## The layer that the drawing helpers draw on while it draws.
+var _ci: CanvasItem
 var _bake_vp: SubViewport
 var _mask_vp: SubViewport
 var _bake_scale := 1.0
@@ -88,9 +126,15 @@ func _ready() -> void:
 	if not Game.changed.is_connected(_mark_dirty):
 		Game.changed.connect(_mark_dirty)
 
+func _enter_tree() -> void:
+	if not RenderingServer.frame_pre_draw.is_connected(_place_layers):
+		RenderingServer.frame_pre_draw.connect(_place_layers)
+
 func _exit_tree() -> void:
 	if Game.changed.is_connected(_mark_dirty):
 		Game.changed.disconnect(_mark_dirty)
+	if RenderingServer.frame_pre_draw.is_connected(_place_layers):
+		RenderingServer.frame_pre_draw.disconnect(_place_layers)
 
 func _notification(what: int) -> void:
 	# A lost GL context on resume would empty the baked ground. Baking again
@@ -113,27 +157,72 @@ func _still() -> bool:
 	var s := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Sound")
 	return s != null and bool(s.get("reduced_motion"))
 
+## True while ambient motion runs: reduced motion is off and no finger drags
+## the map.
+func ambient_running() -> bool:
+	return not _still() and not finger_drags()
+
+## True while a finger is down on the map and drags it.
+func finger_drags() -> bool:
+	return _pressed and _dragging
+
 func _process(delta: float) -> void:
 	_time += delta
 	var still := _still()
-	if not still:
+	var lively := ambient_running()
+	if lively:
 		_anim += delta
 	_follow_held(delta, still)
 	if absf(hero_px.x - _last_hero.x) > 0.5:
 		_facing = signf(hero_px.x - _last_hero.x)
-	if hero_px != _last_hero:
+	if hero_px != _last_hero or not _dust.is_empty():
+		_hero_due = true
+	if walking != _was_walking:
+		# The use rings hide during a walk and show after it.
+		_was_walking = walking
 		_dirty = true
 	_update_dust(delta, still)
 	_last_hero = hero_px
 	_sync_layers()
+	if cam != _seen_cam:
+		_seen_cam = cam
+		_moving_t = MOVING_HOLD
+	else:
+		_moving_t = maxf(0.0, _moving_t - delta)
+	_margin = LAYER_MARGIN if _moving_t > 0.0 or finger_drags() else 0.0
 	_since_draw += delta
-	# Ambient animation runs at about 30 frames a second to save battery.
-	# With reduced motion the map redraws only after a change.
-	if walking or (_since_draw >= 0.033 and (_dirty or not still)):
+	# Ambient motion redraws the world about 30 times a second, and a change
+	# redraws it at the same pace. A drag only moves the layers, until the
+	# view nears the edge of what the world layer drew.
+	var tick := _since_draw >= AMBIENT_STEP and (lively or _dirty)
+	if tick or _drifted(_world_cam, _world_margin):
 		_since_draw = 0.0
 		_dirty = false
-		queue_redraw()
+		_hero_due = true
+		_world.queue_redraw()
 		_top.queue_redraw()
+		if _shader_anim != _anim:
+			_shader_anim = _anim
+			_ground_mat.set_shader_parameter("anim_time", _anim)
+			_fog_mat.set_shader_parameter("anim_time", _anim)
+	if _hero_due or _drifted(_hero_cam, _hero_margin):
+		_hero_due = false
+		_hero_layer.queue_redraw()
+	if cam != _top_cam:
+		# The objective marker points from the edge of the view, so it
+		# follows every move of the view.
+		_top.queue_redraw()
+
+## True once the view has moved far enough from `drawn_cam` that the edge of
+## a layer drawn there with `margin` could come into view.
+func _drifted(drawn_cam: Vector2, margin: float) -> bool:
+	var d := (cam - drawn_cam).abs()
+	return d.x > margin * 0.5 or d.y > margin * 0.5
+
+## The camera that the objects on screen match, for the benchmark: the one
+## the world layer drew at, moved by the layer's offset.
+func objects_cam() -> Vector2:
+	return _world_cam - _world.position
 
 ## A point in big-map pixels that the view keeps in its middle, as during
 ## the homecoming, or (-1, -1) for none. The view glides there, or jumps
@@ -154,7 +243,6 @@ func _follow_held(delta: float, still: bool) -> void:
 		cam = target
 	else:
 		cam = cam.lerp(target, minf(1.0, delta * 10.0))
-	_dirty = true
 
 func _center(p: Vector2i) -> Vector2:
 	return Vector2(p.x + 0.5, p.y + 0.5) * TILE
@@ -169,7 +257,6 @@ func center_on(px: Vector2, instant: bool = false) -> void:
 		cam = _clamp_cam(target)
 	else:
 		cam = cam.lerp(_clamp_cam(target), 0.25)
-	_dirty = true
 
 func _clamp_cam(c: Vector2) -> Vector2:
 	var world := Vector2(World.WIDTH, World.HEIGHT) * TILE
@@ -269,11 +356,9 @@ func _gui_input(event: InputEvent) -> void:
 			_dragging = true
 		if _dragging:
 			cam = _clamp_cam(_press_cam - (event.position - _press_pos))
-			_dirty = true
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		cam = _clamp_cam(cam + Vector2(0, -60 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 60))
-		_dirty = true
 
 func _tap(pos: Vector2) -> void:
 	if walking or Time.get_ticks_msec() < taps_ignored_until:
@@ -373,6 +458,15 @@ func _build_layers() -> void:
 	_ground.draw.connect(func(): _ground.draw_texture_rect(_bake_vp.get_texture(), rect, false))
 	add_child(_ground)
 
+	_world = Node2D.new()
+	_world.name = "World"
+	_world.draw.connect(_draw_world)
+	add_child(_world)
+	_hero_layer = Node2D.new()
+	_hero_layer.name = "Hero"
+	_hero_layer.draw.connect(_draw_hero_layer)
+	add_child(_hero_layer)
+
 	_fog_img = Image.create(World.WIDTH + FOG_PAD * 2, World.HEIGHT + FOG_PAD * 2, false, Image.FORMAT_L8)
 	_fog_tex = ImageTexture.create_from_image(_fog_img)
 	_fog_mat = ShaderMaterial.new()
@@ -390,10 +484,10 @@ func _build_layers() -> void:
 
 	_top = Node2D.new()
 	_top.name = "PathAndObjective"
-	_top.draw.connect(func():
-		_draw_preview(_top)
-		_draw_objective())
+	_top.draw.connect(_draw_top)
 	add_child(_top)
+	_ground_mat.set_shader_parameter("anim_time", _anim)
+	_fog_mat.set_shader_parameter("anim_time", _anim)
 	_sync_layers()
 
 ## A SubViewport that renders the static map once. `silhouette` draws the
@@ -420,10 +514,7 @@ func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhouette: bo
 	return vp
 
 func _sync_layers() -> void:
-	_ground.position = -cam
-	_fog.position = -cam
-	_ground_mat.set_shader_parameter("anim_time", _anim)
-	_fog_mat.set_shader_parameter("anim_time", _anim)
+	_place_layers()
 	var src: String = Game.state.get("explored", "")
 	if src != _fog_src:
 		_fog_src = src
@@ -435,6 +526,23 @@ func _sync_layers() -> void:
 		_fog_tex.update(_fog_img)
 		_dirty = true
 
+## Moves each layer to the live camera. It runs after processing and again
+## just before the frame renders, so a camera that a tween moved late in the
+## frame still lines the layers up. A layer whose place has not changed is
+## not touched, because any change makes low processor mode draw a frame.
+func _place_layers() -> void:
+	if _ground == null:
+		return
+	_place(_ground, -cam)
+	_place(_fog, -cam)
+	_place(_world, _world_cam - cam)
+	_place(_hero_layer, _hero_cam - cam)
+	_place(_top, _top_cam - cam)
+
+func _place(n: Node2D, at: Vector2) -> void:
+	if n.position != at:
+		n.position = at
+
 # --- Drawing -------------------------------------------------------------
 
 func _hash(x: int, y: int, k: int = 0) -> float:
@@ -443,15 +551,21 @@ func _hash(x: int, y: int, k: int = 0) -> float:
 func _o(p: Vector2i) -> Vector2:
 	return Vector2(p) * TILE - cam
 
+## The tiles that the world layer draws: the view and the margin round it.
 func _view_tiles() -> Rect2i:
-	var x0 := maxi(0, int(cam.x / TILE) - 2)
-	var y0 := maxi(0, int(cam.y / TILE) - 1)
-	var x1 := mini(World.WIDTH - 1, int((cam.x + size.x) / TILE) + 2)
-	var y1 := mini(World.HEIGHT - 1, int((cam.y + size.y) / TILE) + 3)
+	var m := _margin
+	var x0 := maxi(0, int((cam.x - m) / TILE) - 2)
+	var y0 := maxi(0, int((cam.y - m) / TILE) - 1)
+	var x1 := mini(World.WIDTH - 1, int((cam.x + size.x + m) / TILE) + 2)
+	var y1 := mini(World.HEIGHT - 1, int((cam.y + size.y + m) / TILE) + 3)
 	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
 
+## The area that the world layer draws, in view pixels, grown by `extra`.
+func _drawn_rect(extra: float) -> Rect2:
+	return Rect2(Vector2.ZERO, size).grow(_margin + extra)
+
 func _in_view(r: Rect2) -> bool:
-	return Rect2(cam - Vector2(40, 40), size + Vector2(80, 80)).intersects(r)
+	return _drawn_rect(40.0).intersects(Rect2(r.position - cam, r.size))
 
 func _lanterns() -> int:
 	return moment_lit if moment_lit >= 0 else int(Game.state["lanterns"])
@@ -477,8 +591,11 @@ var draw_usec := 0
 ## The ids from glint_targets() for the frame being drawn.
 var _glints: Array = []
 
-func _draw() -> void:
+func _draw_world() -> void:
 	var t0 := Time.get_ticks_usec()
+	_ci = _world
+	_world_cam = cam
+	_world_margin = _margin
 	var v := _view_tiles()
 	_draw_bridge()
 	_draw_causeway()
@@ -495,14 +612,31 @@ func _draw() -> void:
 		_draw_object(o)
 	_draw_beams()
 	_draw_flotilla()
-	_draw_hero()
 	_draw_ambient(v)
+	_place(_world, Vector2.ZERO)
 	draw_usec = Time.get_ticks_usec() - t0
+
+## The hero and the dust of a walk, on their own layer, so a walk redraws
+## only this layer on each frame.
+func _draw_hero_layer() -> void:
+	_ci = _hero_layer
+	_hero_cam = cam
+	_hero_margin = _margin
+	_draw_hero()
+	_draw_dust()
+	_place(_hero_layer, Vector2.ZERO)
+
+func _draw_top() -> void:
+	_top_cam = cam
+	_draw_preview(_top)
+	_draw_objective()
+	_draw_lantern_moment()
+	_place(_top, Vector2.ZERO)
 
 # --- Helpers ---
 
 func _soft_at(c: Vector2, size_v: Vector2, col: Color) -> void:
-	draw_texture_rect(MapPaint.soft(), Rect2(c - size_v / 2.0, size_v), false, col)
+	_ci.draw_texture_rect(MapPaint.soft(), Rect2(c - size_v / 2.0, size_v), false, col)
 
 func _shadow(foot: Vector2, w: float, a: float = 0.45) -> void:
 	_soft_at(foot, Vector2(w, w * 0.32), Color(0, 0, 0, a))
@@ -521,19 +655,19 @@ func _sprite(tex: Texture2D, foot: Vector2, h: float, flip: bool = false, mod: C
 
 func _tex_rect(tex: Texture2D, r: Rect2, flip: bool, mod: Color) -> void:
 	if flip:
-		draw_set_transform(Vector2(r.position.x * 2.0 + r.size.x, 0), 0.0, Vector2(-1, 1))
-		draw_texture_rect(tex, r, false, mod)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_ci.draw_set_transform(Vector2(r.position.x * 2.0 + r.size.x, 0), 0.0, Vector2(-1, 1))
+		_ci.draw_texture_rect(tex, r, false, mod)
+		_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
-		draw_texture_rect(tex, r, false, mod)
+		_ci.draw_texture_rect(tex, r, false, mod)
 
 func _ellipse(c: Vector2, rx: float, ry: float, col: Color, width: float = -1.0) -> void:
-	draw_set_transform(c, 0.0, Vector2(1.0, ry / rx))
+	_ci.draw_set_transform(c, 0.0, Vector2(1.0, ry / rx))
 	if width < 0.0:
-		draw_circle(Vector2.ZERO, rx, col)
+		_ci.draw_circle(Vector2.ZERO, rx, col)
 	else:
-		draw_arc(Vector2.ZERO, rx, 0.0, TAU, 40, col, width * rx / ry, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_ci.draw_arc(Vector2.ZERO, rx, 0.0, TAU, 40, col, width * rx / ry, true)
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _flicker(seed_v: float) -> float:
 	return 0.85 + 0.1 * sin(_anim * 7.0 + seed_v) + 0.05 * sin(_anim * 13.0 + seed_v * 3.0)
@@ -566,7 +700,7 @@ func _draw_starfog(v: Rect2i) -> void:
 			for i in range(9):
 				var sp := c + (Vector2(_hash(x, y, i + 40), _hash(x, y, i + 50)) - Vector2(0.5, 0.5)) * 76.0
 				var tw := 0.5 + 0.5 * sin(_anim * (1.2 + i * 0.4) + i * 2.1 + x)
-				draw_circle(sp, 0.8 + tw * 1.0, Color(0.82, 0.86, 1.0, 0.4 + 0.55 * tw))
+				_ci.draw_circle(sp, 0.8 + tw * 1.0, Color(0.82, 0.86, 1.0, 0.4 + 0.55 * tw))
 
 func _draw_bridge() -> void:
 	var b := World.object_by_id("bridge")
@@ -583,9 +717,9 @@ func _draw_bridge() -> void:
 	# Shadow on the water and stone abutments on both banks.
 	_soft_at(Vector2(c.x, c.y + 20), Vector2(TILE * 1.5, 26), Color(0, 0.03, 0.08, 0.45))
 	for sx in [x0 - 6.0, x1 + 6.0]:
-		draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 38)), Color(0.36, 0.33, 0.3))
-		draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 8)), Color(0.55, 0.52, 0.47))
-		draw_rect(Rect2(Vector2(sx - 9, top + 26), Vector2(18, 8)), Color(0.24, 0.22, 0.2))
+		_ci.draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 38)), Color(0.36, 0.33, 0.3))
+		_ci.draw_rect(Rect2(Vector2(sx - 9, top - 4), Vector2(18, 8)), Color(0.55, 0.52, 0.47))
+		_ci.draw_rect(Rect2(Vector2(sx - 9, top + 26), Vector2(18, 8)), Color(0.24, 0.22, 0.2))
 	var n := 14
 	var pw := (x1 - x0) / n
 	for i in range(n):
@@ -601,26 +735,26 @@ func _draw_bridge() -> void:
 		var jag := 0.0
 		if not mended and (i == 4 or i == 9):
 			jag = 6.0
-		draw_rect(Rect2(Vector2(px + 0.5, top + jag * 0.5), Vector2(pw - 1.0, 30 - jag)), col)
-		draw_line(Vector2(px + pw - 0.5, top), Vector2(px + pw - 0.5, top + 30), Color(0.2, 0.13, 0.07, 0.8), 1.0)
+		_ci.draw_rect(Rect2(Vector2(px + 0.5, top + jag * 0.5), Vector2(pw - 1.0, 30 - jag)), col)
+		_ci.draw_line(Vector2(px + pw - 0.5, top), Vector2(px + pw - 0.5, top + 30), Color(0.2, 0.13, 0.07, 0.8), 1.0)
 	# Rails with posts. A broken bridge loses the middle of both rails.
 	for ry in [top - 2.0, top + 30.0]:
 		if mended:
-			draw_line(Vector2(x0 - 4, ry), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
+			_ci.draw_line(Vector2(x0 - 4, ry), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
 		else:
-			draw_line(Vector2(x0 - 4, ry), Vector2(x0 + pw * 4.6, ry + 3), Color(0.3, 0.2, 0.1), 3.5)
-			draw_line(Vector2(x0 + pw * 9.4, ry - 2), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
+			_ci.draw_line(Vector2(x0 - 4, ry), Vector2(x0 + pw * 4.6, ry + 3), Color(0.3, 0.2, 0.1), 3.5)
+			_ci.draw_line(Vector2(x0 + pw * 9.4, ry - 2), Vector2(x1 + 4, ry), Color(0.3, 0.2, 0.1), 3.5)
 		for i in range(0, n + 1, 3):
 			if not mended and i > 4 and i < 9:
 				continue
-			draw_circle(Vector2(x0 + i * pw, ry), 2.8, Color(0.25, 0.16, 0.08))
+			_ci.draw_circle(Vector2(x0 + i * pw, ry), 2.8, Color(0.25, 0.16, 0.08))
 	if not mended:
 		# Lost planks drift in the current below the gap.
 		for i in range(2):
 			var drift := Vector2(sin(_anim * 0.8 + i * 2.0) * 3.0, 26 + i * 9 + sin(_anim * 1.3 + i) * 1.5)
-			draw_set_transform(c + drift + Vector2(-6 + i * 12, 0), 0.35 - i * 0.7, Vector2.ONE)
-			draw_rect(Rect2(Vector2(-9, -2.5), Vector2(18, 5)), Color(0.45, 0.3, 0.17, 0.85))
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			_ci.draw_set_transform(c + drift + Vector2(-6 + i * 12, 0), 0.35 - i * 0.7, Vector2.ONE)
+			_ci.draw_rect(Rect2(Vector2(-9, -2.5), Vector2(18, 5)), Color(0.45, 0.3, 0.17, 0.85))
+			_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _draw_causeway() -> void:
 	var up := _lanterns() >= 2
@@ -662,38 +796,38 @@ func _draw_market() -> void:
 			continue
 		_shadow(foot, 54, 0.4)
 		var wood := Color(0.42, 0.28, 0.16)
-		draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 16)), Color(0.5, 0.35, 0.2))
-		draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 3)), Color(0.62, 0.46, 0.28))
-		draw_line(foot + Vector2(-19, 0), foot + Vector2(-19, -34), wood, 3.0)
-		draw_line(foot + Vector2(19, 0), foot + Vector2(19, -34), wood, 3.0)
+		_ci.draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 16)), Color(0.5, 0.35, 0.2))
+		_ci.draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 3)), Color(0.62, 0.46, 0.28))
+		_ci.draw_line(foot + Vector2(-19, 0), foot + Vector2(-19, -34), wood, 3.0)
+		_ci.draw_line(foot + Vector2(19, 0), foot + Vector2(19, -34), wood, 3.0)
 		if lit:
 			var col: Color = AWNINGS[i % AWNINGS.size()]
 			for k in range(6):
 				var x := -24.0 + k * 8.0
 				var c2 := col if k % 2 == 0 else Color(0.96, 0.92, 0.82)
-				draw_colored_polygon(PackedVector2Array([foot + Vector2(x, -36), foot + Vector2(x + 8, -36),
+				_ci.draw_colored_polygon(PackedVector2Array([foot + Vector2(x, -36), foot + Vector2(x + 8, -36),
 					foot + Vector2(x + 9, -27), foot + Vector2(x + 1, -27)]), c2)
 			for k in range(6):
-				draw_circle(foot + Vector2(-20 + k * 8, -27), 4.0, AWNINGS[(i + k) % AWNINGS.size()] if k % 2 == 0 else Color(0.96, 0.92, 0.82))
+				_ci.draw_circle(foot + Vector2(-20 + k * 8, -27), 4.0, AWNINGS[(i + k) % AWNINGS.size()] if k % 2 == 0 else Color(0.96, 0.92, 0.82))
 			var goods := [Color(0.92, 0.45, 0.2), Color(0.85, 0.8, 0.35), Color(0.55, 0.75, 0.3), Color(0.7, 0.35, 0.55)]
 			for k in range(5):
-				draw_circle(foot + Vector2(-14 + k * 7, -19), 3.2, goods[(k + i) % goods.size()])
+				_ci.draw_circle(foot + Vector2(-14 + k * 7, -19), 3.2, goods[(k + i) % goods.size()])
 		else:
-			draw_colored_polygon(PackedVector2Array([foot + Vector2(-23, -36), foot + Vector2(23, -36),
+			_ci.draw_colored_polygon(PackedVector2Array([foot + Vector2(-23, -36), foot + Vector2(23, -36),
 				foot + Vector2(21, -30), foot + Vector2(-21, -30)]), Color(0.4, 0.4, 0.45))
-			draw_rect(Rect2(foot + Vector2(-14, -24), Vector2(12, 9)), Color(0.36, 0.26, 0.17))
-			draw_rect(Rect2(foot + Vector2(2, -26), Vector2(10, 11)), Color(0.3, 0.22, 0.15))
+			_ci.draw_rect(Rect2(foot + Vector2(-14, -24), Vector2(12, 9)), Color(0.36, 0.26, 0.17))
+			_ci.draw_rect(Rect2(foot + Vector2(2, -26), Vector2(10, 11)), Color(0.3, 0.22, 0.15))
 	if lit:
 		# Bunting between two stalls.
 		var a: Vector2 = STALLS[0] * TILE - cam + Vector2(-19, -36)
 		var b: Vector2 = STALLS[3] * TILE - cam + Vector2(-19, -36)
 		if _in_view(Rect2(a + cam, b - a).abs().grow(20)):
 			var mid := (a + b) / 2.0 + Vector2(-14, 0)
-			draw_polyline(PackedVector2Array([a, mid, b]), Color(0.3, 0.22, 0.14), 1.2, true)
+			_ci.draw_polyline(PackedVector2Array([a, mid, b]), Color(0.3, 0.22, 0.14), 1.2, true)
 			for k in range(1, 9):
 				var t := k / 9.0
 				var pt := a.lerp(mid, t * 2.0) if t < 0.5 else mid.lerp(b, t * 2.0 - 1.0)
-				draw_colored_polygon(PackedVector2Array([pt + Vector2(-3, 0), pt + Vector2(3, 0), pt + Vector2(0, 6)]), AWNINGS[k % AWNINGS.size()])
+				_ci.draw_colored_polygon(PackedVector2Array([pt + Vector2(-3, 0), pt + Vector2(3, 0), pt + Vector2(0, 6)]), AWNINGS[k % AWNINGS.size()])
 
 ## Buildings stay dim until the lantern of their district burns. Once lit they
 ## glow, and their chimneys smoke.
@@ -723,9 +857,9 @@ func _draw_buildings() -> void:
 			if i < lit:
 				var fl2 := _flicker(i * 2.7)
 				_soft_at(sp, Vector2(46, 46) * fl2, Color(1.0, 0.75, 0.35, 0.55))
-				draw_circle(sp, 4.0, Color(1.0, 0.92, 0.62))
+				_ci.draw_circle(sp, 4.0, Color(1.0, 0.92, 0.62))
 			else:
-				draw_circle(sp, 3.0, Color(0.35, 0.42, 0.62, 0.9))
+				_ci.draw_circle(sp, 3.0, Color(0.35, 0.42, 0.62, 0.9))
 
 func _prop_by_kind(kind: String) -> Dictionary:
 	return MapPaint.building(kind)
@@ -792,7 +926,7 @@ func _draw_hearths() -> void:
 	var lit := _lanterns()
 	for wv in warm_windows():
 		var at: Vector2 = wv["at"] - cam
-		if not Game.is_explored(wv["cell"]) or not Rect2(Vector2.ZERO, size).grow(80).has_point(at):
+		if not Game.is_explored(wv["cell"]) or not _drawn_rect(80.0).has_point(at):
 			continue
 		var fl := _flicker(at.x * 0.013 + 5.0)
 		var door: Vector2 = wv["door"] - cam
@@ -806,9 +940,9 @@ func _draw_hearths() -> void:
 				_soft_at(p[0], Vector2(p[1], p[1]) * 2.4, Color(0.86, 0.86, 0.9, p[2]))
 		_soft_at(at, Vector2(80, 72) * fl, Color(1.0, 0.66, 0.26, 0.8))
 		_soft_at(at, Vector2(26, 26), Color(1.0, 0.9, 0.6, 0.9 * fl))
-		draw_rect(Rect2(at - Vector2(5, 6), Vector2(10, 12)), Color(1.0, 0.88, 0.52))
-		draw_rect(Rect2(at - Vector2(0.6, 6), Vector2(1.2, 12)), Color(0.45, 0.26, 0.1, 0.7))
-		draw_rect(Rect2(at - Vector2(5, 0.6), Vector2(10, 1.2)), Color(0.45, 0.26, 0.1, 0.7))
+		_ci.draw_rect(Rect2(at - Vector2(5, 6), Vector2(10, 12)), Color(1.0, 0.88, 0.52))
+		_ci.draw_rect(Rect2(at - Vector2(0.6, 6), Vector2(1.2, 12)), Color(0.45, 0.26, 0.1, 0.7))
+		_ci.draw_rect(Rect2(at - Vector2(5, 0.6), Vector2(10, 1.2)), Color(0.45, 0.26, 0.1, 0.7))
 
 ## The ending that the player chose: "beacon", "flotilla", or "" before the
 ## last choice.
@@ -905,23 +1039,23 @@ func _label(text: String, cell: Vector2i, at: Vector2, flame: bool) -> void:
 	var w := tw + (34.0 if flame else 20.0)
 	var c := at * TILE - cam
 	var r := Rect2(c - Vector2(w / 2.0, 11), Vector2(w, 22))
-	if not Rect2(Vector2.ZERO, size).grow(40).intersects(r):
+	if not _drawn_rect(40.0).intersects(r):
 		return
-	draw_rect(Rect2(r.position + Vector2(1.5, 2.5), r.size), Color(0, 0, 0, 0.35))
+	_ci.draw_rect(Rect2(r.position + Vector2(1.5, 2.5), r.size), Color(0, 0, 0, 0.35))
 	var lx := r.position.x
 	var rx := r.end.x
 	var y0 := r.position.y
 	var tail := Color(0.7, 0.58, 0.38)
-	draw_colored_polygon(PackedVector2Array([Vector2(lx - 10, y0 + 4), Vector2(lx + 4, y0 + 4), Vector2(lx + 4, y0 + 20), Vector2(lx - 10, y0 + 20), Vector2(lx - 5, y0 + 12)]), tail)
-	draw_colored_polygon(PackedVector2Array([Vector2(rx + 10, y0 + 4), Vector2(rx + 10, y0 + 20), Vector2(rx - 4, y0 + 20), Vector2(rx - 4, y0 + 4), Vector2(rx + 5, y0 + 12)]), tail)
-	draw_rect(r, Color(0.94, 0.87, 0.7))
-	draw_rect(r, Color(0.55, 0.4, 0.22), false, 1.5)
+	_ci.draw_colored_polygon(PackedVector2Array([Vector2(lx - 10, y0 + 4), Vector2(lx + 4, y0 + 4), Vector2(lx + 4, y0 + 20), Vector2(lx - 10, y0 + 20), Vector2(lx - 5, y0 + 12)]), tail)
+	_ci.draw_colored_polygon(PackedVector2Array([Vector2(rx + 10, y0 + 4), Vector2(rx + 10, y0 + 20), Vector2(rx - 4, y0 + 20), Vector2(rx - 4, y0 + 4), Vector2(rx + 5, y0 + 12)]), tail)
+	_ci.draw_rect(r, Color(0.94, 0.87, 0.7))
+	_ci.draw_rect(r, Color(0.55, 0.4, 0.22), false, 1.5)
 	var tx := r.position.x + (24.0 if flame else 10.0)
-	draw_string(_font, Vector2(tx, r.position.y + 16.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, Color(0.27, 0.17, 0.08))
+	_ci.draw_string(_font, Vector2(tx, r.position.y + 16.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, Color(0.27, 0.17, 0.08))
 	if flame:
 		var fp := r.position + Vector2(13, 11)
 		_soft_at(fp, Vector2(22, 22), Color(1.0, 0.7, 0.3, 0.7 * _flicker(tw)))
-		draw_colored_polygon(PackedVector2Array([fp + Vector2(0, -6), fp + Vector2(3.5, 1), fp + Vector2(0, 4), fp + Vector2(-3.5, 1)]), Color(1.0, 0.78, 0.3))
+		_ci.draw_colored_polygon(PackedVector2Array([fp + Vector2(0, -6), fp + Vector2(3.5, 1), fp + Vector2(0, 4), fp + Vector2(-3.5, 1)]), Color(1.0, 0.78, 0.3))
 
 # --- Objects ---
 
@@ -958,8 +1092,8 @@ func _draw_object(o: Dictionary) -> void:
 				_soft_at(flame + Vector2(0, 12), Vector2(70, 70) * glow, Color(1.0, 0.75, 0.3, 0.45 * g))
 			if done:
 				_soft_at(flame, Vector2(44, 44) * glow, Color(1.0, 0.75, 0.3, 0.6))
-				draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -9), flame + Vector2(4.5, 1), flame + Vector2(0, 5), flame + Vector2(-4.5, 1)]), Color(1.0, 0.8, 0.35))
-				draw_circle(flame + Vector2(0, 1), 2.2, Color(1, 0.97, 0.8))
+				_ci.draw_colored_polygon(PackedVector2Array([flame + Vector2(0, -9), flame + Vector2(4.5, 1), flame + Vector2(0, 5), flame + Vector2(-4.5, 1)]), Color(1.0, 0.8, 0.35))
+				_ci.draw_circle(flame + Vector2(0, 1), 2.2, Color(1, 0.97, 0.8))
 			else:
 				_soft_at(flame, Vector2(48, 48) * glow, Color(0.45, 0.7, 1.0, 0.55))
 		"prints":
@@ -1005,9 +1139,9 @@ func _draw_object(o: Dictionary) -> void:
 				_glint(c + Vector2(-4, 0), p.x)
 			if Game.state["done"].has(o["id"]):
 				var pole := Vector2(mr.end.x - 8, mr.position.y + 6)
-				draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
+				_ci.draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
 				var wave := sin(_anim * 4.0) * 2.0
-				draw_colored_polygon(PackedVector2Array([pole + Vector2(1, -16), pole + Vector2(18, -11 + wave), pole + Vector2(1, -5)]), UI.GOLD)
+				_ci.draw_colored_polygon(PackedVector2Array([pole + Vector2(1, -16), pole + Vector2(18, -11 + wave), pole + Vector2(1, -5)]), UI.GOLD)
 		"shrine":
 			var pulse := 0.5 + 0.5 * sin(_anim * 2.0)
 			_soft_at(c + Vector2(0, -6), Vector2(80, 70), Color(0.45, 0.8, 1.0, 0.18 + 0.15 * pulse))
@@ -1017,9 +1151,9 @@ func _draw_object(o: Dictionary) -> void:
 			var hov := sin(_anim * 2.2) * 3.0
 			var g := c + Vector2(0, -4 + hov)
 			_soft_at(g, Vector2(54, 54), Color(1.0, 0.85, 0.5, 0.35 + 0.15 * sin(_anim * 3.0)))
-			draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2)]), Color(0.45, 0.75, 1.0))
-			draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, -2)]), Color(0.75, 0.92, 1.0))
-			draw_polyline(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2), g + Vector2(0, -15)]), Color(0.1, 0.2, 0.4), 1.5, true)
+			_ci.draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2)]), Color(0.45, 0.75, 1.0))
+			_ci.draw_colored_polygon(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, -2)]), Color(0.75, 0.92, 1.0))
+			_ci.draw_polyline(PackedVector2Array([g + Vector2(0, -15), g + Vector2(11, -2), g + Vector2(0, 14), g + Vector2(-11, -2), g + Vector2(0, -15)]), Color(0.1, 0.2, 0.4), 1.5, true)
 			_sparkle(g + Vector2(8, -12), p.x)
 		"sign":
 			_draw_sign(c)
@@ -1062,29 +1196,29 @@ func _glint(at: Vector2, seed_v: float) -> void:
 	var l := 6.0 + 7.0 * s
 	var w := 1.6 + 0.8 * s
 	var col := Color(1.0, 0.97, 0.82, 0.5 + 0.5 * s)
-	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -l), at + Vector2(w, 0), at + Vector2(0, l), at + Vector2(-w, 0)]), col)
-	draw_colored_polygon(PackedVector2Array([at + Vector2(-l, 0), at + Vector2(0, -w), at + Vector2(l, 0), at + Vector2(0, w)]), col)
-	draw_circle(at, 1.8 + s, Color(1, 1, 0.92, 0.6 + 0.4 * s))
+	_ci.draw_colored_polygon(PackedVector2Array([at + Vector2(0, -l), at + Vector2(w, 0), at + Vector2(0, l), at + Vector2(-w, 0)]), col)
+	_ci.draw_colored_polygon(PackedVector2Array([at + Vector2(-l, 0), at + Vector2(0, -w), at + Vector2(l, 0), at + Vector2(0, w)]), col)
+	_ci.draw_circle(at, 1.8 + s, Color(1, 1, 0.92, 0.6 + 0.4 * s))
 
 ## An open book over the scholar's tent: someone here teaches. It bobs a
 ## little, and holds still with reduced motion.
 func _book(at: Vector2) -> void:
 	_soft_at(at, Vector2(56, 44), Color(1.0, 0.88, 0.55, 0.45))
 	# The book is drawn about its middle at 1.3 times its size.
-	draw_set_transform(at + Vector2(0, sin(_anim * 1.8) * 2.0), 0.0, Vector2(1.3, 1.3))
+	_ci.draw_set_transform(at + Vector2(0, sin(_anim * 1.8) * 2.0), 0.0, Vector2(1.3, 1.3))
 	var p := Vector2.ZERO
 	var ink := Color(0.25, 0.15, 0.08)
 	var left := PackedVector2Array([p + Vector2(0, -5), p + Vector2(-12, -8), p + Vector2(-12, 5), p + Vector2(0, 8)])
 	var right := PackedVector2Array([p + Vector2(0, -5), p + Vector2(12, -8), p + Vector2(12, 5), p + Vector2(0, 8)])
-	draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -6), p + Vector2(13, -6), p + Vector2(13, 7), p + Vector2(0, 10), p + Vector2(-13, 7)]), Color(0.55, 0.22, 0.18))
+	_ci.draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -6), p + Vector2(13, -6), p + Vector2(13, 7), p + Vector2(0, 10), p + Vector2(-13, 7)]), Color(0.55, 0.22, 0.18))
 	for page in [left, right]:
-		draw_colored_polygon(page, Color(0.98, 0.93, 0.8))
-		draw_polyline(page + PackedVector2Array([page[0]]), ink, 1.2, true)
+		_ci.draw_colored_polygon(page, Color(0.98, 0.93, 0.8))
+		_ci.draw_polyline(page + PackedVector2Array([page[0]]), ink, 1.2, true)
 	for i in range(3):
 		var y := -3.0 + i * 3.0
-		draw_line(p + Vector2(-9, y - 1.5), p + Vector2(-3, y), Color(ink, 0.6), 1.0)
-		draw_line(p + Vector2(3, y), p + Vector2(9, y - 1.5), Color(ink, 0.6), 1.0)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_ci.draw_line(p + Vector2(-9, y - 1.5), p + Vector2(-3, y), Color(ink, 0.6), 1.0)
+		_ci.draw_line(p + Vector2(3, y), p + Vector2(9, y - 1.5), Color(ink, 0.6), 1.0)
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _sparkle(at: Vector2, seed_v: float, col: Color = Color(1, 0.97, 0.8)) -> void:
 	var t := fmod(_anim * 0.7 + seed_v * 0.37, 1.0)
@@ -1092,9 +1226,9 @@ func _sparkle(at: Vector2, seed_v: float, col: Color = Color(1, 0.97, 0.8)) -> v
 	if s < 0.05:
 		return
 	var l := 7.0 * s
-	draw_line(at - Vector2(l, 0), at + Vector2(l, 0), Color(col, 0.9 * s), 1.5)
-	draw_line(at - Vector2(0, l), at + Vector2(0, l), Color(col, 0.9 * s), 1.5)
-	draw_circle(at, 1.8 * s, Color(col, s))
+	_ci.draw_line(at - Vector2(l, 0), at + Vector2(l, 0), Color(col, 0.9 * s), 1.5)
+	_ci.draw_line(at - Vector2(0, l), at + Vector2(0, l), Color(col, 0.9 * s), 1.5)
+	_ci.draw_circle(at, 1.8 * s, Color(col, s))
 
 func _draw_guard(o: Dictionary, c: Vector2) -> void:
 	var kind: String = o["army"][0]["type"]
@@ -1140,27 +1274,27 @@ func _draw_person(o: Dictionary, c: Vector2) -> void:
 		_soft_at(lamp, Vector2(34, 34), Color(0.5, 0.75, 1.0, 0.6 * _flicker(3.0)))
 	var foot := c + Vector2(0, 26)
 	_shadow(foot, 40, 0.45)
-	draw_line(foot, c + Vector2(0, 4), Color(0.3, 0.2, 0.12), 4.0)
+	_ci.draw_line(foot, c + Vector2(0, 4), Color(0.3, 0.2, 0.12), 4.0)
 	var head := c + Vector2(0, -8)
-	draw_circle(head + Vector2(1.5, 2.5), 28, Color(0, 0, 0, 0.35))
-	draw_circle(head, 28, UI.GOLD.darkened(0.35))
-	draw_circle(head, 26, UI.GOLD)
+	_ci.draw_circle(head + Vector2(1.5, 2.5), 28, Color(0, 0, 0, 0.35))
+	_ci.draw_circle(head, 28, UI.GOLD.darkened(0.35))
+	_ci.draw_circle(head, 26, UI.GOLD)
 	var tex := MapArt.portrait(who)
 	if tex:
-		draw_texture_rect(tex, Rect2(head - Vector2(23, 23), Vector2(46, 46)), false)
-	draw_arc(head, 23.5, 0, TAU, 40, Color(0.3, 0.2, 0.08, 0.8), 1.5, true)
+		_ci.draw_texture_rect(tex, Rect2(head - Vector2(23, 23), Vector2(46, 46)), false)
+	_ci.draw_arc(head, 23.5, 0, TAU, 40, Color(0.3, 0.2, 0.08, 0.8), 1.5, true)
 
 func _draw_sign(c: Vector2) -> void:
 	var foot := c + Vector2(0, 26)
 	_shadow(foot, 34, 0.4)
-	draw_line(foot, foot + Vector2(0, -44), Color(0.18, 0.11, 0.05), 6.0)
-	draw_line(foot, foot + Vector2(0, -44), Color(0.42, 0.29, 0.16), 4.0)
+	_ci.draw_line(foot, foot + Vector2(0, -44), Color(0.18, 0.11, 0.05), 6.0)
+	_ci.draw_line(foot, foot + Vector2(0, -44), Color(0.42, 0.29, 0.16), 4.0)
 	var b := foot + Vector2(-24, -50)
 	var board := PackedVector2Array([b, b + Vector2(42, 0), b + Vector2(52, 10), b + Vector2(42, 20), b + Vector2(0, 20)])
-	draw_colored_polygon(board, Color(0.62, 0.46, 0.27))
-	draw_polyline(board + PackedVector2Array([b]), Color(0.25, 0.15, 0.07), 2.0, true)
+	_ci.draw_colored_polygon(board, Color(0.62, 0.46, 0.27))
+	_ci.draw_polyline(board + PackedVector2Array([b]), Color(0.25, 0.15, 0.07), 2.0, true)
 	for i in range(3):
-		draw_line(b + Vector2(6, 6 + i * 4.5), b + Vector2(32 - i * 6, 6 + i * 4.5), Color(0.25, 0.15, 0.07, 0.8), 1.5)
+		_ci.draw_line(b + Vector2(6, 6 + i * 4.5), b + Vector2(32 - i * 6, 6 + i * 4.5), Color(0.25, 0.15, 0.07, 0.8), 1.5)
 
 ## Light beams from the mill once its lantern burns, and from the lighthouse
 ## once the player makes it a permanent beacon. Before that choice, and for
@@ -1175,7 +1309,7 @@ func _draw_beams() -> void:
 			continue
 		var r: Rect2 = pr["rect"]
 		var src := _prop_point(pr, 0.4 if kind == "lighthouse" else 0.55, 0.15 if kind == "lighthouse" else 0.5)
-		if not Rect2(Vector2.ZERO, size).grow(300).has_point(src):
+		if not _drawn_rect(300.0).has_point(src):
 			continue
 		if kind == "lighthouse" and not beacon_beam_shown():
 			_soft_at(src, Vector2(56, 56) * _flicker(r.position.x), Color(1.0, 0.85, 0.5, 0.55))
@@ -1186,7 +1320,7 @@ func _draw_beams() -> void:
 		var side := Vector2(-dir.y, dir.x)
 		var reach := 320.0
 		var cols := PackedColorArray([Color(1, 0.88, 0.55, 0.32), Color(1, 0.88, 0.55, 0.0), Color(1, 0.88, 0.55, 0.0)])
-		draw_polygon(PackedVector2Array([src, src + dir * reach + side * 46.0, src + dir * reach - side * 46.0]), cols)
+		_ci.draw_polygon(PackedVector2Array([src, src + dir * reach + side * 46.0, src + dir * reach - side * 46.0]), cols)
 		_soft_at(src, Vector2(70, 70) * _flicker(r.position.x), Color(1.0, 0.85, 0.5, 0.6))
 
 ## The flotilla's moth lights: a short arc of gold lights from the
@@ -1224,9 +1358,9 @@ func _draw_flotilla() -> void:
 		var a := clampf(minf(k, 1.0 - k) * 8.0, 0.0, 1.0) * _flicker(i * 1.9)
 		_soft_at(at, Vector2(36, 36), Color(1.0, 0.76, 0.3, 0.8 * a))
 		var wing := Color(1.0, 0.86, 0.45, 0.95 * a)
-		draw_colored_polygon(PackedVector2Array([at, at + Vector2(-7, -4), at + Vector2(-5, 3)]), wing)
-		draw_colored_polygon(PackedVector2Array([at, at + Vector2(7, -4), at + Vector2(5, 3)]), wing)
-		draw_circle(at, 2.4, Color(1.0, 0.97, 0.82, a))
+		_ci.draw_colored_polygon(PackedVector2Array([at, at + Vector2(-7, -4), at + Vector2(-5, 3)]), wing)
+		_ci.draw_colored_polygon(PackedVector2Array([at, at + Vector2(7, -4), at + Vector2(5, 3)]), wing)
+		_ci.draw_circle(at, 2.4, Color(1.0, 0.97, 0.82, a))
 		i += 1
 
 # --- Hero, path and ambience ---
@@ -1247,13 +1381,13 @@ func _draw_hero() -> void:
 		_sprite(tex, foot + Vector2(0, bob), 88.0, _facing < 0.0, Color.WHITE, 0.0)
 	else:
 		var face := MapArt.portrait(Game.state["hero"]["class"])
-		draw_circle(c, 28, UI.GOLD)
+		_ci.draw_circle(c, 28, UI.GOLD)
 		if face:
-			draw_texture_rect(face, Rect2(c - Vector2(25, 25), Vector2(50, 50)), false)
+			_ci.draw_texture_rect(face, Rect2(c - Vector2(25, 25), Vector2(50, 50)), false)
 	if Game.flag("moth"):
 		var mp := c + Vector2(-34 + sin(_anim * 2.2) * 6, -46 + cos(_anim * 3.1) * 4)
 		_soft_at(mp, Vector2(30, 30), Color(0.6, 0.85, 1.0, 0.55))
-		draw_circle(mp, 3, Color(0.85, 0.96, 1.0))
+		_ci.draw_circle(mp, 3, Color(0.85, 0.96, 1.0))
 
 func _update_dust(delta: float, still: bool) -> void:
 	for d in _dust:
@@ -1303,25 +1437,32 @@ func _draw_preview(ci: CanvasItem) -> void:
 		ci.draw_arc(gc, 31, 0, TAU, 40, Color(0, 0, 0, 0.35), 4.0, true)
 		ci.draw_arc(gc, 31, 0, TAU, 40, Color(1, 1, 1, 0.7), 2.0, true)
 
-func _draw_ambient(v: Rect2i) -> void:
+func _draw_dust() -> void:
 	for d in _dust:
 		var k: float = d["t"] / 0.6
-		draw_circle(d["p"] - cam + Vector2(0, -k * 8.0), 4.0 + k * 9.0, Color(0.78, 0.7, 0.52, 0.32 * (1.0 - k)))
+		_ci.draw_circle(d["p"] - cam + Vector2(0, -k * 8.0), 4.0 + k * 9.0, Color(0.78, 0.7, 0.52, 0.32 * (1.0 - k)))
+
+func _draw_ambient(v: Rect2i) -> void:
 	var lit := _lanterns()
-	# Chimney smoke from lit houses.
+	# Chimney smoke from lit houses: at most 10 in view. Houses in the margin
+	# round the view smoke too, so their smoke is there when a drag shows them.
 	var smokes := 0
+	var view := Rect2(cam - Vector2(40, 40), size + Vector2(80, 80))
 	for pr in MapPaint.buildings():
-		if pr["kind"] != "house" or lit < int(pr["district"]) or smokes >= 10:
+		if pr["kind"] != "house" or lit < int(pr["district"]):
 			continue
 		var r: Rect2 = pr["rect"]
 		if not _in_view(r) or not Game.is_explored(pr["cell"]):
 			continue
-		smokes += 1
+		if view.intersects(r):
+			if smokes >= 10:
+				continue
+			smokes += 1
 		var top := _prop_point(pr, 0.36 if pr["key"] == "cottage" else 0.34, 0.08)
 		for i in range(4):
 			var t := fmod(_anim * 0.28 + i * 0.25 + r.position.x * 0.01, 1.0)
 			var sp := top + Vector2(sin(t * 4.0 + i) * 4.0 + t * 10.0, -t * 38.0)
-			draw_circle(sp, 3.0 + t * 7.0, Color(0.85, 0.85, 0.88, 0.32 * (1.0 - t)))
+			_ci.draw_circle(sp, 3.0 + t * 7.0, Color(0.85, 0.85, 0.88, 0.32 * (1.0 - t)))
 	# Fireflies round lit lanterns, butterflies over flower meadows.
 	for o in Game.visible_objects():
 		if o["type"] != "lantern" or lit < int(o["lantern"]):
@@ -1335,7 +1476,7 @@ func _draw_ambient(v: Rect2i) -> void:
 			var fp := c + Vector2(cos(a) * (28 + i * 5), sin(a * 1.3) * 18 - 6)
 			var tw := 0.5 + 0.5 * sin(_anim * 5.0 + i * 2.3)
 			_soft_at(fp, Vector2(10, 10), Color(1.0, 0.9, 0.5, 0.6 * tw))
-			draw_circle(fp, 1.2, Color(1.0, 0.95, 0.7, tw))
+			_ci.draw_circle(fp, 1.2, Color(1.0, 0.95, 0.7, tw))
 	for y in range(v.position.y, v.end.y):
 		for x in range(v.position.x, v.end.x):
 			if World.tile(Vector2i(x, y)) != ":" or _hash(x, y, 60) > 0.55 or not Game.is_explored(Vector2i(x, y)):
@@ -1345,8 +1486,8 @@ func _draw_ambient(v: Rect2i) -> void:
 			var bp := base + Vector2(cos(a2) * 22.0, sin(a2 * 1.7) * 12.0 - 8.0)
 			var flap := absf(sin(_anim * 14.0 + x)) * 4.0 + 1.0
 			var bc: Color = [Color(1, 0.98, 0.9), Color(1, 0.82, 0.3), Color(0.95, 0.55, 0.3)][int(_hash(x, y, 62) * 3.0)]
-			draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(-flap, -3), bp + Vector2(-flap, 2)]), bc)
-			draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(flap, -3), bp + Vector2(flap, 2)]), bc)
+			_ci.draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(-flap, -3), bp + Vector2(-flap, 2)]), bc)
+			_ci.draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(flap, -3), bp + Vector2(flap, 2)]), bc)
 
 ## The objective glows through the fog: it shows where, not what guards it.
 func _draw_objective() -> void:
@@ -1404,8 +1545,6 @@ func begin_lantern_moment(cell: Vector2i, lit_before: int) -> void:
 	_moment_cell = cell
 	_moment_bloom = 0.0
 	_moment_flash = 0.0
-	if not _top.draw.is_connected(_draw_lantern_moment):
-		_top.draw.connect(_draw_lantern_moment)
 	_dirty = true
 
 ## `bloom` grows the new flame from 0 to 1. `lit` shows the saved count of
@@ -1425,8 +1564,6 @@ func end_lantern_moment() -> void:
 	_moment_cell = Vector2i(-1, -1)
 	_moment_bloom = 0.0
 	_moment_flash = 0.0
-	if _top.draw.is_connected(_draw_lantern_moment):
-		_top.draw.disconnect(_draw_lantern_moment)
 	_dirty = true
 
 func lantern_moment_playing() -> bool:

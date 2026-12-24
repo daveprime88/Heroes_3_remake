@@ -2858,3 +2858,56 @@ func test_goal_after_a_night_shows_the_way_before_it_walks() -> void:
 	adv.look_at_goal()
 	await _frames(1)
 	eq(walks_log.size(), 1, "the second Goal tap walks")
+
+# --- Power and smooth scrolling --------------------------------------------------
+
+## Counts the redraws of the map's world layer, where the objects are drawn.
+var _world_draws := 0
+
+func _count_world_draws() -> void:
+	_world_draws += 1
+
+## A drag moves the map's layers on every frame, so the objects stay on the
+## ground under them, and it redraws the objects only when the view has moved
+## far. Ambient motion waits while the finger is down.
+func test_a_drag_moves_the_map_layers_without_redrawing_them() -> void:
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", Vector2i(12, 10))
+	var mv: Control = adv.map
+	mv._world.draw.connect(_count_world_draws)
+	var start: Vector2 = mv.size / 2.0
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = start
+	mv._gui_input(press)
+	var at := start
+	var anim: float = mv._anim
+	_world_draws = 0
+	for i in 8:
+		at += Vector2(-16, 0)
+		var move := InputEventMouseMotion.new()
+		move.position = at
+		mv._gui_input(move)
+		await _frames(1)
+		check(mv.objects_cam().distance_to(mv.cam) < 0.01, "frame %d: the objects sit on the ground under them" % i)
+	check(mv.finger_drags(), "the finger drags the map")
+	check(_world_draws <= 1, "8 moves of 16 pixels redraw the objects at most once, when the drag begins: %d" % _world_draws)
+	eq(mv._anim, anim, "ambient motion waits during the drag")
+	for i in 12:
+		at += Vector2(-16, 0)
+		var move := InputEventMouseMotion.new()
+		move.position = at
+		mv._gui_input(move)
+		await _frames(1)
+	check(_world_draws >= 2, "a long drag redraws the objects before their edge shows")
+	press.pressed = false
+	press.position = at
+	mv._gui_input(press)
+	check(not mv.finger_drags(), "the finger is up")
+	await _frames(3)
+	check(mv._anim > anim, "ambient motion runs again after the drag")
+	mv._world.draw.disconnect(_count_world_draws)
+	sound.reduced_motion = before

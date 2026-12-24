@@ -353,8 +353,19 @@ func test_the_morning_report_says_where_the_material_comes_from() -> void:
 	eq(DayChange.waits_line({"timber": 2}, s), "Hester waits for 2 timber. The sawmill sends more each morning, and the market has it.", "an owned site")
 	s["town"]["built"].erase("market")
 	eq(DayChange.waits_line({"timber": 2}, s), "Hester waits for 2 timber. The sawmill sends more each morning.", "an owned site, market closed")
-	eq(DayChange.waits_line({"timber": 1, "stone": 1}, s), "Hester waits for 1 timber and 1 stone. The sawmill sends more each morning, and the quarry south of the fog has the rest.", "two materials")
-	eq(DayChange.waits_line({"stone": 3, "bronze": 1}, _state(0)), "Hester waits for 3 stone and 1 bell bronze. The quarry south of the fog and the bell foundry east of the river have them.", "two sites")
+	# A line over DayChange.WAITS_CHARS names the sites alone, and then every
+	# site and the market as places that have the materials.
+	eq(DayChange.waits_line({"timber": 1, "stone": 1}, s), "Hester waits for 1 timber and 1 stone. The sawmill and the quarry have them.", "two materials, one site owned")
+	eq(DayChange.waits_line({"stone": 3, "bronze": 1}, _state(0)), "Hester waits for 3 stone and 1 bell bronze. The quarry and the bell foundry have them.", "two sites")
+	s["done"]["quarry"] = true
+	eq(DayChange.waits_line({"timber": 1, "stone": 1}, s), "Hester waits for 1 timber and 1 stone. The sawmill and the quarry send more each morning.", "two owned sites")
+	Town.restore(s["town"], "market")
+	var fresh := _state(0)
+	Town.restore(fresh["town"], "market")
+	eq(DayChange.waits_line({"stone": 3, "bronze": 1}, fresh), "Hester waits for 3 stone and 1 bell bronze. The quarry, the bell foundry and the market have them.", "two sites and the market")
+	eq(DayChange.waits_line({"bronze": 2}, s), "Hester waits for 2 bell bronze. The bell foundry east of the river and the market have it.", "one material keeps where its site lies")
+	for k in [{"timber": 1, "stone": 2}, {"stone": 3, "bronze": 1}]:
+		check(DayChange.waits_line(k, s).length() <= DayChange.WAITS_CHARS, "short enough: " + DayChange.waits_line(k, s))
 	eq(Materials.parse_amounts("1 timber, 2 stone and 1 bell bronze"), {"timber": 1, "stone": 2, "bronze": 1}, "amounts read back")
 	eq(Materials.parse_amounts("2 gold"), {}, "gold is no material")
 	eq(DayChange.items(["Hester waits for 2 amber for the Briar Range."], {}, s), [{"kind": "text", "text": "Hester waits for 2 amber for the Briar Range."}], "an unknown material stays text")

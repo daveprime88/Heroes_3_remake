@@ -211,24 +211,40 @@ static func items(news: Array, growth: Dictionary, state: Dictionary = {}) -> Ar
 ## waits for materials. The places are those of the hint on the map.
 const SOURCE := {"timber": "the sawmill north of Saltmere", "stone": "the quarry south of the fog",
 	"bronze": "the bell foundry east of the river"}
-## The same sites once Saltmere owns them and they send their materials.
-const OWNED := {"timber": "the sawmill", "stone": "the quarry", "bronze": "the bell foundry"}
+## The same sites by name alone: a site that Saltmere owns, and every site in
+## a line that would be too long with SOURCE.
+const SITE := {"timber": "the sawmill", "stone": "the quarry", "bronze": "the bell foundry"}
+## The most characters in the line. At the report's size, 100 characters fit
+## one line of the report at 1280 by 720.
+const WAITS_CHARS := 100
 
 ## The line for a morning on which Hester has the gold for a building but
 ## waits for `missing` ({material: n}): what she waits for and where it comes
 ## from, such as "Hester waits for 2 timber. The sawmill north of Saltmere has
 ## it." A site that Saltmere owns sends more each morning. The market counts
-## once it is open. `state` says which sites Saltmere owns.
+## once it is open. `state` says which sites Saltmere owns. A line longer than
+## WAITS_CHARS names the sites without where they lie, and if it is still too
+## long, it names every site and the market as places that have them.
 static func waits_line(missing: Dictionary, state: Dictionary) -> String:
+	var line := ""
+	for form in 3:
+		line = _waits_line(missing, state, form)
+		if line.length() <= WAITS_CHARS:
+			break
+	return line
+
+## `waits_line()` in one form. Form 0 says where an unowned site lies, form 1
+## names the sites alone, and form 2 also counts an owned site as a place.
+static func _waits_line(missing: Dictionary, state: Dictionary, form: int) -> String:
 	var owned: Array = []
 	var places: Array = []
 	for k in Materials.keys():
 		if not missing.has(k):
 			continue
-		if Materials.claimed(state, String(Materials.TABLE[k]["site"])):
-			owned.append(OWNED[k])
+		if form < 2 and Materials.claimed(state, String(Materials.TABLE[k]["site"])):
+			owned.append(SITE[k])
 		else:
-			places.append(SOURCE[k])
+			places.append(SOURCE[k] if form == 0 else SITE[k])
 	var sites := places.size()
 	if Materials.market_open(state):
 		places.append("the market")

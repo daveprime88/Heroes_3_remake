@@ -3760,6 +3760,85 @@ func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
 	check(_exact(ts._dialog, "Hire 4 for 240 gold") != null, "the picker's long form")
 	_close()
 
+## At 1280 units a purchase button with materials fits its card, in the plain
+## and the armed state: a Build button with gold and three materials, a troop
+## card's Hire button with gold and bell bronze, and the Hire all button with
+## bell bronze. The words and the price are not cut, the button stays inside
+## its card, and the card and the page keep their width.
+func test_prices_with_materials_fit_their_cards_at_1280() -> void:
+	_fresh(9000)
+	for k in ["hall", "briar", "stables", "belltower"]:
+		Town.restore(game.state["town"], k)
+	game.state["town"]["pool"] = {"quay_guard": 12, "hillrunner": 6, "bell_warden": 2}
+	game.state["stock"] = {"timber": 4, "stone": 1, "bronze": 3}
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("buildings")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var seen := 0
+	for k in ts._cards:
+		var b := _priced(ts._cards[k], "Build")
+		if b == null:
+			continue
+		seen += 1
+		var widths := [ts._cards[k].size.x, ts._panel.size.x]
+		# No building uses three materials yet. This is the widest price that
+		# one could have: four digits of gold and all three, one of them short.
+		TownScreen.show_cost(b, "Build", 2400, false, {"timber": 2, "stone": 3, "bronze": 1}, {"stone": 2})
+		await _fits_plain_and_armed(ts, ts._cards[k], b, widths, "%s Build" % k)
+	check(seen >= 3, "%d Build buttons on cards" % seen)
+	ts.show_page("troops")
+	for i in range(4):
+		await game.get_tree().process_frame
+	for t in ["hillrunner", "bell_warden"]:
+		var card: Control = ts._troop_card_node(t)
+		var b: Button = null if card == null else card.find_child("Hire_" + t, true, false)
+		check(b != null and b.icon is PriceIcon and b.icon.shows.has("bronze"), "%s: Hire shows its bell bronze" % t)
+		if b == null:
+			continue
+		var widths := [card.size.x, ts._panel.size.x]
+		await _fits_plain_and_armed(ts, card, b, widths, "%s %s" % [t, b.text])
+		# The count follows the bronze in stock, so two digits of bronze is
+		# already a rich town. Such a price still fits. This button opens the
+		# picker and never arms, so only its plain state counts here.
+		var n := 12 if t == "hillrunner" else 6
+		var p := Materials.times(Creatures.price(t), n)
+		TownScreen.show_cost(b, "Hire %d" % n, int(p["gold"]), false, Materials.materials_of(p), {"bronze": 9})
+		await _fits_plain_and_armed(ts, card, b, widths, "%s Hire %d" % [t, n], false)
+	var all := _priced(ts._scroll, "Hire all")
+	check(all != null and all.icon is PriceIcon and all.icon.shows.has("bronze"), "Hire all shows its bell bronze")
+	if all != null:
+		var card: Control = ts._scroll.find_child("HireAll", true, false)
+		await _fits_plain_and_armed(ts, card, all, [card.size.x, ts._panel.size.x], all.text)
+	_close()
+
+## The visible button on `root` with a price whose verb starts with `verb`.
+func _priced(root: Node, verb: String) -> Button:
+	for n in root.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.is_visible_in_tree() and b.has_meta("cost") and String(b.get_meta("verb", "")).begins_with(verb):
+			return b
+	return null
+
+## Checks that `b` shows its whole price inside `card`, then, if `arms`,
+## arms it and checks again. `widths` holds the card's and the page's width
+## from before the price was written, which both must keep.
+func _fits_plain_and_armed(ts: Control, card: Control, b: Button, widths: Array, what: String, arms := true) -> void:
+	for state in (["plain", "armed"] if arms else ["plain"]):
+		if state == "armed":
+			ts._arm(b)
+			eq(b.text, "Tap again · %d" % int(b.get_meta("cost")), "%s: the armed price" % what)
+		for i in range(3):
+			await game.get_tree().process_frame
+		check(b.get_minimum_size().x <= b.size.x + 0.5, "%s, %s: the words and the price fit: %d of %d px" % [what, state, int(b.get_minimum_size().x), int(b.size.x)])
+		check(card.get_global_rect().grow(0.5).encloses(b.get_global_rect()), "%s, %s: the button is inside its card" % [what, state])
+		check(absf(card.size.x - float(widths[0])) < 0.5, "%s, %s: the card keeps its width: %d, was %d" % [what, state, int(card.size.x), int(widths[0])])
+		check(absf(ts._panel.size.x - float(widths[1])) < 0.5, "%s, %s: the page keeps its width" % [what, state])
+		check(b.size.y >= UI.TOUCH, "%s, %s: a touch target" % [what, state])
+	ts._disarm()
+	for i in range(2):
+		await game.get_tree().process_frame
+
 ## A purchase button that goes back from "Tap again" gets its price again
 ## through `show_cost`, so its verb, its cost and its text agree, as they did
 ## before the first tap. Back, the timeout and a disarm all put it back.

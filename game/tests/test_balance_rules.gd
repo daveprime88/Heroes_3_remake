@@ -116,3 +116,20 @@ func test_the_hand_building_style_builds_dwellings_itself() -> void:
 		check(built.has("briar"), style + " built " + str(built.keys()))
 		eq(built.has("stables"), style == "market_buyer", style + " built the Stables")
 		eq(p.trades.is_empty(), style == "manual_build", style + " traded " + str(p.trades))
+
+## The simulator counts Hillrunners that join from the town, although the
+## start army already holds Hillrunners. Before, the measure of the first
+## day a higher-tier unit joins never counted a Hillrunner.
+func test_the_simulator_counts_hillrunners_that_join_from_town() -> void:
+	const Player := preload("res://tests/balance_player.gd")
+	const Run := preload("res://tests/balance_run.gd")
+	game.new_game("guardian", 4)
+	var p = Player.new(game, "bram", Run.STYLES["bot"])
+	for a in game.state["army"]:
+		p.start_kinds.append(a["type"])
+	check("hillrunner" in p.start_kinds, "the start army holds Hillrunners")
+	p._note_army()
+	check(not p.first_join.has("hillrunner"), "the start army is no join")
+	game.state["town"]["garrison"]["hillrunner"] = 2
+	p._note_army(Town.call_reinforcements(game.state))
+	eq(p.first_join.get("hillrunner", -1), int(game.state["day"]), "the town's Hillrunners count as a join")

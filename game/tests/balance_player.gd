@@ -83,7 +83,7 @@ var claims: Array = []         # {"site", "day"} for each site claimed.
 var abandoned: Array = []      # Sites left alone after SITE_TRIES losses at the camp.
 var trades: Array = []         # {"key", "day"} for each market trade.
 var level_days: Array = []     # The day of each level-up, in order.
-var first_join := {}           # Troop kind -> first day it was in the army.
+var first_join := {}           # Troop kind -> first day that town troops of it joined the army.
 var start_kinds: Array = []    # Kinds in the army when the adventure starts.
 var steward_stuck_days := 0    # Mornings when Auto-build was on and no plan building had its materials.
 var steward_skip_days := 0     # Mornings when the steward skipped a building for its materials.
@@ -400,9 +400,14 @@ func _end_day() -> void:
 	game.end_day()
 	_note_army()
 
-## Records the first day on which each kind that the hero did not start
-## with is in the army.
-func _note_army() -> void:
+## Records the first day on which troops of each kind joined the army from
+## the town: the kinds in `moved`, and any kind in the army that the hero did
+## not start with. The start army holds Hillrunners, so a Hillrunner counts
+## only when town troops of that kind join.
+func _note_army(moved: Dictionary = {}) -> void:
+	for t in moved:
+		if int(moved[t]) > 0 and not first_join.has(t):
+			first_join[t] = int(game.state["day"])
 	for a in game.state["army"]:
 		if not first_join.has(a["type"]) and not a["type"] in start_kinds:
 			first_join[a["type"]] = int(game.state["day"])
@@ -415,7 +420,7 @@ func _collect_in_passing() -> void:
 		return
 	passing_calls += 1
 	fetched_since_loss = true
-	_note_army()
+	_note_army(moved)
 	for t in moved:
 		troops_called += int(moved[t])
 		troops_passing += int(moved[t])
@@ -444,7 +449,7 @@ func _interact(target: Vector2i) -> bool:
 		reinforce_calls += 1
 		fetched_since_loss = true
 		troops_called += n
-		_note_army()
+		_note_army(moved)
 		say("reinforcements %s" % str(moved))
 		# The old bot refilled mana in town. The town screen does the same.
 		if r == "@town":
@@ -501,6 +506,7 @@ func _fight(object_id: String) -> bool:
 		var moved := Town.accept_help(game.state, offer)
 		if not moved.is_empty():
 			reinforce_calls += 1
+			_note_army(moved)
 			for count in moved.values():
 				troops_called += int(count)
 			say("Get help for %d gold. %s" % [offer["cost"], moved])

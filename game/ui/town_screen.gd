@@ -777,19 +777,21 @@ func _steward_materials(out: Dictionary, shown: String) -> Control:
 						fact.move_child(pic, fact.get_child_count() - 2)
 					break
 		if fact == null:
-			var need := font.get_string_size("Keeps", HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-			for m in keep:
-				need += 34.0 + font.get_string_size(str(keep[m]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-			if need <= room:
+			# The icon draws its counts, so the page keeps its count of labels.
+			var icon := PriceIcon.new(keep, {}, 22, false)
+			if 6.0 + icon.get_width() + font.get_string_size("Keeps", HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x <= room:
 				fact = UI.hbox(6)
 				var l := UI.label("Keeps", 17, UI.INK)
 				l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				fact.add_child(l)
-				for m in keep:
-					fact.add_child(_material_pic(m, 22))
-					var n := UI.label(str(keep[m]), 17, UI.INK)
-					n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-					fact.add_child(n)
+				var pic := TextureRect.new()
+				pic.name = "KeepIcon"
+				pic.texture = icon
+				pic.custom_minimum_size = Vector2(icon.get_width(), icon.get_height())
+				pic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+				pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				fact.add_child(pic)
 		if fact != null:
 			fact.name = "Keeps"
 			row.add_child(fact)

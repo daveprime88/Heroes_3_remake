@@ -4156,9 +4156,11 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	check(mats != null, "the steward page has a line on materials")
 	if mats != null:
 		check(_all_text(mats.find_child("Skips", true, false)).contains("Skips the Bell Tower"), _all_text(mats))
-		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps\n3\n3", "beside a skip the keep is pictures and counts: " + _all_text(mats))
-		var pics := mats.find_child("Keeps", true, false).find_children("*", "TextureRect", true, false).map(func(p): return p.texture)
-		eq(pics, [ResourceArt.texture("stone"), ResourceArt.texture("bronze")], "the keep shows the stone and the bell bronze")
+		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps", "beside a skip the keep is a picture of each material and its count: " + _all_text(mats))
+		var icon: TextureRect = mats.find_child("KeepIcon", true, false)
+		check(icon != null, "the keep shows its materials beside a skip")
+		if icon != null:
+			eq((icon.texture as PriceIcon).shows, {"stone": 3, "bronze": 3}, "the keep shows 3 stone and 3 bell bronze")
 	var next: Control = ts.find_child("NextBuilding", true, false)
 	var chip: Control = next.find_child("Materials", true, false) if next != null else null
 	check(chip != null, "the next building shows its materials on its picture")

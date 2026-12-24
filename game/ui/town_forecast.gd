@@ -113,6 +113,14 @@ static func reserve_used(state: Dictionary, cost: int) -> int:
 	var reserve := int(state["town"]["reserve"])
 	return clampi(reserve - after, 0, mini(cost, reserve))
 
+## The reserve question's words for a market purchase of `n` of material
+## `m`, with the exact amounts, in the words of the build and hire questions.
+static func trade_question(state: Dictionary, m: String, n: int) -> String:
+	var cost := n * int(Materials.MARKET[m])
+	var gold := int(state["gold"])
+	return "Buying %s costs %d gold. You have %d gold and keep %d in reserve. This uses %d gold of the reserve and leaves %d gold." % [
+		Materials.amount_text(m, n), cost, gold, int(state["town"]["reserve"]), reserve_used(state, cost), gold - cost]
+
 ## What `Town.recruit_all()` would hire now, without hiring it.
 ## Returns {bought: {type: count}, cost: gold}.
 static func hire_preview(state: Dictionary, respect_reserve: bool) -> Dictionary:

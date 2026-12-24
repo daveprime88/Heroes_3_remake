@@ -4292,6 +4292,88 @@ func test_the_skip_line_never_names_the_building_she_builds() -> void:
 	check(ts._steward_materials(out, "") == null, "no skip line when the card names no building of hers")
 	_close()
 
+## A market purchase that would dip into the reserve asks the reserve
+## question, as a build or a hire does: on a building card, in a building's
+## closer look and in the panel of gold and materials. The first tap opens
+## the question. Keep my reserve buys nothing, and Buy anyway buys once.
+func test_a_market_purchase_into_the_reserve_asks_first() -> void:
+	# 600 gold and a reserve of 500: 1 timber for 200 gold uses 100 of it.
+	_fresh(600)
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1}
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var trade: Button = ts._cards["stables"].find_child("Trade_timber", true, false)
+	trade.pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Use your reserve?"), "card: the first tap asks")
+	eq(Materials.have(game.state, "timber"), 0, "card: nothing bought before the answer")
+	var body := _all_text(ts._dialog)
+	check(body.contains("Buying 1 timber costs 200 gold") and body.contains("uses 100 gold of the reserve") and body.contains("leaves 400 gold"),
+		"card: the exact amounts: " + body)
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(int(game.state["gold"]), 600, "card: Keep my reserve keeps the gold")
+	eq(Materials.have(game.state, "timber"), 0, "card: and buys nothing")
+	await game.get_tree().process_frame
+	_cards_trade(ts, "stables", "timber").pressed.emit()
+	_exact(ts._dialog, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "card: Buy anyway buys")
+	eq(int(game.state["gold"]), 400, "card: for 200 gold")
+	_close()
+	# The closer look of the Bell Tower: 3 stone for 600 gold with 900 gold.
+	_fresh(900)
+	for k in ["briar", "stables", "market"]:
+		game.state["town"]["built"][k] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 1}
+	ts = _screen(true)
+	ts.show_page("buildings")
+	ts.open_building("belltower")
+	await game.get_tree().process_frame
+	(ts._dialog.find_child("Trade_stone", true, false) as Button).pressed.emit()
+	check(ts._dialog != null and _all_text(ts._dialog).contains("Use your reserve?"), "look: the first tap asks")
+	check(_all_text(ts._dialog).contains("Buying 3 stone costs 600 gold"), "look: the exact amounts: " + _all_text(ts._dialog))
+	_exact(ts._dialog, "Keep my reserve").pressed.emit()
+	eq(Materials.have(game.state, "stone"), 0, "look: Keep my reserve buys nothing")
+	eq(_look(ts), "CloserLook", "look: the closer look opens again")
+	(ts._dialog.find_child("Trade_stone", true, false) as Button).pressed.emit()
+	_exact(ts._dialog, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "stone"), 3, "look: Buy anyway buys 3 stone")
+	eq(int(game.state["gold"]), 300, "look: for 600 gold")
+	await game.get_tree().process_frame
+	eq(_look(ts), "CloserLook", "look: the closer look opens again after the purchase")
+	_close()
+	# The panel of gold and materials in the town.
+	_fresh(600)
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	ts = _screen(true)
+	ts.open_stock()
+	var panel: Node = ts.get_node("StockPanel")
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	var q: Node = panel.find_child("ReserveQuestion", true, false)
+	check(q != null and _all_text(q).contains("Use your reserve?"), "panel: the first tap asks")
+	if q != null:
+		check(_all_text(q).contains("uses 100 gold of the reserve"), "panel: the exact amounts: " + _all_text(q))
+		_exact(q, "Buy anyway").pressed.emit()
+		eq(Materials.have(game.state, "timber"), 0, "panel: the tap that opened the question cannot answer it")
+		await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+		_exact(q, "Keep my reserve").pressed.emit()
+		await game.get_tree().process_frame
+		eq(int(game.state["gold"]), 600, "panel: Keep my reserve keeps the gold")
+		check(not is_instance_valid(q), "panel: the question closed")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	q = panel.find_child("ReserveQuestion", true, false)
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	if q != null:
+		_exact(q, "Buy anyway").pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "panel: Buy anyway buys")
+	eq(int(game.state["gold"]), 400, "panel: for 200 gold")
+	_close()
+
+func _cards_trade(ts: Control, building: String, m: String) -> Button:
+	return ts._cards[building].find_child("Trade_" + m, true, false)
+
 ## The closer look of a building that lacks two materials fits a 720 px
 ## screen. A purchase at the market in the look opens it again with the new
 ## stock, so the look never offers to buy a material that is already there.

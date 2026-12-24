@@ -3283,6 +3283,49 @@ func test_the_market_in_the_panel_sells_after_two_taps() -> void:
 	await _frames(1)
 	check((adv.get_node("StockPanel").find_child("Buy_stone", true, false) as Button).disabled, "no purchase without the gold")
 
+## On the map too, a market purchase that would dip into the reserve asks
+## the reserve question first, with the exact amounts, as every purchase by
+## the player does.
+func test_the_market_in_the_panel_asks_before_it_uses_the_reserve() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["built"]["market"] = true
+		game.state["gold"] = 700
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0})
+	adv.open_stock()
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	var panel: Node = adv.get_node("StockPanel")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	await _frames(1)
+	var nothing := panel.find_child("ReserveQuestion", true, false)
+	check(nothing == null, "200 gold leaves the reserve of 500 whole, so no question")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(int(game.state["gold"]), 500, "the second tap buys above the reserve")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	var q: Node = panel.find_child("ReserveQuestion", true, false)
+	check(q != null, "the first tap on a purchase into the reserve asks")
+	eq(Materials.have(game.state, "bronze"), 0, "nothing bought before the answer")
+	if q == null:
+		return
+	var words := " ".join(_labels(q))
+	check(words.contains("Use your reserve?") and words.contains("Buying 1 bell bronze costs 350 gold")
+		and words.contains("uses 350 gold of the reserve") and words.contains("leaves 150 gold"), "the exact amounts: " + words)
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	(q.find_child("Keep", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(int(game.state["gold"]), 500, "Keep my reserve keeps the gold")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	q = panel.find_child("ReserveQuestion", true, false)
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	(q.find_child("BuyAnyway", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(Materials.have(game.state, "bronze"), 1, "Buy anyway buys")
+	eq(int(game.state["gold"]), 150, "for 350 gold")
+	check("Bell bronze  1" in _labels(panel), "the panel shows the new stock")
+	adv.get_node("StockPanel").free()
+
 ## A gain of a material rises with its picture. Words alone have none.
 func test_a_material_toast_shows_its_picture() -> void:
 	await _make("guardian", World.START)

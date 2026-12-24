@@ -1839,7 +1839,8 @@ func _missing_material(m: String, n: int, building: String, after := Callable(),
 	# fits in it. On one row it keeps the width that "Tap again" needs.
 	if Materials.market_open(Game.state):
 		var cost := n * int(Materials.MARKET[m])
-		var buy := _spend_button("Buy %d" % n, {"gold": cost}, func(): _trade(m, n, building, after), func(): return false)
+		var buy := _spend_button("Buy %d" % n, {"gold": cost}, func(): request_trade(m, n, building, after),
+			func(): return Forecast.reserve_used(Game.state, cost) > 0)
 		buy.name = "Trade_" + m
 		buy.disabled = int(Game.state["gold"]) < cost
 		if compact:
@@ -1863,6 +1864,18 @@ static func _material_pic(key: String, px: float) -> TextureRect:
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return pic
+
+## Buys `n` of material `m` at the market for the card of `building`. If the
+## price would dip into the reserve, asks once with the exact amounts, as a
+## build or a hire does. If the player keeps the reserve, `after` runs, such
+## as the closer look that the question replaced.
+func request_trade(m: String, n: int, building: String, after := Callable()) -> void:
+	var cost := n * int(Materials.MARKET[m])
+	if Forecast.reserve_used(Game.state, cost) <= 0:
+		_trade(m, n, building, after)
+		return
+	_confirm("Use your reserve?", Forecast.trade_question(Game.state, m, n), "Buy anyway",
+		func(): _trade(m, n, building, after), after)
 
 ## Buys `n` of material `m` at the market for the card of `building`, which
 ## keeps its place in the list. `after` runs last, if it is valid, such as

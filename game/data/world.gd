@@ -48,7 +48,9 @@ const COST := {".": 3, ":": 3, "T": 5, "=": 2, "s": 3, "m": 4, "w": 3, "f": 3, "
 ## A site produces a material (`resource`, a key of `Materials.TABLE`). Its
 ## `guard` must be beaten first. The win claims it: `first` units arrive at
 ## once and `daily` units each morning after. A find gives what `gives` holds,
-## by material key, "gold" or "xp", once. Sites, camps and finds stand beside
+## by material key, "gold" or "xp", once. A log page's `clue` is one line of
+## the lamplighter's log that points at the object `clue_at`. The page shows
+## it only while that object is not done. Sites, camps and finds stand beside
 ## the roads, never on a way that a companion needs.
 const OBJECTS := [
 	{"id": "town", "type": "town", "pos": Vector2i(2, 10)},
@@ -64,7 +66,8 @@ const OBJECTS := [
 	{"id": "sawmill_camp", "type": "guard", "pos": Vector2i(3, 7), "label": "Fog wisps at the sawmill",
 		"army": [{"type": "fog_wisp", "count": 6}], "obstacles": 3},
 	{"id": "timber_road", "type": "find", "pos": Vector2i(6, 11), "gives": {"timber": 1}},
-	{"id": "page_glade", "type": "find", "pos": Vector2i(7, 2), "gives": {"xp": 20}},
+	{"id": "page_glade", "type": "find", "pos": Vector2i(7, 2), "gives": {"xp": 20},
+		"clue": "Log: wisps keep the old sawmill west of the steps dark. Clear them for timber each dawn.", "clue_at": "sawmill_camp"},
 	{"id": "timber_glade", "type": "find", "pos": Vector2i(11, 5), "gives": {"timber": 1}},
 	{"id": "stone_cross", "type": "find", "pos": Vector2i(11, 12), "gives": {"stone": 1}},
 	{"id": "bronze_bridge", "type": "find", "pos": Vector2i(12, 9), "gives": {"bronze": 1}},
@@ -98,7 +101,8 @@ const OBJECTS := [
 	{"id": "post_mill", "type": "waypoint", "pos": Vector2i(21, 9)},
 	{"id": "mine_salt", "type": "mine", "pos": Vector2i(17, 16), "income": 200},
 	{"id": "shrine_star", "type": "shrine", "pos": Vector2i(18, 13), "spell": "haste"},
-	{"id": "page_mill", "type": "find", "pos": Vector2i(17, 4), "gives": {"xp": 20}},
+	{"id": "page_mill", "type": "find", "pos": Vector2i(17, 4), "gives": {"xp": 20},
+		"clue": "Log: two drakes hold the bell foundry, south of the road below the mill. Beat them for bell bronze.", "clue_at": "foundry_camp"},
 	{"id": "foundry", "type": "site", "pos": Vector2i(21, 14), "resource": "bronze", "first": 2, "daily": 1, "guard": "foundry_camp"},
 	{"id": "foundry_camp", "type": "guard", "pos": Vector2i(21, 13), "label": "Drakes at the bell foundry",
 		"army": [{"type": "reed_drake", "count": 2}, {"type": "coal_sprite", "count": 2}], "obstacles": 4},
@@ -117,7 +121,8 @@ const OBJECTS := [
 	{"id": "scholar_harbour", "type": "scholar", "pos": Vector2i(30, 2), "skills": ["leadership", "archery"]},
 	{"id": "relic_lamp", "type": "artifact", "pos": Vector2i(27, 17), "artifact": "lamp"},
 	{"id": "gold_harbour", "type": "gold", "pos": Vector2i(30, 19), "amount": 600},
-	{"id": "page_harbour", "type": "find", "pos": Vector2i(30, 16), "gives": {"xp": 20}},
+	{"id": "page_harbour", "type": "find", "pos": Vector2i(30, 16), "gives": {"xp": 20},
+		"clue": "Log: my spare hook lies by the cottage just west of here. It still holds a little Power.", "clue_at": "relic_lamp"},
 	{"id": "lantern_breakwater", "type": "lantern", "pos": Vector2i(35, 6), "lantern": 3, "label": "The breakwater lantern",
 		"when": "ferryman", "protect": "moth_swarm",
 		"army": [{"type": "storm_spirit", "count": 3}, {"type": "coal_sprite", "count": 10}, {"type": "dusk_moth", "count": 6}, {"type": "fog_wisp", "count": 12}],
@@ -137,6 +142,13 @@ const PEOPLE := {
 	"narrator": {"name": "", "color": Color(0.9, 0.85, 0.7)},
 	"hero": {"name": "{hero}", "color": Color(0.95, 0.8, 0.45)},
 }
+
+## The clue of the find `o`, or "" when it has none or the player has
+## already done what it points at.
+static func clue(o: Dictionary, state: Dictionary) -> String:
+	if state.get("done", {}).has(o.get("clue_at", "")):
+		return ""
+	return String(o.get("clue", ""))
 
 ## Story pages. `{hero}` becomes the hero's name. A page with `choices` waits for a
 ## choice. Each choice names an effect that Game.apply_effect() carries out.

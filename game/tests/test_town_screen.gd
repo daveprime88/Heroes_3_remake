@@ -6,6 +6,7 @@ var TownScreen: Script = load("res://ui/town_screen.gd")
 var Forecast: Script = load("res://ui/town_forecast.gd")
 
 var _holder: Control
+var BookChecks: Script = load("res://tests/book_checks.gd")
 
 func _fresh(gold: int = 1500) -> void:
 	game.new_game("guardian", 5)
@@ -1189,7 +1190,7 @@ func test_a_swipe_on_a_choice_card_opens_nothing() -> void:
 
 ## Each spell the hero knows is a picture with its name and mana cost. A tap
 ## opens the spellbook at that spell. It spends nothing, and Back returns to
-## the hero page.
+## the hero page. The open book records only that the player saw the spells.
 func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	_wren_high()
 	var ts := _screen()
@@ -1199,7 +1200,9 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 	for c in row.find_children("Spell_*", "PanelContainer", true, false):
 		shown.append(String(c.name).substr(6))
 	eq(shown, game.stats()["spells"], "one card for each known spell")
-	var saved: String = game.snapshot()
+	var seen: Dictionary = game.state.duplicate(true)
+	Progression.see_spells(seen)
+	var saved := JSON.stringify(game._to_json(seen))
 	var sound := game.get_node("/root/Sound")
 	var reduced: bool = sound.reduced_motion
 	for still in [false, true]:
@@ -1217,7 +1220,7 @@ func test_spell_tiles_open_the_book_at_that_spell() -> void:
 		eq(ts.page, "hero", "the hero page stays open")
 		await game.get_tree().process_frame
 	sound.reduced_motion = reduced
-	eq(game.snapshot(), saved, "browsing changes nothing")
+	eq(game.snapshot(), saved, "browsing changes nothing but the seen spells")
 	_close()
 
 ## The spell cards are as wide as the building cards, three to a row and the
@@ -3368,6 +3371,24 @@ func test_a_spell_picture_in_a_building_opens_the_book() -> void:
 		check(ts._dialog == null, "%d: Close closes the book" % w)
 		_close()
 
+## The Steward page has no scrolling list. A building's closer look opened
+## from it still opens the book at the spell that the player tapped.
+func test_a_spell_picture_in_a_look_from_the_steward_page_opens_the_book() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("steward")
+	check(ts._scroll == null, "the Steward page has no list")
+	ts.open_building("library")
+	for i in range(2):
+		await game.get_tree().process_frame
+	await _tap_on(ts._dialog.find_child("SpellCell_haste", true, false))
+	var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+	check(book != null and book.cards["haste"].get_meta("shown", false), "the book shows Tailwind first")
+	check(ts.handle_back(), "Back closes the book")
+	eq(_look(ts), "CloserLook", "Back returns to the closer look")
+	ts._dismiss()
+	_close()
+
 ## In town, the spellbook's hint says what a tap does: the picture plays.
 ## Before the first level-up, the level-up line has no frame, so it does not
 ## look like a card to tap, and a tap on it opens nothing.
@@ -4534,4 +4555,55 @@ func test_the_forge_card_shows_the_forge_painting() -> void:
 	ts.show_page("buildings")
 	var pic: Control = ts._cards["forge"].find_child("Picture_forge", true, false)
 	check(pic != null and pic.key == "forge", "the forge card has the forge picture")
+
+## In town the spellbook covers the whole screen inside the safe area on an
+## opaque backdrop, so no building shows. Its pages use the width at 1600,
+## 1560 and 1280. Close and Android Back close it.
+func test_the_spellbook_covers_the_town_at_every_width() -> void:
+	for w in [1600, 1560, 1280]:
+		_wren_high()
+		var ts := _screen(true, false, w)
+		ts.show_page("hero")
+		_exact(ts, "Spellbook").pressed.emit()
+		await game.get_tree().process_frame
+		eq(BookChecks.problems(ts._dialog, _holder.get_global_rect()), [], "width %d" % w)
+		check(ts.handle_back(), "width %d: Back closes the book" % w)
+		check(ts._dialog == null, "width %d: the book is closed" % w)
+		eq(ts.page, "hero", "width %d: the hero page stays" % w)
+		_exact(ts, "Spellbook").pressed.emit()
+		await game.get_tree().process_frame
+		var close: Button = ts._dialog.find_child("Close", true, false)
+		close.pressed.emit()
+		check(ts._dialog == null, "width %d: Close closes the book" % w)
+		_close()
+
+## A spell that a building taught has a gold mark on its card on the Hero
+## page until the spellbook opens. The mark does not come back.
+func test_a_new_spell_card_is_marked_until_the_book_opens() -> void:
+	_fresh(3000)
+	game.state["stock"] = {"timber": 9, "stone": 9, "bronze": 9}
+	check(Town.build(game.state, "study", false), "the Lamp Study is built")
+	var ts := _screen(true, false, 1280)
+	ts.show_page("hero")
+	var row: Control = ts._scroll.find_child("Spells", true, false)
+	var marked := []
+	for c in row.find_children("Spell_*", "PanelContainer", true, false):
+		var mark: Control = c.find_child("NewMark", true, false)
+		if mark != null:
+			marked.append(String(c.name).substr(6))
+			check(c.get_global_rect().encloses(mark.get_global_rect()), "the mark sits on the card")
+	eq(marked, ["mend"], "only the new spell is marked")
+	var pic: Control = row.find_child("Spell_mend", true, false).find_child("SpellPicture", true, false)
+	pic.tapped.emit(pic.key)
+	var book: Control = ts._dialog.find_child("Spellbook", true, false)
+	eq(book.fresh, ["mend"], "the book marks Mend")
+	check(book.cards["mend"].find_child("NewMark", false, false) != null, "Mend's card in the book has the mark")
+	check(book.cards["ward"].find_child("NewMark", false, false) == null, "a known spell has no mark")
+	eq(Progression.unseen_spells(game.state), [], "the open book counts Mend as seen")
+	ts.handle_back()
+	await game.get_tree().process_frame
+	eq(row.find_children("NewMark", "", true, false), [], "the mark on the Hero page is gone")
+	ts.show_page("hero")
+	row = ts._scroll.find_child("Spells", true, false)
+	eq(row.find_children("NewMark", "", true, false), [], "the mark stays gone")
 	_close()

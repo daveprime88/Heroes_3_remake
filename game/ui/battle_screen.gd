@@ -15,6 +15,7 @@ signal done(result: Dictionary)
 const UIArt := preload("res://assets/art/art.gd")
 const FX := preload("res://ui/battle_fx.gd")
 const Spellbook := preload("res://ui/spellbook.gd")
+const NewMark := preload("res://ui/new_mark.gd")
 const Pictures := preload("res://ui/result_pictures.gd")
 const R := 50.0
 const STEP_TIME := 0.09
@@ -195,6 +196,14 @@ func _build_ui() -> void:
 	_btn_wait = UI.button("Wait", func(): _command({"t": "wait"}), 100)
 	_btn_defend = UI.button("Defend", func(): _command({"t": "defend"}), 110)
 	_btn_spell = UI.button("Spells", _open_spells, 110)
+	var new_mark := NewMark.new(24.0)
+	new_mark.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	new_mark.offset_left = -27
+	new_mark.offset_right = -3
+	new_mark.offset_top = 3
+	new_mark.offset_bottom = 27
+	_btn_spell.add_child(new_mark)
+	_show_new_spell_mark()
 	_btn_auto = UI.button("Quick combat", _quick, 160)
 	_btn_speed = UI.button("Speed ×1", _toggle_speed, 120)
 	for b in [_btn_wait, _btn_defend, _btn_spell]:
@@ -1289,15 +1298,27 @@ func _open_spells() -> void:
 	if _spell_popup:
 		_close_spells()
 		return
+	# The book covers the whole field. A chosen spell closes it, and the
+	# field shows the targets.
 	var book := Spellbook.new()
 	book.setup(battle, _pick_spell, _close_spells)
-	_spell_popup = UI.overlay(book, 0.54)
+	_spell_popup = book.cover()
 	add_child(_spell_popup)
+	_show_new_spell_mark()
 
 func _close_spells() -> void:
 	if _spell_popup:
 		_spell_popup.queue_free()
 		_spell_popup = null
+
+## The gold mark on Spells while the hero knows a spell whose card the
+## player has not yet seen in the spellbook.
+func _show_new_spell_mark() -> void:
+	var mark := _btn_spell.get_node_or_null("NewMark")
+	if mark == null:
+		return
+	var known: Array = battle.hero.get("spells", [])
+	mark.visible = Progression.unseen_spells(Game.state).any(func(sp): return sp in known)
 
 func _pick_spell(sp: String) -> void:
 	_close_spells()

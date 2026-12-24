@@ -92,6 +92,7 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 	var s := Progression.stats(state)
 	state["hero"]["mana"] = s["max_mana"]
 	state["hero"]["mp"] = s["max_mp"]
+	Progression.start_seen_spells(state)
 	_reveal_around(World.START)
 	add_journal("The harbour lanterns went dark a month ago. Blue candles stand on four houses left empty by the great flood. The newest is on the Arden steps.")
 	_fresh_slot = save_path
@@ -190,6 +191,9 @@ func load_game() -> bool:
 			continue
 		state = data
 		_state_replaced()
+		# A save from before the seen spells existed shows no new spell. A
+		# spell that the hero learns after this load does.
+		Progression.start_seen_spells(state)
 		_unsaved_slot = ""
 		_fresh_slot = ""
 		_written = ["", ""]
@@ -305,6 +309,12 @@ static func _check_state(s, in_checkpoint := false) -> String:
 	for sp in hero["learned"]:
 		if not Creatures.SPELLS.has(sp):
 			return "hero.learned"
+	if hero.has(Progression.SEEN_SPELLS):
+		if not hero[Progression.SEEN_SPELLS] is Array:
+			return "hero.seen_spells"
+		for sp in hero[Progression.SEEN_SPELLS]:
+			if not Creatures.SPELLS.has(sp):
+				return "hero.seen_spells"
 	for k in hero["skills_taught"]:
 		if not k in Progression.SKILL_KEYS or not _is_number(hero["skills_taught"][k]):
 			return "hero.skills_taught"
@@ -1270,9 +1280,13 @@ func finish_battle(b: Battle) -> Dictionary:
 		# Defeat restores the checkpoint from before the fight, then counts the loss.
 		var cp: String = state["battle"]["checkpoint"]
 		var lost_count := int(state["battles_lost"]) + 1
+		# A spell card seen in the lost battle stays seen.
+		var seen = state["hero"].get(Progression.SEEN_SPELLS)
 		state = _from_json(JSON.parse_string(cp))
 		_state_replaced()
 		state["battles_lost"] = lost_count
+		if seen is Array:
+			state["hero"][Progression.SEEN_SPELLS] = seen
 		# Older saves have no transfer preference. Leave their garrison intact.
 		result["reinforced"] = Town.call_reinforcements(state) if state["town"].get("auto_send", false) else {}
 		state["battle"] = {}

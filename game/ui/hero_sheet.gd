@@ -59,7 +59,8 @@ static func build(focus: int = -1, on_saved: Callable = Callable()) -> Control:
 	ov.set_meta("hero_sheet", true)
 	head.add_child(UI.button("Spellbook", func():
 		# Main closes its topmost child on Back. Keep the army sheet and
-		# its two scroll positions underneath the book.
+		# its two scroll positions underneath the book, which covers the
+		# whole screen.
 		var book := Spellbook.new().guide()
 		book.set_meta("closable", true)
 		ov.get_parent().add_child(book), 166))

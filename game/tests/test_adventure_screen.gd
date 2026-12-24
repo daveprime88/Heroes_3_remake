@@ -7,6 +7,7 @@ const Adventure := preload("res://ui/adventure.gd")
 const DayChange := preload("res://ui/day_change.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
 const TownScreen := preload("res://ui/town_screen.gd")
+const BookChecks := preload("res://tests/book_checks.gd")
 
 var tree: SceneTree
 var holder: Control
@@ -3306,3 +3307,79 @@ func test_sites_and_finds_are_named_and_marked() -> void:
 	eq(adv.minimap.site_marks.get("sawmill", ""), "claimed", "the minimap marks the sawmill as Saltmere's")
 	eq(adv.minimap.site_marks.get("quarry", ""), "open", "the minimap marks the quarry as still to claim")
 	check(not adv.minimap.site_marks.has("foundry"), "the minimap hides a site in the fog")
+
+## From the hero sheet the spellbook covers the whole screen on an opaque
+## backdrop, so no map shows. Its pages use the width at 1600, 1560 and
+## 1280. It takes Back before the sheet, and Close returns to the sheet.
+func test_the_spellbook_from_the_hero_sheet_covers_the_map() -> void:
+	for width in [1600, 1560, 1280]:
+		await _make("spellcaster", World.START, func(): pass, width)
+		var sheet: Control = adv.open_sheet(-1)
+		for button in sheet.find_children("*", "Button", true, false):
+			if button.text == "Spellbook":
+				button.pressed.emit()
+		await _frames(2)
+		var cover: Control = holder.get_child(-1)
+		check(cover != sheet and cover.has_meta("closable"), "width %d: Back closes the book first" % width)
+		eq(BookChecks.problems(cover, holder.get_global_rect()), [], "width %d" % width)
+		var close: Button = cover.find_child("Close", true, false)
+		close.pressed.emit()
+		await _frames(2)
+		eq(holder.get_child(-1), sheet, "width %d: Close returns to the sheet" % width)
+		sheet.queue_free()
+		await _frames(1)
+
+## The sidebar puts a gold mark before the spells while the hero knows a
+## spell that the spellbook has not shown. Opening the book removes it.
+func test_the_sidebar_marks_a_new_spell_until_the_book_opens() -> void:
+	await _make("spellcaster", World.START, func(): Town.restore(game.state["town"], "study"), 1280)
+	var mark: Control = adv._spell_mark
+	check(mark.is_visible_in_tree(), "the mark shows")
+	var line: Control = adv._spells
+	check(line.get_parent().get_global_rect().encloses(mark.get_global_rect()), "the mark sits in the spell row")
+	check(mark.get_global_rect().end.x <= line.get_global_rect().position.x, "the mark comes before the spells")
+	var sheet: Control = adv.open_sheet(-1)
+	for button in sheet.find_children("*", "Button", true, false):
+		if button.text == "Spellbook":
+			button.pressed.emit()
+	await _frames(2)
+	check(not mark.visible, "the open book removes the mark")
+	eq(Progression.unseen_spells(game.state), [], "every spell is seen")
+	for c in holder.get_children():
+		if c != adv:
+			c.queue_free()
+	await _frames(1)
+	await _make("spellcaster", World.START, func(): pass, 1280)
+	check(not adv._spell_mark.visible, "a new game has no mark")
+
+## On a morning that starts no week, the report says how many days remain
+## until the next recruits, in one line that fits every screen. A new week
+## names the week instead.
+func test_the_morning_report_counts_the_days_to_the_recruits() -> void:
+	eq(DayChange.recruits_line(2), "Recruits in 6 days", "day 2")
+	eq(DayChange.recruits_line(7), "Recruits tomorrow", "day 7")
+	eq(DayChange.recruits_line(10), "Recruits in 5 days", "day 10")
+	for width in [1600, 1560, 1280]:
+		await _make("guardian", World.START, func():
+			game.state["hero"]["mp"] = 0
+			game.state["day"] = 2, width)
+		adv.day_change_scale = 10.0
+		adv._end_day()
+		var dc: Control = adv._day_change
+		dc.set_process(false)
+		await _frames(3)
+		check(not dc._week.visible, "width %d: no new week" % width)
+		check(dc._recruits.visible and dc._recruits.text == "Recruits in 5 days", "width %d: %s" % [width, dc._recruits.text])
+		check(adv.get_global_rect().encloses(dc._recruits.get_global_rect()), "width %d: the line fits" % width)
+		check(dc._recruits.get_global_rect().position.y >= dc._title.get_global_rect().end.y, "width %d: the line is under the day" % width)
+		dc.finish()
+	await _make("guardian", World.START, func():
+		game.state["hero"]["mp"] = 0
+		game.state["day"] = 7)
+	adv.day_change_scale = 10.0
+	adv._end_day()
+	var week: Control = adv._day_change
+	week.set_process(false)
+	await _frames(2)
+	check(week._week.visible and not week._recruits.visible, "day 8 names the week only")
+	week.finish()

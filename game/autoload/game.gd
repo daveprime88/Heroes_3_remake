@@ -514,15 +514,21 @@ func out_of_moves() -> bool:
 			return false
 	return open
 
-## The station next to the hero: "town" for Saltmere, "waypoint" for a signal
-## post, or "". A station sends troops to any tile next to it.
+## How many tiles from Saltmere's own tile the town sends troops. The hero
+## starts two tiles from it, so troops hired on day 1 can join at once.
+const TOWN_REACH := 2
+
+## The station near the hero: "town" for Saltmere, "waypoint" for a signal
+## post, or "". A signal post sends troops to any tile next to it, and
+## Saltmere to any tile within TOWN_REACH.
 func station_near() -> String:
 	var here := hero_pos()
 	for o in visible_objects():
 		if o["type"] != "waypoint" and o["type"] != "town":
 			continue
 		var p: Vector2i = o["pos"]
-		if absi(p.x - here.x) <= 1 and absi(p.y - here.y) <= 1:
+		var reach := TOWN_REACH if o["type"] == "town" else 1
+		if absi(p.x - here.x) <= reach and absi(p.y - here.y) <= reach:
 			return o["type"]
 	return ""
 
@@ -1147,6 +1153,7 @@ func battle_setup(object_id: String) -> Dictionary:
 		"enemy_bonus": o.get("bonus", {"atk": 0, "def": 0}),
 		"protect": o.get("protect", ""),
 		"mark_rules": 2,
+		"quick_rules": 2,
 	}
 
 ## Saves the checkpoint before a battle. The battle itself is saved as its
@@ -1175,6 +1182,10 @@ func resume_battle() -> Battle:
 	if not setup.has("mark_rules"):
 		setup = setup.duplicate(true)
 		setup["mark_rules"] = 1
+	# The same holds for the way Quick combat moves the player's stacks.
+	if not setup.has("quick_rules"):
+		setup = setup.duplicate(true)
+		setup["quick_rules"] = 1
 	# JSON stored cells as arrays. The rules accept both forms.
 	return Battle.replay(setup, state["battle"]["commands"])
 

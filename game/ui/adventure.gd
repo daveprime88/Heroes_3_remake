@@ -52,6 +52,10 @@ var _tap_shield: Control
 ## day sets it, and its end removes it. A save without it, as from an older
 ## version, has no report waiting.
 const REPORT_KEY := "report_day"
+## The save key for the planned journey: {"goal": [x, y], "target_id": id or
+## "", "label": name}. It changes with `journey`. A save without it, as from
+## an older version, has no journey.
+const JOURNEY_KEY := "journey"
 ## The lanterns that the map showed lit when the sidebar last refreshed.
 var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
@@ -77,7 +81,12 @@ var minimap: Control
 ## The destination that survives rests: goal (tile), target_id (object id or
 ## ""), label (what the player called it) and expected (moves the remaining
 ## route cost when the journey last stopped). Empty when there is none.
-var journey: Dictionary = {}
+## The game keeps the goal, the target and the label under JOURNEY_KEY, so
+## the way is there again after Continue.
+var journey: Dictionary = {}:
+	set(v):
+		journey = v
+		_keep_journey()
 ## Seconds per step while walking. Tests set 0 to walk without waiting.
 var walk_step_time := -1.0
 ## Multiplies the length of the change of day. Tests set 0 to skip it.
@@ -165,6 +174,8 @@ var _portrait_key := ""
 ## The change of day while it shows, and the moves the Moves bar shows until
 ## morning fills it. A negative value shows the hero's moves.
 var _day_change: Control
+## True while the change of day on screen replays a report after Continue.
+var _replaying := false
 var _moves_shown := -1.0
 var _moves_fill: Tween
 ## Three lanterns and four candle memories under the army.
@@ -260,6 +271,7 @@ func _ready() -> void:
 	Game.changed.connect(_refresh)
 	_refresh()
 	Sound.music_for("map", Game.state)
+	_restore_journey()
 	_replay_morning.call_deferred()
 
 ## Smaller margins than the shared panel, so the sidebar keeps its room for
@@ -1193,9 +1205,14 @@ func _on_day_changed() -> void:
 	# A rest on a journey walks on at once, and the walk takes the troops.
 	if not _busy:
 		_morning_troops()
+	# The save keeps the report's day until the next save, so a stop before
+	# the player does anything more, as during the walk after Camp and walk
+	# on, shows the report again on Continue. A replayed report shows once.
 	if Game.state.has(REPORT_KEY):
 		Game.state.erase(REPORT_KEY)
-		Game.save()
+		if _replaying:
+			Game.save()
+	_replaying = false
 	# A double tap that skips the night must not walk with its second tap, or
 	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
@@ -1219,9 +1236,11 @@ func _shield_taps() -> void:
 	_tap_shield.add_child(timer)
 	add_child(_tap_shield)
 
-## After a stop of the app during a morning report, Continue shows that
-## report again. It waits a frame, so that a story, a level-up or a notice
-## that Continue opens over the map comes first, and then it shows nothing.
+## After a stop of the app during a morning report, or after it before the
+## next save, Continue shows that report again. It waits a frame, so that a
+## story, a level-up or a notice that Continue opens over the map comes first.
+## After a story it shows nothing. After a level-up or a notice it shows once
+## the page closes.
 func _replay_morning() -> void:
 	if Game.state.is_empty() or not is_inside_tree():
 		return
@@ -1229,10 +1248,11 @@ func _replay_morning() -> void:
 	if not (day is int or day is float) or int(day) != int(Game.state["day"]):
 		return
 	await get_tree().process_frame
+	while is_inside_tree() and _overlay_open() and _story_free():
+		await get_tree().process_frame
 	if not is_inside_tree() or Game.state.get(REPORT_KEY, 0) != day:
 		return
-	var calm: bool = String(Game.state.get("pending_story", "")) == "" and Game.state["ending"] == "" \
-		and Game.state.get("battle", {}).is_empty() and not _overlay_open()
+	var calm: bool = _story_free() and not _overlay_open()
 	var report := DayChange.last_morning(Game.state)
 	if not calm or report.is_empty() or day_changing() or day_change_scale <= 0.0:
 		Game.state.erase(REPORT_KEY)
@@ -1242,7 +1262,13 @@ func _replay_morning() -> void:
 	dc.setup(int(Game.state["day"]), report, (int(Game.state["day"]) - 1) % 7 == 0, false, Sound.reduced_motion, day_change_scale)
 	dc.finished.connect(_on_day_changed)
 	_day_change = dc
+	_replaying = true
 	add_child(dc)
+
+## True while no story, ending or battle waits, so a morning report may show.
+func _story_free() -> bool:
+	return not Game.state.is_empty() and String(Game.state.get("pending_story", "")) == "" \
+		and Game.state["ending"] == "" and Game.state.get("battle", {}).is_empty()
 
 ## With Auto-send on, the troops that came overnight to the station beside
 ## the camp join at dawn, after the morning report, as on a walk past it: by
@@ -1281,6 +1307,57 @@ func _what_at(cell: Vector2i) -> String:
 func _relabel() -> void:
 	if journey.get("target_id", "") == "" and journey.get("label", "") == "the fog" and Game.is_explored(journey["goal"]):
 		journey["label"] = _what_at(journey["goal"])
+		_keep_journey()
+
+## Copies the journey's goal, target and label into the game, so the next
+## save holds them.
+func _keep_journey() -> void:
+	if Game.state.is_empty():
+		return
+	if journey.is_empty():
+		Game.state.erase(JOURNEY_KEY)
+		return
+	var goal: Vector2i = journey["goal"]
+	Game.state[JOURNEY_KEY] = {"goal": [goal.x, goal.y], "target_id": String(journey.get("target_id", "")),
+		"label": String(journey.get("label", ""))}
+
+## Takes up the journey that the save holds, as after Continue: the map shows
+## its way again, and the sidebar offers Walk on. A journey whose goal the
+## hero has reached, whose target has gone or that no way leads to any more
+## is dropped. So is a key that this version cannot read.
+func _restore_journey() -> void:
+	if Game.state.is_empty() or not Game.state.has(JOURNEY_KEY):
+		return
+	var saved = Game.state[JOURNEY_KEY]
+	Game.state.erase(JOURNEY_KEY)
+	if Game.state["ending"] != "" or not saved is Dictionary:
+		return
+	var g = saved.get("goal")
+	if not g is Array or g.size() != 2 or not (g[0] is int or g[0] is float) or not (g[1] is int or g[1] is float):
+		return
+	var goal := Vector2i(int(g[0]), int(g[1]))
+	if goal.x < 0 or goal.y < 0 or goal.x >= World.WIDTH or goal.y >= World.HEIGHT:
+		return
+	var tid = saved.get("target_id", "")
+	if not tid is String or (tid != "" and World.object_by_id(tid).is_empty()):
+		return
+	var label = saved.get("label", "")
+	if not label is String or label == "":
+		label = _what_at(goal)
+	var planned := {"goal": goal, "target_id": tid, "label": label, "expected": 1 << 30}
+	var r := Journey.reassess(Game, planned)
+	if r["verdict"] != "go":
+		return
+	planned["route"] = r["found"]
+	planned["expected"] = Journey.total(r["found"])
+	journey = planned
+	_show_route(r["found"])
+	# The words name the button that the sidebar shows.
+	if _can_walk_today():
+		_info.text = "Walk on to %s when you are ready." % label
+	else:
+		_info.text = "Tap Camp and walk on to rest here and go on to %s." % label
+	_refresh()
 
 ## The rest of the journey's way, as {path, costs}, without a new search.
 ## A journey without a stored route, such as one set by a test, searches once.
@@ -1399,6 +1476,8 @@ func cancel_journey() -> void:
 	_disarm_end_day()
 	var label: String = journey.get("label", "")
 	journey = {}
+	# The save holds the journey, so a stop after the cancel must not bring it back.
+	Game.save()
 	_detour = false
 	map.clear_preview()
 	_info.text = ("The journey to %s is cancelled. %s" % [label, HINT]) if label != "" else HINT
@@ -2000,8 +2079,24 @@ func _draw_tracker() -> void:
 	for o in World.OBJECTS:
 		if o["type"] != "candle":
 			continue
-		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, Game.flag("memory_" + o["id"]))
+		_draw_candle_icon(Vector2(split + cw * (seen + 0.5), y), h, candle_burns(o["id"]))
 		seen += 1
+
+## True if the sidebar shows candle `id` burning gold: the player saw its
+## memory, or the map shows every candle gold for the lit coast. The
+## homecoming holds the map's candles unlit until its page turns them gold.
+func candle_burns(id: String) -> bool:
+	return Game.flag("memory_" + id) or map.homecoming_gold() >= 0.5
+
+## The map held its candles unlit for the homecoming, or began to turn them
+## gold. The sidebar row follows once the map's candles are half way gold.
+func follow_candles() -> void:
+	_tracker.queue_redraw()
+	var tw := create_tween()
+	tw.tween_interval(map.CANDLES_TURN * 0.5 + 0.05)
+	tw.tween_callback(_tracker.queue_redraw)
+	tw.tween_interval(map.CANDLES_TURN * 0.5)
+	tw.tween_callback(_tracker.queue_redraw)
 
 ## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows
 ## gold. A dark one keeps a pale frame, so it still reads as a lantern.

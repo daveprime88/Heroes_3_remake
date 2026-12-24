@@ -44,9 +44,10 @@ func test_both_heroes_can_finish_under_manual_town_control() -> void:
 				eq(game.state["town"][task], false, task + " stayed off")
 
 ## On this route the starting army can lose at the breakwater. The player
-## can accept help there without turning on any of the steward's jobs.
+## can accept help there without turning on any of the steward's jobs. Seed
+## 16 is one of the few seeds in which Quick combat still loses there.
 func test_a_manual_player_can_finish_with_help_only_after_defeat() -> void:
-	var p = _play("guardian", "bram", "defeat_help", 8)
+	var p = _play("guardian", "bram", "defeat_help", 16)
 	eq(game.state["ending"], "beacon", "the boats return")
 	check(p.troops_called > 0, "the player used the help offer")
 	for task in ["auto_send", "auto_build", "auto_recruit"]:

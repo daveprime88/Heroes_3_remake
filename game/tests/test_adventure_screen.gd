@@ -339,7 +339,8 @@ func _card_tiles() -> Dictionary:
 ## green "+8", the hint line names them, and the walk goes on to its goal
 ## without opening the town.
 func test_auto_send_collects_troops_while_passing_a_post() -> void:
-	await _make("guardian", World.START, func():
+	# One tile east of the start, which counts as at Saltmere.
+	await _make("guardian", World.START + Vector2i(1, 0), func():
 		game.state["town"]["auto_send"] = true
 		game.state["town"]["garrison"] = {"quay_guard": 8})
 	var guards := _count("quay_guard")
@@ -398,7 +399,8 @@ func test_passing_a_post_keeps_the_garrison_share() -> void:
 ## A walk aimed at the post itself collects on the way in and makes no second,
 ## empty call on arrival.
 func test_walking_to_the_post_calls_once() -> void:
-	await _make("guardian", World.START, func():
+	# One tile east of the start, which counts as at Saltmere.
+	await _make("guardian", World.START + Vector2i(1, 0), func():
 		game.state["town"]["auto_send"] = true
 		game.state["town"]["garrison"] = {"quay_guard": 8})
 	var guards := _count("quay_guard")
@@ -521,7 +523,8 @@ func test_a_walk_that_starts_beside_a_post_takes_the_troops() -> void:
 ## 1280 wide and hide the news, so the line drops the names, which the card
 ## and the army strip show as pictures.
 func test_troops_joined_on_the_road_leave_room_for_the_news() -> void:
-	await _make("guardian", World.START, func():
+	# One tile east of the start, which counts as at Saltmere.
+	await _make("guardian", World.START + Vector2i(1, 0), func():
 		game.state["town"]["auto_send"] = true
 		game.state["town"]["keep"] = "half"
 		game.state["hero"]["mp"] = 10, 1280)
@@ -534,7 +537,7 @@ func test_troops_joined_on_the_road_leave_room_for_the_news() -> void:
 		"a short troop line, then the news: " + adv._info.text)
 	check(adv._info.get_line_count() <= adv._info.max_lines_visible, "the news stays in view: %d lines" % adv._info.get_line_count())
 	# A full army names why a new kind waits.
-	await _make("guardian", World.START, func():
+	await _make("guardian", World.START + Vector2i(1, 0), func():
 		game.state["town"]["auto_send"] = true
 		game.state["army"] = []
 		for t in ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]:
@@ -2148,7 +2151,9 @@ func test_town_dot_shows_when_the_town_can_spend() -> void:
 ## A gold ring shows while every such purchase would spend part of the
 ## reserve. Nothing shows while the treasury pays for none.
 func test_town_dot_is_a_ring_when_every_purchase_uses_the_reserve() -> void:
-	await _make("guardian", World.START)
+	# One tile east of the start, which counts as at Saltmere, where the
+	# town hint has no use.
+	await _make("guardian", World.START + Vector2i(1, 0))
 	var town: Dictionary = game.state["town"]
 	var cheapest := 1 << 30
 	for k in Town.BUILDINGS:
@@ -2858,3 +2863,44 @@ func test_goal_after_a_night_shows_the_way_before_it_walks() -> void:
 	adv.look_at_goal()
 	await _frames(1)
 	eq(walks_log.size(), 1, "the second Goal tap walks")
+
+# --- The first troop send (playtest F10) ----------------------------------------
+
+## The hero starts two tiles from Saltmere. That counts as at the town, so
+## troops hired on day 1 with Auto-send off can join at once: the sidebar
+## offers the call, and the call moves them. Three tiles away it does not.
+func test_troops_hired_on_day_one_can_join_at_the_start() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["garrison"] = {"quay_guard": 8})
+	eq(game.station_near(), "town", "the start counts as at Saltmere")
+	eq(adv.nearby_station(), "town", "the town panel opens as at Saltmere")
+	check(adv._action.visible and adv._action_btn.get_meta("kind", "") == "call", "the sidebar offers the call")
+	check(adv._action_text.text.begins_with("New troops at Saltmere"), "the call names Saltmere: " + adv._action_text.text)
+	var before := _count("quay_guard")
+	adv._on_action()
+	await _frames(1)
+	eq(_count("quay_guard") - before, 8, "the eight guards joined")
+	game.state["hero"]["pos"] = [5, 10]
+	eq(game.station_near(), "", "three tiles from Saltmere is not at the town")
+	game.state["hero"]["pos"] = [4, 12]
+	eq(game.station_near(), "town", "two tiles off the road still counts")
+
+# --- Small points after the 0.5.0 playtest --------------------------------------
+
+## At the ending every candle in the sidebar burns gold, as on the map, also
+## a candle whose memory the player never saw. Before the ending an unseen
+## candle stands unlit.
+func test_every_sidebar_candle_burns_at_the_ending() -> void:
+	await _make("guardian", World.START)
+	var ids := []
+	for o in World.OBJECTS:
+		if o["type"] == "candle":
+			ids.append(o["id"])
+	check(ids.size() > 1, "the map has candles")
+	game.set_flag("memory_" + ids[0])
+	check(adv.candle_burns(ids[0]), "a seen candle burns")
+	check(not adv.candle_burns(ids[1]), "an unseen candle stands unlit before the ending")
+	game.state["ending"] = "beacon"
+	for id in ids:
+		check(adv.candle_burns(id), id + " burns at the ending")
+	game.state["ending"] = ""

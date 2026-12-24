@@ -1428,3 +1428,48 @@ func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	game.save_path = was
 	game.new_game("guardian", 5)
+
+# --- The mill's battlefield and crowded count plates -----------------------
+
+## The mill road and the mill lantern have their own field: not the glade's
+## painting, with the mill on the far bank and a well among the obstacles.
+func test_the_mill_battles_have_their_own_field() -> void:
+	var expect := {"glade_wisps": "glade", "mill_drakes": "mill", "lantern_mill": "mill",
+		"bridge_sentries": "meadow", "moth_guard": "meadow", "lantern_market": "market",
+		"lantern_breakwater": "shore"}
+	for id in expect:
+		var bs: Control = BattleScreen.new()
+		bs.setup(Battle.new(), id)
+		eq(bs.terrain, expect[id], id + " terrain")
+		bs.free()
+	check(BattleScreen.OBSTACLE_ART.has("mill"), "the mill has its own obstacles")
+	check("well" in BattleScreen.OBSTACLE_ART["mill"], "a well stands on the mill road")
+	check(BattleScreen.OBSTACLE_ART["mill"] != BattleScreen.OBSTACLE_ART["glade"], "not the glade's obstacles")
+	check(load("res://assets/art/art.gd").scenery("mill") != null, "the mill picture is there to paint on the far bank")
+
+## Two stacks that stand face to face in one row keep their count plates
+## apart. A stack alone, or with stacks on both sides, keeps its plate at its
+## front corner.
+func test_count_plates_of_stacks_face_to_face_do_not_touch() -> void:
+	var bs := _screen(_data([{"type": "quay_guard", "count": 12}, {"type": "briar_scout", "count": 6}],
+		[{"type": "fog_wisp", "count": 20}, {"type": "fog_wisp", "count": 3}]))
+	# Placed after the first turns, as the field shows them while the player decides.
+	var cells := [Vector2i(5, 3), Vector2i(1, 5), Vector2i(6, 3), Vector2i(9, 1)]
+	for i in cells.size():
+		bs.battle.stacks[i]["pos"] = cells[i]
+		bs.battle.stacks[i]["count"] = bs.battle.stacks[i]["start_count"]
+	bs._sync_all()
+	var guard: Dictionary = bs.battle.stacks[0]
+	var wisp: Dictionary = bs.battle.stacks[2]
+	var a: Rect2 = bs._plate_rect(bs.disp[0]["pos"], bs._plate_side(guard))
+	var b: Rect2 = bs._plate_rect(bs.disp[2]["pos"], bs._plate_side(wisp))
+	# At their front corners the two plates would stand a few pixels apart, and
+	# a long count or a ward shield would join them. Apart, a hex lies between.
+	var gap := maxf(b.position.x - a.end.x, a.position.x - b.end.x)
+	check(gap >= bs.R, "the plates stand a hex apart: %.0f px" % gap)
+	eq(bs._plate_side(bs.battle.stacks[1]), bs._rest_face(bs.battle.stacks[1]), "a lone stack keeps its plate at the front")
+	# With a stack on both sides, the guard's plate stays at the front.
+	bs.battle.stacks[3]["pos"] = Vector2i(4, 3)
+	bs._sync_all()
+	eq(bs._plate_side(guard), bs._rest_face(guard), "a stack between two others keeps its plate at the front")
+	_close(bs)

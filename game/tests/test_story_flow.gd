@@ -2187,3 +2187,273 @@ func test_the_recap_shows_a_gold_candle() -> void:
 	check(not "candle" in kinds, "the recap has no blue candle")
 	recap.free()
 	_kill()
+
+# --- The morning report after a stop (playtest F08) ---------------------------
+
+## Opens the map of the saved game on a new main screen, as after Begin.
+func _open_map() -> Control:
+	main = Main.new()
+	main.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(main)
+	main.show_adventure()
+	await _frames(3)
+	return main.adventure
+
+## A stop soon after the morning report, before the player does anything
+## more, still shows the report on Continue. Both nights here bring only
+## gold, whose report is the shortest. After a Camp and walk on night the
+## walk starts as the report ends, and saves only when it stops. The
+## replayed report shows once: after it, Continue shows none.
+func test_a_stop_just_after_the_morning_report_shows_it_again_once() -> void:
+	for kind in ["end day", "camp and walk on"]:
+		_new_save("guardian", 5)
+		game.set_flag("moth")
+		game.state["hero"]["mp"] = 0
+		game.save()
+		var adv := await _open_map()
+		if kind == "camp and walk on":
+			var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(9, 3), true)
+			await adv._walk(found["path"], found["costs"], {})
+			check(not adv.journey.is_empty(), "%s: a journey waits for the night" % kind)
+			adv.walk_on()
+		else:
+			adv._end_day()
+		await _frames(2)
+		check(adv.day_changing(), "%s: the report shows" % kind)
+		if not adv.day_changing():
+			_kill()
+			continue
+		eq(adv._day_change.entries.size(), 1, "%s: the night brought only gold: %s" % [kind, adv._day_change.entries])
+		adv._day_change.finish()
+		await _frames(1)
+		if kind == "camp and walk on":
+			check(adv.map.walking, "the walk is under way")
+		check(not game.state.has("report_day"), "%s: the game forgets the report" % kind)
+		eq(_saved().get("report_day", 0), 2, "%s: the save keeps the report's day" % kind)
+		# The app stops here.
+		await _continue_game()
+		await _frames(3)
+		var again: Control = main.adventure
+		check(again.day_changing(), "%s: Continue shows the report again" % kind)
+		if again.day_changing():
+			eq(again._day_change.day, 2, "%s: the report of day 2" % kind)
+			again._day_change.finish()
+			await _frames(1)
+		eq(_saved().get("report_day", 0), 0, "%s: once replayed, the save forgets it" % kind)
+		await _continue_game()
+		await _frames(3)
+		check(not main.adventure.day_changing(), "%s: a second Continue shows no report" % kind)
+		_kill()
+
+## A level-up that Continue shows over the map comes first. The morning report
+## waits under it and shows once the level-up is chosen.
+func test_a_saved_level_up_comes_before_the_replayed_report() -> void:
+	_new_save("guardian", 6)
+	game.state["day"] = 3
+	game.state["town"]["last_day"] = 3
+	game.state["town"]["news"] = ["Day 3: +500 gold.", "Hester hired 4 Quay Guards for the garrison."]
+	game.state["report_day"] = 3
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	check(_levelup_open(), "the level-up shows")
+	check(not main.adventure.day_changing(), "the report waits under the level-up")
+	eq(game.state.get("report_day", 0), 3, "the report is still due")
+	var choose := _control("Choose")
+	if choose == null:
+		check(false, "a Choose button")
+		_kill()
+		return
+	choose.pressed.emit()
+	await _frames(3)
+	check(not _levelup_open(), "the level-up is chosen")
+	check(main.adventure.day_changing(), "the report shows after the level-up")
+	if main.adventure.day_changing():
+		eq(main.adventure._day_change.day, 3, "the report of day 3")
+		main.adventure._day_change.finish()
+		await _frames(1)
+	eq(_saved().get("report_day", 0), 0, "the save forgets the report")
+	_kill()
+
+# --- A planned journey after Continue -------------------------------------------
+
+## A journey that stopped for the night is in the save. Continue shows its way
+## on the map again and offers Camp and walk on, and Walk on goes on to the
+## same goal. When the journey ends, the save forgets it. A save without the
+## key, or with a key that this version cannot read, has no journey.
+func test_a_planned_journey_is_there_after_continue() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var goal := Vector2i(9, 3)
+	var found: Dictionary = game.find_path(game.hero_pos(), goal, true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	check(not adv.journey.is_empty(), "the walk stopped short with a journey")
+	var stood: Vector2i = game.hero_pos()
+	eq(_saved().get("journey", {}).get("goal", []), [goal.x, goal.y], "the save holds the goal")
+	var label: String = adv.journey["label"]
+	# The app stops here.
+	await _continue_game()
+	await _frames(2)
+	var again: Control = main.adventure
+	eq(game.hero_pos(), stood, "the hero stands where the walk stopped")
+	eq(again.journey.get("goal", Vector2i(-1, -1)), goal, "the journey's goal is back")
+	eq(again.journey.get("label", ""), label, "the journey's name is back")
+	eq(again.map.preview_goal, goal, "the map shows the way again")
+	check(not again.map.preview.get("path", []).is_empty(), "the way has steps")
+	check(again._action.visible, "the sidebar offers the journey")
+	eq(again._action_btn.text, "Camp and walk on", "the journey action")
+	again.walk_step_time = 0.0
+	again.day_change_scale = 0.0
+	await again.walk_on()
+	await _frames(2)
+	eq(game.hero_pos(), goal, "Walk on reached the goal")
+	check(again.journey.is_empty(), "the journey ended")
+	check(not _saved().has("journey"), "the save forgets the journey")
+	_kill()
+	for bad in [{"goal": "far"}, {"goal": [99, 2]}, {"goal": [9, 3], "target_id": "no_such_place"}, "x"]:
+		_new_save("guardian", 8)
+		game.state["journey"] = bad
+		game.save()
+		await _continue_game()
+		await _frames(2)
+		check(main.adventure.journey.is_empty(), "%s: no journey" % [bad])
+		check(not game.state.has("journey"), "%s: the game drops the key" % [bad])
+		_kill()
+
+## A level-up saved at the ending is named in words beside View hero, not
+## only by the gold dot. The words fit beside the button at every phone width
+## and go once no level-up waits.
+func test_a_level_up_at_the_ending_is_named_beside_view_hero() -> void:
+	_new_save("guardian", 57)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	await _finish(_dialogue())
+	for width in [1600, 1560, 1280]:
+		main.size = Vector2(width, 720)
+		await _frames(2)
+		var note: Label = main.screen.find_child("LevelUpWaits", true, false)
+		var hero := _control("View hero")
+		check(note != null and note.is_visible_in_tree(), "%d: the words show" % width)
+		check(hero != null and hero.size.y >= 56, "%d: View hero is a full touch target" % width)
+		if note == null or hero == null:
+			break
+		eq(note.text, "Level-up waiting", "%d: the words" % width)
+		var n := note.get_global_rect()
+		var h := hero.get_global_rect()
+		check(n.end.x <= h.position.x and absf(n.get_center().y - h.get_center().y) < 2.0,
+			"%d: the words stand beside the button" % width)
+		check(Rect2(Vector2.ZERO, main.size).encloses(h) and n.position.x >= 0, "%d: both on the screen" % width)
+	check(main.screen.find_child("SavedDot", true, false) != null, "the gold dot stays")
+	game.state["hero"]["xp"] = 0
+	main.show_ending()
+	await _frames(2)
+	check(main.screen.find_child("LevelUpWaits", true, false) == null, "no words when no level-up waits")
+	check(_control("View hero") != null, "View hero is still there")
+	_kill()
+
+## The sidebar's candle row follows the map during the homecoming. While the
+## map holds the candles blue, a candle whose memory the player never saw
+## stays unlit in the row too. The page that turns the map's candles gold
+## turns the row gold, and the row is drawn again once the map's candles are
+## half way gold.
+func test_the_sidebar_candles_wait_for_the_homecoming_page() -> void:
+	_new_save("guardian", 72)
+	for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 3
+	game.state["companion"] = "bram"
+	game.state["ending"] = "beacon"
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null, "the homecoming plays")
+	if d == null:
+		_kill()
+		return
+	var adv: Control = main.adventure
+	var mv: Control = adv.map
+	var unseen := ""
+	for o in World.OBJECTS:
+		if o["type"] == "candle" and o["id"] != "candle_pell":
+			unseen = o["id"]
+	check(adv.candle_burns("candle_pell"), "a seen candle burns on the first page")
+	check(not adv.candle_burns(unseen), "an unseen candle waits on the first page, as on the map")
+	var drawn: Array = []
+	adv._tracker.draw.connect(func(): drawn.append(mv.homecoming_gold()))
+	var at := -1
+	for i in d.pages.size():
+		if d.pages[i].get("gold_candles", false):
+			at = i
+	var before: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	d.index = at
+	d._show()
+	await _wait(mv.CANDLES_TURN + 0.2)
+	check(adv.candle_burns(unseen), "the gold page turns the unseen candle gold")
+	check(drawn.any(func(g): return g >= 0.5), "the row is drawn once the map's candles are gold: %s" % [drawn])
+	Sound.reduced_motion = before
+	_kill()
+
+## A journey that the player cancels with ✕ stays cancelled after a stop and
+## Continue.
+func test_a_cancelled_journey_stays_cancelled_after_continue() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(12, 2), true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	check(not adv.journey.is_empty(), "the walk stopped short with a journey")
+	adv.cancel_journey()
+	await _frames(1)
+	check(not _saved().has("journey"), "the save forgets the cancelled journey")
+	# The app stops here.
+	await _continue_game()
+	await _frames(2)
+	check(main.adventure.journey.is_empty(), "no journey after Continue")
+	check(main.adventure.map.preview.is_empty(), "the map shows no way")
+	_kill()
+
+## After Continue, the hint line of a journey that comes back names the
+## button that the sidebar shows: Camp and walk on for a hero out of moves,
+## Walk on for a hero who can still step toward the goal.
+func test_a_journey_after_continue_names_the_button_it_shows() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(12, 2), true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	# The app stops here, with the hero out of moves for today.
+	await _continue_game()
+	await _frames(2)
+	var again: Control = main.adventure
+	check(not again.journey.is_empty(), "the journey is back")
+	eq(again._action_btn.text, "Camp and walk on", "the button")
+	check(again._info.text.begins_with("Tap Camp and walk on"), "the hint names the button: " + again._info.text)
+	# The same journey on a new day, with the moves full again.
+	game.state["hero"]["mp"] = int(game.stats()["max_mp"])
+	game.save()
+	await _continue_game()
+	await _frames(2)
+	again = main.adventure
+	eq(again._action_btn.text, "Walk on", "the button on a new day")
+	check(again._info.text.begins_with("Walk on to"), "the hint names the button: " + again._info.text)
+	_kill()

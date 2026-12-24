@@ -651,10 +651,12 @@ func _hold_taps_under(box: Rect2) -> void:
 	map.add_child(cover)
 	get_tree().create_timer(AFTER_SCENE_BOX_MS / 1000.0).timeout.connect(cover.queue_free)
 
-## A page that says the candles turn gold turns them gold on the map.
+## A page that says the candles turn gold turns them gold on the map and in
+## the sidebar.
 func _on_page_shown(page: Dictionary) -> void:
 	if page.get("gold_candles", false) and adventure != null and is_instance_valid(adventure):
 		adventure.map.turn_candles_gold()
+		adventure.follow_candles()
 
 func _check_level() -> void:
 	if Game.state.is_empty():
@@ -971,6 +973,7 @@ func _frame_homecoming() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
 		adventure.map.hold_candles_blue()
+		adventure.follow_candles()
 	# The gold candle is recoloured pixel by pixel on its first use. Doing it
 	# here keeps that pause out of the page on which the candles turn.
 	GoldCandle.texture()
@@ -1006,7 +1009,7 @@ func show_ending() -> void:
 	col.add_child(stats)
 	col.add_child(EndingRecap.build(Game.state))
 	# A level-up that the last battle saved waits inside the hero sheet. A gold
-	# dot on View hero says that one is there.
+	# dot on View hero and the words beside it say that one is there.
 	var hero := UI.button("View hero", _ending_hero)
 	if Progression.pending_levels(Game.state) > 0:
 		var dot := Control.new()
@@ -1023,7 +1026,16 @@ func show_ending() -> void:
 			dot.draw_circle(c, 6.0, UI.GOLD, true, -1.0, true)
 			dot.draw_circle(c + Vector2(-1.8, -1.8), 2.0, Color(1, 0.96, 0.8), true, -1.0, true))
 		hero.add_child(dot)
-	col.add_child(hero)
+		var row := UI.hbox(14)
+		var note := UI.label("Level-up waiting", 20, UI.GOLD)
+		note.name = "LevelUpWaits"
+		note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(note)
+		hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(hero)
+		col.add_child(row)
+	else:
+		col.add_child(hero)
 	col.add_child(UI.large_button("Back to the title", show_title, true))
 	_set_screen(root)
 	Sound.music(Game.state["ending"])

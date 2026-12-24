@@ -41,15 +41,20 @@ var setup_data := {}
 ## Whether a counter-strike leaves Glimmer's mark in place. Under
 ## `mark_rules` 1, which earlier builds used, a counter-strike spends the mark.
 var counter_keeps_mark := true
+## How Quick combat moves the player's melee stacks. Under `quick_rules` 1,
+## which earlier builds used, a stack with no enemy in reach walks as far
+## toward the enemy as it can, even into the reach of every enemy at once.
+var quick_rules := 2
 
 # --- Setup ---------------------------------------------------------------
 
 ## `data` keys: player (Array of {type, count}), enemy (same), hero (Dictionary),
 ## seed (int), obstacles (int count), enemy_bonus ({atk, def}), protect (type key),
-## mark_rules (int, 2 if absent).
+## mark_rules (int, 2 if absent), quick_rules (int, 2 if absent).
 func setup(data: Dictionary) -> void:
 	setup_data = data.duplicate(true)
 	counter_keeps_mark = int(data.get("mark_rules", 2)) >= 2
+	quick_rules = int(data.get("quick_rules", 2))
 	rng.seed = int(data.get("seed", 1))
 	hero = data.get("hero", {}).duplicate(true)
 	for k in ["attack", "defense", "power", "mana", "luck", "morale", "archery"]:
@@ -710,13 +715,16 @@ func _ai_turn(s: Dictionary) -> void:
 		return
 	# Nobody in reach: close the distance, or hold if already as close as possible.
 	var goal_cell: Vector2i = s["pos"]
-	var goal_d := 999
-	for c in r:
-		for f in foes:
-			var d := Hex.distance(c, f["pos"])
-			if d < goal_d or (d == goal_d and c == s["pos"]):
-				goal_d = d
-				goal_cell = c
+	if s["side"] == "player" and auto_player and quick_rules >= 2:
+		goal_cell = _quick_approach(s, r, foes)
+	else:
+		var goal_d := 999
+		for c in r:
+			for f in foes:
+				var d := Hex.distance(c, f["pos"])
+				if d < goal_d or (d == goal_d and c == s["pos"]):
+					goal_d = d
+					goal_cell = c
 	if goal_cell == s["pos"]:
 		s["defending"] = true
 		_log("%s %s ground." % [_who(s), _agree(s["count"], "holds its", "hold their")])
@@ -724,6 +732,56 @@ func _ai_turn(s: Dictionary) -> void:
 	else:
 		_do_move(s, goal_cell)
 	_end_turn(s, true)
+
+## The rounds in which Quick combat keeps a player's melee stack out of
+## the enemy's reach while it closes in. Later it walks straight on, so no
+## battle can stall.
+const QUICK_WARY_ROUNDS := 3
+
+## Where a player's melee stack in Quick combat goes when no enemy is in
+## reach. In the first QUICK_WARY_ROUNDS it goes as close to the enemy as it
+## can without standing where an enemy melee stack could strike it next turn,
+## so a fast stack waits for the enemy to come and does not meet every enemy
+## alone. If no such cell is closer, it goes as close as it can. Closeness
+## counts the steps around obstacles and other stacks, so a stack that a
+## wall separates from the enemy walks round it and does not hold forever.
+func _quick_approach(s: Dictionary, r: Dictionary, foes: Array) -> Vector2i:
+	var struck := {}
+	if round_no <= QUICK_WARY_ROUNDS:
+		for f in foes:
+			if can_shoot(f):
+				continue
+			var fr := reach(f)
+			fr[f["pos"]] = 0
+			for c in fr:
+				for n in Hex.neighbors(c):
+					struck[n] = true
+	# Steps from each enemy to every cell, round what blocks this stack.
+	var walks: Array = []
+	var blocked := blocked_for(s)
+	for f in foes:
+		walks.append(Hex.reachable(f["pos"], 99, blocked, false))
+	var best: Vector2i = s["pos"]
+	var best_key := _approach_key(s, best, foes, walks, struck)
+	for c in r:
+		var key := _approach_key(s, c, foes, walks, struck)
+		if key.x < best_key.x or (key.x == best_key.x and key.y < best_key.y):
+			best_key = key
+			best = c
+	return best
+
+## (1 if an enemy could strike `c` next turn, else 0; steps to the nearest
+## enemy). A flyer counts straight steps. A cell that no walk reaches counts
+## its straight steps plus 100.
+func _approach_key(s: Dictionary, c: Vector2i, foes: Array, walks: Array, struck: Dictionary) -> Vector2i:
+	var d := 9999
+	for i in foes.size():
+		var straight := Hex.distance(c, foes[i]["pos"])
+		if is_flyer(s):
+			d = mini(d, straight)
+		else:
+			d = mini(d, int(walks[i].get(c, 100 + straight)))
+	return Vector2i(1 if struck.has(c) else 0, d)
 
 ## Quick combat casts once a round. A Guardian starts with support spells
 ## only, so it can shield allies or mark a target when direct damage is unavailable.

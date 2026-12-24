@@ -44,6 +44,7 @@ const LOOK := {
 const OBSTACLE_ART := {
 	"glade": ["pines", "oak", "pines", "shrine"],
 	"meadow": ["oak", "pines", "oak", "shrine"],
+	"mill": ["pines", "oak", "well", "oak"],
 	"market": ["scholar", "well", "waypoint", "well"],
 	"shore": ["cliffs", "boat", "cliffs", "shrine"],
 }
@@ -125,7 +126,9 @@ func setup(b: Battle, obj_id: String) -> void:
 	object_id = obj_id
 	if obj_id in ["lantern_breakwater", "harbour_storm"]:
 		terrain = "shore"
-	elif obj_id in ["lantern_mill", "mill_drakes", "bridge_sentries", "moth_guard"]:
+	elif obj_id in ["lantern_mill", "mill_drakes"]:
+		terrain = "mill"
+	elif obj_id in ["bridge_sentries", "moth_guard"]:
 		terrain = "meadow"
 	elif obj_id == "lantern_market":
 		terrain = "market"
@@ -135,7 +138,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_fast = Sound.fast_battles
 	_build_ui()
-	fx.setup_ambient(terrain)
+	# The mill road is grass like the meadow, so it has the meadow's drifting life.
+	fx.setup_ambient("meadow" if terrain == "mill" else terrain)
 	for s in battle.stacks:
 		disp[s["id"]] = {"pos": _px(s["pos"]), "count": s["start_count"], "alpha": 1.0, "flash": 0.0, "white": 0.0,
 			"off": Vector2.ZERO, "lift": 0.0, "face": _rest_face(s), "squash": 0.0, "rot": 0.0, "sink": 0.0, "bump": 0.0,
@@ -1558,7 +1562,10 @@ func _draw() -> void:
 ## The painted battlefield, scaled to cover the screen, with a gentle vignette.
 func _draw_backdrop() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.08, 0.1))
-	draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
+	if terrain == "mill":
+		_draw_mill_backdrop()
+	else:
+		draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
 	if terrain == "glade":
 		# The glade shares the meadow painting, cooled towards evening.
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.12, 0.2, 0.2))
@@ -1569,6 +1576,29 @@ func _draw_backdrop() -> void:
 		PackedColorArray([dark, clear, clear, dark]))
 	draw_polygon(PackedVector2Array([Vector2(size.x - edge, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(size.x - edge, size.y)]),
 		PackedColorArray([clear, dark, dark, clear]))
+
+## Where the mill stands on the mirrored meadow painting: the middle of its
+## base and its height, in backdrop pixels.
+const MILL_FOOT := Vector2(700, 96)
+const MILL_HEIGHT := 84.0
+
+## The mill road shares the meadow painting, mirrored so the old oak stands
+## on the enemy's side, with the mill from the map on the far bank and the
+## gold of late afternoon over it.
+func _draw_mill_backdrop() -> void:
+	var bg := _bg_rect()
+	draw_set_transform(Vector2(size.x, 0), 0.0, Vector2(-1, 1))
+	draw_texture_rect(UIArt.battlefield(terrain), bg, false)
+	draw_set_transform(Vector2.ZERO)
+	var mill: Texture2D = UIArt.scenery("mill")
+	if mill:
+		var k := bg.size.x / 1254.0
+		var h := MILL_HEIGHT * k
+		var w := h * mill.get_width() / mill.get_height()
+		var foot := bg.position + MILL_FOOT * k
+		# Distance pales the mill towards the colour of the far hills.
+		draw_texture_rect(mill, Rect2(foot - Vector2(w / 2.0, h), Vector2(w, h)), false, Color(0.86, 0.84, 0.8))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.36, 0.08, 0.16))
 
 ## Dark bands behind the top and bottom bars, so text stays readable over art.
 func _draw_hud_backing() -> void:

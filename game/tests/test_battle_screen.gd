@@ -1428,3 +1428,21 @@ func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	game.save_path = was
 	game.new_game("guardian", 5)
+
+# --- The mill's battlefield and crowded count plates -----------------------
+
+## The mill road and the mill lantern have their own field: not the glade's
+## painting, with the mill on the far bank and a well among the obstacles.
+func test_the_mill_battles_have_their_own_field() -> void:
+	var expect := {"glade_wisps": "glade", "mill_drakes": "mill", "lantern_mill": "mill",
+		"bridge_sentries": "meadow", "moth_guard": "meadow", "lantern_market": "market",
+		"lantern_breakwater": "shore"}
+	for id in expect:
+		var bs: Control = BattleScreen.new()
+		bs.setup(Battle.new(), id)
+		eq(bs.terrain, expect[id], id + " terrain")
+		bs.free()
+	check(BattleScreen.OBSTACLE_ART.has("mill"), "the mill has its own obstacles")
+	check("well" in BattleScreen.OBSTACLE_ART["mill"], "a well stands on the mill road")
+	check(BattleScreen.OBSTACLE_ART["mill"] != BattleScreen.OBSTACLE_ART["glade"], "not the glade's obstacles")
+	check(load("res://assets/art/art.gd").scenery("mill") != null, "the mill picture is there to paint on the far bank")

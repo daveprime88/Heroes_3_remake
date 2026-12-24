@@ -405,6 +405,7 @@ func test_a_page_that_reaches_a_level_says_so_before_the_level_up() -> void:
 	await _frames(3)
 	eq(adv._toast.text, String(page["clue"]), "the clue rises after the choice")
 	eq(adv._toast_at, adv.map.hero_px, "the clue rises from the hero")
+	check(adv._toast_t > Main.CLUE_SECONDS - 0.5, "the clue stays as long as a clue without a level-up: %.1f s" % adv._toast_t)
 	_kill()
 
 ## The chest's experience rises from the hero with what is left to the next

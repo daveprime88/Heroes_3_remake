@@ -734,13 +734,20 @@ var _find_toast := ""
 ## The picture for the find toast, and whether it rises from the hero.
 var _find_icon: Texture2D = null
 var _find_at_hero := false
+## How long the find toast stays, in seconds, or 0 for the usual time.
+var _find_seconds := 0.0
 
 func _show_find() -> void:
 	if _find_toast != "" and adventure != null and is_instance_valid(adventure):
-		adventure.toast(_find_toast, adventure.map.hero_px if _find_at_hero else Vector2(-1, -1), _find_icon)
+		var at: Vector2 = adventure.map.hero_px if _find_at_hero else Vector2(-1, -1)
+		if _find_seconds > 0.0:
+			adventure.toast(_find_toast, at, _find_icon, _find_seconds)
+		else:
+			adventure.toast(_find_toast, at, _find_icon)
 	_find_toast = ""
 	_find_icon = null
 	_find_at_hero = false
+	_find_seconds = 0.0
 
 ## How long the experience line of a find stays at the hero before the
 ## level-up that it reached opens, in milliseconds.
@@ -768,6 +775,7 @@ func _xp_found(gained: int, clue: String, icon: Texture2D) -> bool:
 		_find_toast = clue
 		_find_icon = icon
 		_find_at_hero = true
+		_find_seconds = CLUE_SECONDS
 	# A tap in the pause must not start a walk that the level-up then cuts.
 	adventure.map.taps_ignored_until = maxi(adventure.map.taps_ignored_until, Time.get_ticks_msec() + LEVEL_PAUSE_MS + 200)
 	get_tree().create_timer(LEVEL_PAUSE_MS / 1000.0).timeout.connect(_level_after_pause)

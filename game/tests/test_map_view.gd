@@ -513,3 +513,9 @@ func test_ambient_motion_settles_a_minute_after_the_last_touch() -> void:
 		sound.reduced_motion = before
 		_done(mv)
 	Calm.touched()
+
+## The frame rate is capped at 60, so a 120 Hz phone does not draw twice as
+## many frames as the game needs.
+func test_the_frame_rate_is_capped_at_60() -> void:
+	eq(int(ProjectSettings.get_setting("application/run/max_fps")), 60, "the project caps the frame rate")
+	eq(Engine.max_fps, 60, "the engine runs with the cap")

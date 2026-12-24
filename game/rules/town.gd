@@ -144,17 +144,65 @@ static func steward_skipped(state: Dictionary) -> Array:
 ## builds nothing: the first building that she passes over for its materials
 ## (`steward_skipped`) whose gold the money above the reserve covers. Returns
 ## {"key": building, "missing": {material: n}}, or {} when she waits for
-## nothing or only for gold. `process_days()` asks after its build step.
+## nothing or only for gold. When the stock holds some of a missing material
+## that the plan keeps (`kept_for`), the result also has "kept": {material:
+## n}, what of it the stock holds, and "aim", what she keeps it for, such as
+## "a Bell Warden". "missing" then counts what must arrive before she builds:
+## the building's need and the whole keep, less the stock.
+## `process_days()` asks after its build step.
 static func steward_waits(state: Dictionary) -> Dictionary:
 	for e in steward_skipped(state):
 		if int(BUILDINGS[e["key"]]["cost"]) <= spendable(state):
+			var keep := kept_for(state, e["key"])
+			var kept := {}
+			for k in e["missing"]:
+				var n := mini(int(keep.get(k, 0)), Materials.have(state, k))
+				if n > 0:
+					kept[k] = n
+					e["missing"][k] = int(price(e["key"])[k]) + int(keep[k]) - Materials.have(state, k)
+			if not kept.is_empty():
+				e["kept"] = kept
+				e["aim"] = keep_aim(state["town"])
 			return e
 	return {}
 
+## What the Defence plan keeps its materials for: "the Bell Tower" until the
+## Tower stands, then "a Bell Warden".
+static func keep_aim(town: Dictionary) -> String:
+	return "a Bell Warden" if town["built"].has(DEFENCE_TOWER) else "the Bell Tower"
+
 ## The news line of a morning on which the steward waits, from
 ## `steward_waits()`, such as "Hester waits for 2 timber for the Briar Range."
+## When she keeps some of what is missing, the line says so first: "Hester
+## keeps 2 bell bronze for a Bell Warden and waits for 1 bell bronze for the
+## Anchor Forge." `parse_waits_news()` reads it back.
 static func waits_news(wait: Dictionary) -> String:
-	return "Hester waits for %s for the %s." % [Materials.price_text(wait["missing"]), BUILDINGS[wait["key"]]["name"]]
+	var keeps := ""
+	if not wait.get("kept", {}).is_empty():
+		keeps = "keeps %s for %s and " % [Materials.price_text(wait["kept"]), wait["aim"]]
+	return "Hester %swaits for %s for the %s." % [keeps, Materials.price_text(wait["missing"]), BUILDINGS[wait["key"]]["name"]]
+
+## A news line from `waits_news()` as {"key", "missing"} and, when the line
+## says what Hester keeps, "kept" and "aim". {} for any other line.
+static func parse_waits_news(line: String) -> Dictionary:
+	var m := RegEx.create_from_string("^Hester (?:keeps (.+) for (the Bell Tower|a Bell Warden) and )?waits for (.+) for the (.+)\\.$").search(line)
+	if m == null:
+		return {}
+	var missing := Materials.parse_amounts(m.get_string(3))
+	var key := ""
+	for b in BUILDINGS:
+		if BUILDINGS[b]["name"] == m.get_string(4):
+			key = b
+	if missing.is_empty() or key == "":
+		return {}
+	var out := {"key": key, "missing": missing}
+	if m.get_string(1) != "":
+		var kept := Materials.parse_amounts(m.get_string(1))
+		if kept.is_empty():
+			return {}
+		out["kept"] = kept
+		out["aim"] = m.get_string(2)
+	return out
 
 ## The materials that the steward leaves in stock when she buys `what`, a
 ## building key or a troop kind. Only the Defence plan keeps any, from the

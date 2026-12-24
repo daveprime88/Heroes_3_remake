@@ -3380,12 +3380,20 @@ func test_the_morning_report_says_what_hester_waits_for() -> void:
 
 ## Every line that a waiting morning can bring fits one line of the morning
 ## report at 1280 by 720: one material or two, each site owned or not, and
-## the market open or closed.
+## the market open or closed. On the Defence plan the line can also say what
+## Hester keeps: the Tower's stone and bronze, or a Bell Warden's bronze.
 func test_each_waiting_line_fits_one_line_at_1280() -> void:
 	holder.size = Vector2(1280, 720)
-	var lacks := [{"timber": 2}, {"stone": 3}, {"bronze": 2}, {"timber": 1, "stone": 2}, {"stone": 3, "bronze": 1}]
+	# Each case: what is missing, what of it she keeps and what for.
+	var lacks := [[{"timber": 2}, {}, ""], [{"stone": 3}, {}, ""], [{"bronze": 2}, {}, ""],
+		[{"timber": 1, "stone": 2}, {}, ""], [{"stone": 3, "bronze": 1}, {}, ""],
+		[{"bronze": 1}, {"bronze": 2}, "a Bell Warden"], [{"stone": 1}, {"stone": 3}, "the Bell Tower"],
+		[{"stone": 2, "bronze": 1}, {"bronze": 2}, "a Bell Warden"],
+		[{"stone": 2, "bronze": 3}, {"stone": 3, "bronze": 1}, "the Bell Tower"],
+		[{"timber": 1, "stone": 2}, {"stone": 3}, "the Bell Tower"]]
 	var lines := 0
-	for missing in lacks:
+	for lack in lacks:
+		var missing: Dictionary = lack[0]
 		var keys: Array = missing.keys()
 		for owned in range(1 << keys.size()):
 			for market in [false, true]:
@@ -3393,7 +3401,9 @@ func test_each_waiting_line_fits_one_line_at_1280() -> void:
 				for i in keys.size():
 					if owned & (1 << i):
 						s["done"][Materials.TABLE[keys[i]]["site"]] = true
-				var text := DayChange.waits_line(missing, s)
+				var text := DayChange.waits_line(missing, s, lack[1], lack[2])
+				if not lack[1].is_empty():
+					check(text.begins_with("Hester keeps "), "the line says what Hester keeps: " + text)
 				var dc: Control = DayChange.new()
 				dc.setup(2, [{"kind": "waits", "key": "briar", "missing": missing, "text": text}], false, false, true)
 				holder.add_child(dc)
@@ -3407,7 +3417,7 @@ func test_each_waiting_line_fits_one_line_at_1280() -> void:
 				check(found, "the line shows: " + text)
 				dc.free()
 				lines += 1
-	eq(lines, 28, "every case")
+	eq(lines, 60, "every case")
 
 ## The first time the plan's next building has its gold but lacks a
 ## material, the hint line says what it lacks and where it comes from. It

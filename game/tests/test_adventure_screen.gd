@@ -2947,3 +2947,17 @@ func test_the_map_draws_nothing_at_rest_once_settled() -> void:
 	check(mv._anim > anim and _world_draws > 0, "a touch starts the motion again")
 	mv._world.draw.disconnect(_count_world_draws)
 	sound.reduced_motion = before
+
+## The town screen covers the whole map, so the map hides under it and costs
+## nothing there. It shows again when the town closes.
+func test_the_map_hides_under_the_town_screen() -> void:
+	await _make("guardian", World.START)
+	var town := Control.new()
+	town.set_meta("town", true)
+	holder.add_child(town)
+	await _frames(2)
+	check(not adv.map.visible, "the map hides under the town")
+	check(adv.visible and adv.minimap.is_visible_in_tree(), "the sidebar stays")
+	town.queue_free()
+	await _frames(2)
+	check(adv.map.visible, "the map shows again after the town")

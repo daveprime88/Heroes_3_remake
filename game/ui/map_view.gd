@@ -147,6 +147,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED and _bake_vp:
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_mask_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	elif what == NOTIFICATION_VISIBILITY_CHANGED:
+		# Hidden, the map drew nothing, so it draws everything once it shows.
+		_dirty = true
+		_hero_due = true
 
 func _on_resized() -> void:
 	if not _centred and size.x > 0 and size.y > 0:
@@ -166,13 +170,16 @@ func _still() -> bool:
 ## map, and the player touched the screen in the last `Calm.SETTLE_AFTER_MS`.
 ## A walk keeps it running.
 func ambient_running() -> bool:
-	return not _still() and not finger_drags() and (walking or not Calm.settled())
+	return visible and not _still() and not finger_drags() and (walking or not Calm.settled())
 
 ## True while a finger is down on the map and drags it.
 func finger_drags() -> bool:
 	return _pressed and _dragging
 
 func _process(delta: float) -> void:
+	# Hidden under the town screen, the map draws and changes nothing.
+	if not visible:
+		return
 	_time += delta
 	var still := _still()
 	var lively := ambient_running()

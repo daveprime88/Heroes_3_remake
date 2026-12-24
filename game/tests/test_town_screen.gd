@@ -3670,3 +3670,78 @@ func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
 		eq(game.state["town"]["garrison"], {"quay_guard": 12, "briar_scout": 8}, "%d: the garrison stays" % w)
 		eq(game.state["army"], army, "%d: the army stays" % w)
 		_close()
+
+## The top bar keeps room for four more counters beside the gold, each a
+## small icon with a number, at the desktop's 1280 units and with a cutout
+## on one side. With them the bar still fits: nothing is clipped, Back to the
+## map stays on the screen, and the words about the lanterns give way first.
+func test_the_top_bar_has_room_for_four_more_counters() -> void:
+	var TownIcon: Script = load("res://ui/town_icon.gd")
+	for w in [1280, 1540, 1600]:
+		_fresh(12345)
+		var ts := _screen(true, false, w, 720)
+		await game.get_tree().process_frame
+		var gold: Control = ts._purse.get_node("Counter_gold")
+		eq(_all_text(gold), "12345\n+500 a day", "%d: the gold as a number and the income" % w)
+		check(gold.get_child(0) is Control and gold.get_child(0).get_script() == TownIcon, "%d: a coin before the gold" % w)
+		for k in ["timber", "stone", "salt", "glass"]:
+			ts.add_counter(TownIcon.new("hammer", 22), "999", k)
+		ts._layout()
+		for i in range(3):
+			await game.get_tree().process_frame
+		var bar: Control = ts._bar
+		check(bar.get_combined_minimum_size().x <= w - 2 * ts.MARGIN + 0.5, "%d: the bar fits: %d" % [w, int(bar.get_combined_minimum_size().x)])
+		var back := _exact(ts, "Back to the map")
+		check(Rect2(0, 0, w, 720).encloses(back.get_global_rect()), "%d: Back to the map is on the screen" % w)
+		check(back.get_global_rect().size.y >= UI.TOUCH, "%d: Back is a touch target" % w)
+		for n in bar.find_children("*", "Label", true, false):
+			var l := n as Label
+			if l.is_visible_in_tree():
+				check(l.get_minimum_size().x <= l.size.x + 1, "%d: label '%s' clipped" % [w, l.text])
+		var chip: Rect2 = ts._purse.get_global_rect()
+		check(chip.position.x > ts._pips.get_global_rect().end.x, "%d: the purse is clear of the lanterns" % w)
+		check(not chip.intersects(back.get_global_rect()), "%d: the purse is clear of Back" % w)
+		check(not chip.intersects(ts._panel.get_global_rect()), "%d: the purse is clear of the page" % w)
+		_close()
+
+## Every Build and Hire button gets its price from one place: the verb, a
+## dot, the gold and a coin. On the cards at 1280 units a Build button keeps
+## room for three more small icons with numbers, and a Hire button on a
+## troop card keeps 80 pixels, room for two short ones.
+func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
+	_fresh(9000)
+	for k in ["hall", "briar", "stables"]:
+		Town.restore(game.state["town"], k)
+	game.state["town"]["pool"] = {"quay_guard": 12, "briar_scout": 9, "hillrunner": 6}
+	var ts := _screen(true, false, 1280, 720)
+	for pg in ["buildings", "troops"]:
+		ts.show_page(pg)
+		for i in range(4):
+			await game.get_tree().process_frame
+		var seen := 0
+		for n in ts._scroll.find_children("*", "Button", true, false):
+			var b := n as Button
+			if not b.has_meta("cost"):
+				check(not b.text.contains(" · "), "%s: '%s' has a price but no cost" % [pg, b.text])
+				continue
+			seen += 1
+			eq(b.text, "%s · %d" % [b.get_meta("verb"), int(b.get_meta("cost"))], "%s: the price on '%s'" % [pg, b.text])
+			check(b.icon != null, "%s: '%s' has a coin" % [pg, b.text])
+			# The room beside the text and the coin, whatever width the card
+			# gives the button.
+			var spare: float = b.size.x - b.get_minimum_size().x
+			if b.text.begins_with("Build"):
+				check(spare >= 3 * ts.COST_PAIR, "%s: '%s' keeps %d px, room for three more costs" % [pg, b.text, int(spare)])
+			elif b.name.begins_with("Hire_"):
+				check(spare >= 80.0, "%s: '%s' keeps %d px, room for two short costs" % [pg, b.text, int(spare)])
+		check(seen >= 3, "%s: %d priced buttons" % [pg, seen])
+	ts.show_page("buildings")
+	await game.get_tree().process_frame
+	var b := _build_button_in_view(ts)
+	b.pressed.emit()
+	eq(b.text, "Tap again · %d" % int(b.get_meta("cost")), "the armed price")
+	ts._disarm()
+	eq(b.text, "Build · %d" % int(b.get_meta("cost")), "the price comes back")
+	ts.open_hire_picker("quay_guard", 4)
+	check(_exact(ts._dialog, "Hire 4 for 240 gold") != null, "the picker's long form")
+	_close()

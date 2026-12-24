@@ -119,5 +119,10 @@ func _run() -> void:
 	ts.show_page("hero")
 	ts._scroll.scroll_vertical = 100000
 	await shot("hero_end", 0.6)
+	# The top bar with four more counters, as the resources will add them.
+	for k in ["timber", "stone", "salt", "glass"]:
+		ts.add_counter(load("res://ui/town_icon.gd").new("hammer", 22), "99", k)
+	ts.show_page("buildings")
+	await shot("header_four_more", 0.6)
 	print("town full shots done")
 	Sound.release_and_quit()

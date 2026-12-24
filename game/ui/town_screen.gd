@@ -55,6 +55,11 @@ const TROOP_SHAPE := 2.3
 const PICTURE_SHAPE := 2.0
 ## The space between a full page and the garrison strip under it.
 const STRIP_GAP := 8.0
+## The width of one small icon with a number, such as a cost in another
+## material. A Build button on a card keeps room for three beside its text
+## at 1280 units. A Hire button on a troop card keeps about 80 to 100
+## pixels there, room for two short ones.
+const COST_PAIR := 52.0
 # A tap this soon after a build or a look opens is part of the tap before it.
 const BUILD_REPEAT_MS := 600
 ## A purchase takes two taps. The first arms its button, and the button then
@@ -77,6 +82,12 @@ var _nav: HBoxContainer
 var _content: Control
 var _scroll: ScrollContainer
 var _gold: Label
+## The day's income beside the gold, such as "+750 a day".
+var _income: Label
+## The counters in the top bar's chip: the gold now, and room for up to four
+## more materials (`add_counter`).
+var _purse: HBoxContainer
+var _bar: HBoxContainer
 var _day: Label
 var _lit: Label
 var _pips: Pips
@@ -180,8 +191,12 @@ func handle_back() -> bool:
 
 # --- Frame ---------------------------------------------------------------
 
+## The top bar: the town's name, the lanterns, the day, the purse with the
+## gold, and Back to the map. When the bar is too full, the words about the
+## lanterns give way first, as their marks say the same (`_fit_top_bar`).
 func _build_top_bar() -> void:
 	var bar := UI.hbox(12)
+	_bar = bar
 	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	bar.offset_left = MARGIN
 	bar.offset_right = -MARGIN
@@ -203,9 +218,16 @@ func _build_top_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spacer)
-	_gold = UI.label("", 20, UI.INK)
-	_gold.autowrap_mode = TextServer.AUTOWRAP_OFF
-	var chip := UI.panel(_gold, Color(0.06, 0.08, 0.14, 0.82))
+	_purse = UI.hbox(14)
+	_purse.name = "Purse"
+	var gold := add_counter(TownIcon.new("coin", 24), "", "gold")
+	_gold = gold.get_node("Value")
+	_income = UI.label("", 16, UI.DIM)
+	_income.name = "Income"
+	_income.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_income.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	gold.add_child(_income)
+	var chip := UI.panel(_purse, Color(0.06, 0.08, 0.14, 0.82))
 	chip.add_theme_stylebox_override("panel", _chip_box())
 	bar.add_child(chip)
 	bar.add_child(UI.button("Back to the map", func(): closed.emit(), 220))
@@ -220,6 +242,35 @@ func _page_box(full: bool) -> StyleBoxFlat:
 		s.content_margin_top = PAGE_PAD
 		s.content_margin_bottom = PAGE_PAD
 	return s
+
+## Adds a counter to the purse in the top bar: a small icon and a number,
+## named `key`. The gold is the first. Another material, such as timber,
+## comes after it, and the bar keeps room for four more at 1280 units. The
+## number is the child "Value", so a refresh can set its text.
+func add_counter(icon: Control, value: String, key: String) -> HBoxContainer:
+	var row := UI.hbox(6)
+	row.name = "Counter_" + key
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+	var l := UI.label(value, 20, UI.INK)
+	l.name = "Value"
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	_purse.add_child(row)
+	_fit_top_bar.call_deferred()
+	return row
+
+## Hides the words about the lanterns when the top bar has no room for them,
+## and shows them again when it has.
+func _fit_top_bar() -> void:
+	if _bar == null:
+		return
+	_lit.visible = true
+	var room := (size.x if size.x > 0.0 else 1600.0) - 2.0 * MARGIN
+	if _bar.get_combined_minimum_size().x > room:
+		_lit.visible = false
 
 func _chip_box() -> StyleBoxFlat:
 	var s := UI.panel_box(Color(0.06, 0.08, 0.14, 0.82))
@@ -248,6 +299,7 @@ func _layout() -> void:
 	if _panel == null:
 		return
 	_in_layout = true
+	_fit_top_bar()
 	var w := size.x
 	var h := size.y
 	var max_h := h - TOP_BAR - MARGIN
@@ -325,7 +377,8 @@ func _refresh() -> void:
 	_pips.queue_redraw()
 	_lit.text = "%d of 3 lanterns lit" % lit
 	_day.text = "Day %d" % int(st["day"])
-	_gold.text = "%d gold  ·  +%d a day" % [int(st["gold"]), Forecast.daily_income(st)]
+	_gold.text = str(int(st["gold"]))
+	_income.text = "+%d a day" % Forecast.daily_income(st)
 	vista.configure(st)
 	_show_garrison()
 	_panel.add_theme_stylebox_override("panel", _page_box(page != "steward"))
@@ -1358,7 +1411,7 @@ func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String,
 			col.add_child(done)
 		"ready", "short":
 			var cost := int(b["cost"])
-			var btn := _spend_button("Build · %d" % cost, cost, func(): request_build(key),
+			var btn := _spend_button("Build", cost, func(): request_build(key),
 				func(): return Forecast.reserve_used(Game.state, cost) > 0)
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = look == "short"
@@ -1370,23 +1423,39 @@ func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String,
 
 ## "Build · 1500" with a coin after the price.
 func _build_button(cost: int, cb: Callable, min_w := 0) -> Button:
-	var btn := UI.button("Build · %d" % cost, cb, min_w)
-	btn.icon = TownIcon.coin_texture(24)
-	btn.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var btn := UI.button("", cb, min_w)
+	show_cost(btn, "Build", cost)
 	return btn
 
-## A button that spends gold, with a coin after the price. It takes two
+## Writes a price onto a purchase button. This is the one place that does:
+## every Build and Hire button, the armed "Tap again" and the picker's Hire
+## go through it. The short form is the verb, a dot and the gold, with a
+## coin after it, such as "Build · 1500". The long form, for the picker,
+## says "Hire 4 for 240 gold". A cost in other materials belongs here too,
+## as small icons with numbers after the gold: the card buttons keep room
+## for two or three such pairs at 1280 units (COST_PAIR).
+static func show_cost(b: Button, verb: String, gold: int, long := false) -> void:
+	b.set_meta("verb", verb)
+	b.set_meta("cost", gold)
+	if long:
+		b.text = "%s for %d gold" % [verb, gold]
+		b.icon = null
+		return
+	b.text = "%s · %d" % [verb, gold]
+	b.icon = TownIcon.coin_texture(24)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+## A button that spends gold, such as "Build · 1500" with a coin after the
+## price (`show_cost`). It takes two
 ## taps, as Quick combat and End day do: the first arms it, and it turns
 ## gold and reads "Tap again" with the price. The second tap buys. A tap
 ## elsewhere, a scroll, Android Back, a new page or ARM_MS disarm it. When
 ## `asks` returns true, the purchase uses the reserve: the first tap then
 ## opens the reserve question, and the question is the second step. A tap
 ## while `soon` returns true does nothing.
-func _spend_button(text: String, cost: int, buy: Callable, asks: Callable, soon := Callable()) -> Button:
-	var b := UI.button(text, func(): pass)
-	b.icon = TownIcon.coin_texture(24)
-	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	b.set_meta("cost", cost)
+func _spend_button(verb: String, cost: int, buy: Callable, asks: Callable, soon := Callable()) -> Button:
+	var b := UI.button("", func(): pass)
+	show_cost(b, verb, cost)
 	b.pressed.connect(func():
 		if soon.is_valid() and soon.call():
 			return
@@ -1421,7 +1490,7 @@ func _arm(b: Button) -> void:
 	# The button keeps its width, so the second tap lands where the first did.
 	_armed_min_w = b.custom_minimum_size.x
 	b.custom_minimum_size.x = maxf(_armed_min_w, b.size.x)
-	b.text = "Tap again · %d" % int(b.get_meta("cost", 0))
+	show_cost(b, "Tap again", int(b.get_meta("cost", 0)))
 	var box := UI.theme().get_stylebox("pressed", "Button").duplicate() as StyleBoxFlat
 	box.border_color = UI.GOLD
 	box.set_border_width_all(3)
@@ -1868,7 +1937,7 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 		_:
 			var count := TroopsInfo.hire_count(st, t)
 			var cost := count * int(info["cost"])
-			var b := _troops_button("Hire %d · %d" % [count, cost], func(): open_hire_picker(t, count))
+			var b := _troops_button("Hire %d" % count, cost, func(): open_hire_picker(t, count))
 			b.name = "Hire_" + t
 			b.disabled = look == "short"
 			col.add_child(b)
@@ -1948,10 +2017,9 @@ func _troops_tap(cb: Callable) -> Callable:
 
 ## A button with a coin after its price, such as "Hire 8 · 480". It ignores
 ## a tap that comes just after a hire or a send.
-func _troops_button(text: String, cb: Callable) -> Button:
-	var b := UI.button(text, _troops_tap(cb))
-	b.icon = TownIcon.coin_texture(24)
-	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+func _troops_button(verb: String, cost: int, cb: Callable) -> Button:
+	var b := UI.button("", _troops_tap(cb))
+	show_cost(b, verb, cost)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return b
 
@@ -2022,7 +2090,7 @@ func _troops_hire_row(counts: Dictionary, what: String, cost: int, reserve: bool
 		var badge := _troops_reserve_badge()
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(badge)
-	var b := _spend_button("%s · %d" % [what, cost], cost, cb,
+	var b := _spend_button(what, cost, cb,
 		func(): return Forecast.reserve_used(Game.state, cost) > 0, _troops_soon)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_END
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2548,7 +2616,8 @@ func _show_picker() -> void:
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_child(UI.button("Cancel", func(): _close_dialog(), 160))
-	var ok := UI.button("Hire %d for %d gold" % [n, cost], func(): request_hire_some(t, picker_count), 240)
+	var ok := UI.button("", func(): request_hire_some(t, picker_count), 240)
+	show_cost(ok, "Hire %d" % n, cost, true)
 	ok.disabled = n <= 0
 	buttons.add_child(ok)
 	col.add_child(buttons)

@@ -25,7 +25,7 @@ const BUILDINGS := {
 		"text": "+8 Quay Guards each week."},
 	"briar": {"name": "Briar Range", "cost": 800, "needs": {"timber": 2}, "req": ["barracks"], "unit": "briar_scout", "growth": 6,
 		"text": "+6 Briar Scouts each week."},
-	"stables": {"name": "Hill Stables", "cost": 1400, "needs": {"timber": 2, "stone": 1}, "req": ["briar"], "unit": "hillrunner", "growth": 4,
+	"stables": {"name": "Hill Stables", "cost": 1400, "needs": {"timber": 1, "stone": 1}, "req": ["briar"], "unit": "hillrunner", "growth": 4,
 		"text": "+4 Hillrunners each week."},
 	"belltower": {"name": "Bell Tower", "cost": 1400, "needs": {"stone": 3, "bronze": 1}, "req": ["stables"], "unit": "bell_warden", "growth": 2,
 		"text": "+2 Bell Wardens each week."},
@@ -44,11 +44,11 @@ const BUILDINGS := {
 }
 
 const PLANS := {
-	"growth": {"name": "Growth", "order": ["hall", "granary", "inn", "briar", "stables", "lookout", "study", "forge", "belltower", "library"],
+	"growth": {"name": "Growth", "order": ["hall", "briar", "stables", "granary", "inn", "lookout", "study", "forge", "belltower", "library"],
 		"why": "Growth builds income first, so every later building comes sooner."},
 	"defence": {"name": "Defence", "order": ["briar", "stables", "belltower", "forge", "granary", "hall", "inn", "study", "lookout", "library"],
 		"why": "Defence builds troop dwellings first, so the army grows fastest."},
-	"magic": {"name": "Magic", "order": ["study", "hall", "library", "inn", "briar", "granary", "stables", "forge", "lookout", "belltower"],
+	"magic": {"name": "Magic", "order": ["study", "briar", "stables", "hall", "library", "inn", "granary", "forge", "lookout", "belltower"],
 		"why": "Magic builds the Lamp Study first, so the hero learns spells sooner."},
 }
 
@@ -138,6 +138,22 @@ static func steward_skipped(state: Dictionary) -> Array:
 		if not lack.is_empty():
 			out.append({"key": k, "missing": lack})
 	return out
+
+## What the steward waits for on a morning when Auto-build is on and she
+## builds nothing: the first building that she passes over for its materials
+## (`steward_skipped`) whose gold the money above the reserve covers. Returns
+## {"key": building, "missing": {material: n}}, or {} when she waits for
+## nothing or only for gold. `process_days()` asks after its build step.
+static func steward_waits(state: Dictionary) -> Dictionary:
+	for e in steward_skipped(state):
+		if int(BUILDINGS[e["key"]]["cost"]) <= spendable(state):
+			return e
+	return {}
+
+## The news line of a morning on which the steward waits, from
+## `steward_waits()`, such as "Hester waits for 2 timber for the Briar Range."
+static func waits_news(wait: Dictionary) -> String:
+	return "Hester waits for %s for the %s." % [Materials.price_text(wait["missing"]), BUILDINGS[wait["key"]]["name"]]
 
 ## The materials that the steward leaves in stock when she buys `what`, a
 ## building key or a troop kind. Only the Defence plan keeps any, from the
@@ -283,6 +299,10 @@ static func process_days(state: Dictionary, day: int) -> Array:
 				var b: Dictionary = BUILDINGS[nb["key"]]
 				var came := ", and %s arrived" % Creatures.group_text(b["unit"], first) if first > 0 else ""
 				news.append("Hester built the %s%s. %s" % [b["name"], came, b["text"]])
+			else:
+				var wait := steward_waits(state)
+				if not wait.is_empty():
+					news.append(waits_news(wait))
 		if town["auto_recruit"]:
 			var bought := recruit_all(state, true, true)
 			for t in bought:

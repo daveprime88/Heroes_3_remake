@@ -116,17 +116,23 @@ static func has_news(report_items: Array) -> bool:
 ## {"kind": "built", "key": building key, "name": name}, one for each
 ##   building. A dwelling also has "troops": {type: count}, its first recruits.
 ## {"kind": "hired", "troops": {type: count}}, all that Hester hired
+## {"kind": "waits", "key": building key, "missing": {material: n}, "text":
+##   line}, when Hester waits for materials (`waits_line()`)
 ## {"kind": "text", "text": line}, news that has no picture
 ## `add_spending()` can add {"kind": "spent", "amount": n} after the gold.
 ## `growth` is the weekly growth of the dwellings before the night, which is
-## the growth the night added.
-static func items(news: Array, growth: Dictionary) -> Array:
+## the growth the night added. `state` is the save after the night. It says
+## which sites Saltmere owns and whether the market is open. Without it,
+## `Game.state` does.
+static func items(news: Array, growth: Dictionary, state: Dictionary = {}) -> Array:
 	var gold := 0
 	var recruits := {}
 	var built: Array = []
 	var hired := {}
 	var sent := {}
+	var waits: Array = []
 	var text: Array = []
+	var waiting := RegEx.create_from_string("^Hester waits for (.+) for the (.+)\\.$")
 	var income := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
 	var hire := RegEx.create_from_string("^Hester hired (\\d+) (.+) for the garrison\\.$")
@@ -177,6 +183,14 @@ static func items(news: Array, growth: Dictionary) -> Array:
 			if kind != "":
 				hired[kind] = int(hired.get(kind, 0)) + count
 				continue
+		m = waiting.search(line)
+		if m:
+			var missing := Materials.parse_amounts(m.get_string(1))
+			var key := _building_key(m.get_string(2))
+			if not missing.is_empty() and key != "":
+				var st: Dictionary = state if not state.is_empty() else Game.state
+				waits.append({"kind": "waits", "key": key, "missing": missing, "text": waits_line(missing, st)})
+				continue
 		text.append(line)
 	var out: Array = []
 	if gold > 0:
@@ -188,9 +202,59 @@ static func items(news: Array, growth: Dictionary) -> Array:
 	out.append_array(built)
 	if not hired.is_empty():
 		out.append({"kind": "hired", "troops": hired})
+	out.append_array(waits)
 	for line in text:
 		out.append({"kind": "text", "text": line})
 	return out
+
+## Where each material comes from, for the line on a morning when Hester
+## waits for materials. The places are those of the hint on the map.
+const SOURCE := {"timber": "the sawmill north of Saltmere", "stone": "the quarry south of the fog",
+	"bronze": "the bell foundry east of the river"}
+## The same sites once Saltmere owns them and they send their materials.
+const OWNED := {"timber": "the sawmill", "stone": "the quarry", "bronze": "the bell foundry"}
+
+## The line for a morning on which Hester has the gold for a building but
+## waits for `missing` ({material: n}): what she waits for and where it comes
+## from, such as "Hester waits for 2 timber. The sawmill north of Saltmere has
+## it." A site that Saltmere owns sends more each morning. The market counts
+## once it is open. `state` says which sites Saltmere owns.
+static func waits_line(missing: Dictionary, state: Dictionary) -> String:
+	var owned: Array = []
+	var places: Array = []
+	for k in Materials.keys():
+		if not missing.has(k):
+			continue
+		if Materials.claimed(state, String(Materials.TABLE[k]["site"])):
+			owned.append(OWNED[k])
+		else:
+			places.append(SOURCE[k])
+	var sites := places.size()
+	if Materials.market_open(state):
+		places.append("the market")
+	var parts: Array = []
+	if not owned.is_empty():
+		parts.append("%s %s more each morning" % [_listed(owned), "sends" if owned.size() == 1 else "send"])
+	if not places.is_empty():
+		var what := "it" if missing.size() == 1 else "them"
+		if not owned.is_empty() and sites > 0:
+			what = "the rest"
+		parts.append("%s %s %s" % [_listed(places), "has" if places.size() == 1 else "have", what])
+	var where := ", and ".join(parts) + "."
+	return "Hester waits for %s. %s" % [Materials.price_text(missing), where[0].to_upper() + where.substr(1)]
+
+## "a", "a and b" or "a, b and c".
+static func _listed(names: Array) -> String:
+	if names.size() <= 1:
+		return "".join(names)
+	return ", ".join(names.slice(0, -1)) + " and " + names[-1]
+
+## The key of the building called `name`, or "".
+static func _building_key(name: String) -> String:
+	for b in Town.BUILDINGS:
+		if Town.BUILDINGS[b]["name"] == name:
+			return b
+	return ""
 
 ## Adds {"kind": "spent", "amount": n} after the gold entry when Hester
 ## spent gold in the night, so the report says why the counter rises less
@@ -230,14 +294,14 @@ static func last_morning(state: Dictionary) -> Array:
 	# growth of the town without what Hester built that night.
 	var before: Dictionary = town.duplicate(true)
 	var spent := 0
-	for e in items(news, {}):
+	for e in items(news, {}, state):
 		if e["kind"] == "built":
 			before["built"].erase(e["key"])
 			spent += int(Town.BUILDINGS[e["key"]]["cost"])
 		elif e["kind"] == "hired":
 			for k in e["troops"]:
 				spent += int(Creatures.t(k)["cost"]) * int(e["troops"][k])
-	var report := items(news, Town.weekly_growth(before))
+	var report := items(news, Town.weekly_growth(before), state)
 	var came := 0
 	for e in report:
 		if e["kind"] == "gold":
@@ -376,7 +440,7 @@ func _build_report() -> VBoxContainer:
 	else:
 		groups.free()
 	for e in entries:
-		if e["kind"] == "text":
+		if e["kind"] == "waits" or e["kind"] == "text":
 			var line := UI.prose(String(e["text"]), 22)
 			line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(line)

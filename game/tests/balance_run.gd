@@ -18,6 +18,10 @@ extends SceneTree
 
 const Player := preload("res://tests/balance_player.gd")
 
+## The moves that a site may cost from the hero's way for the steward styles
+## to turn aside to it, about ten tiles of grass.
+const SITE_NEAR := 30
+
 ## Play styles. Each one is a profile for balance_player.gd. Keys that a style
 ## leaves out keep the defaults in balance_player.gd.
 const STYLES := {
@@ -72,6 +76,16 @@ const STYLES := {
 	# The same aim with the steward on the Defence plan, every site and the finds.
 	"warden_steward": {"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first", "combat": "auto",
 		"plan": "defence", "finds": "all", "sites": ["all"]},
+	# A beginner who leaves the town to Hester, with Auto-build, Auto-hire and
+	# Auto-send on, under each plan. She claims a site when her way passes
+	# within SITE_NEAR moves of it: the sawmill and the quarry near the start,
+	# and the bell foundry beside the road east of the river.
+	"steward_growth": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto",
+		"plan": "growth", "sites": ["all"], "site_reach": SITE_NEAR},
+	"steward_defence": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto",
+		"plan": "defence", "sites": ["all"], "site_reach": SITE_NEAR},
+	"steward_magic": {"chest": "skip", "reinforce": "never", "pickups": "none", "level": "random", "combat": "auto",
+		"plan": "magic", "sites": ["all"], "site_reach": SITE_NEAR},
 }
 
 func _args() -> Dictionary:
@@ -128,6 +142,7 @@ func _one(game: Node, hero: String, comp: String, style: String, seed_value: int
 		"stock_end": Materials.stock(game.state).duplicate(), "claims": p.claims, "abandoned": p.abandoned,
 		"trades": p.trades, "level_days": p.level_days, "first_join": p.first_join,
 		"steward_stuck_days": p.steward_stuck_days, "steward_skip_days": p.steward_skip_days,
-		"by_hand": p.bought_by_hand, "finds": p.pickups_taken.filter(func(id): return World.object_by_id(id).get("type", "") == "find"),
+		"by_hand": p.bought_by_hand, "built_days": p.built_days, "waits": p.waits, "town_joined": p.town_joined,
+		"start_army": Progression.CLASSES[hero]["army"], "garrison_end": game.state["town"]["garrison"], "finds": p.pickups_taken.filter(func(id): return World.object_by_id(id).get("type", "") == "find"),
 		"log": p.log_lines if not ok else [],
 	}

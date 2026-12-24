@@ -2977,6 +2977,26 @@ func test_the_morning_report_shows_the_materials_that_arrived() -> void:
 		check("+2" in _labels(row), "the numbers show: %s" % [_labels(row)])
 	dc.free()
 
+## On a morning when Hester has the gold for her next building but waits for
+## a material, the morning report says so in one line that names the place
+## the material comes from.
+func test_the_morning_report_says_what_hester_waits_for() -> void:
+	game.new_game("guardian", 5)
+	var s: Dictionary = game.state.duplicate(true)
+	s["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	s["gold"] = 5000
+	s["town"]["auto_build"] = true
+	var news := Town.process_days(s, int(s["town"]["last_day"]) + 1)
+	var report := DayChange.items(news, {}, s)
+	var line := "Hester waits for 1 timber and 2 stone. The sawmill north of Saltmere and the quarry south of the fog have them."
+	eq(report.filter(func(e): return e["kind"] == "waits").map(func(e): return e["text"]), [line], "the report's line")
+	var dc: Control = DayChange.new()
+	dc.setup(2, report, false, false, false)
+	holder.add_child(dc)
+	await tree.process_frame
+	check(line in _labels(dc), "the line shows: %s" % [_labels(dc)])
+	dc.free()
+
 ## The first time the plan's next building has its gold but lacks a
 ## material, the hint line says what it lacks and where it comes from. It
 ## shows once.
@@ -2988,11 +3008,11 @@ func test_the_materials_hint_names_the_lack_once() -> void:
 		game.state["town"]["built"]["briar"] = true
 		game.state["gold"] = 5000
 		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
-	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere.", "the hint")
+	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill by Saltmere.", "the hint")
 	game.state["town"]["built"]["market"] = true
-	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere or buy it at the market.", "the hint with the market")
+	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill by Saltmere or buy it at the market.", "the hint with the market")
 	adv._offer_hint("")
-	check(adv._info.text.contains("needs 2 timber more"), "the hint shows: " + adv._info.text)
+	check(adv._info.text.contains("needs 1 timber more"), "the hint shows: " + adv._info.text)
 	check(game.hint_shown("materials"), "the hint is marked")
 	adv._info.text = ""
 	adv._offer_hint("")

@@ -19,7 +19,7 @@ const TABLE := {
 }
 
 ## The stock of a new adventure, and of a save from before materials existed.
-const START := {"timber": 3, "stone": 3, "bronze": 1}
+const START := {"timber": 4, "stone": 4, "bronze": 1}
 
 ## What the Moonlit Market charges in gold for one unit, once it is open.
 const MARKET := {"timber": 200, "stone": 200, "bronze": 350}
@@ -67,6 +67,22 @@ static func price_text(price: Dictionary) -> String:
 	if parts.size() == 1:
 		return parts[0]
 	return ", ".join(parts.slice(0, -1)) + " and " + parts[-1]
+
+## The materials in `text` as written by `price_text()` for materials alone,
+## such as "1 stone and 1 bell bronze", by key. Returns {} when a part names
+## no material.
+static func parse_amounts(text: String) -> Dictionary:
+	var out := {}
+	for part in text.replace(" and ", ", ").split(", "):
+		var got := false
+		for k in keys():
+			var n := int(part.get_slice(" ", 0))
+			if n > 0 and amount_text(k, n) == part:
+				out[k] = n
+				got = true
+		if not got:
+			return {}
+	return out
 
 ## `n` with commas between groups of three digits.
 static func grouped(n: int) -> String:

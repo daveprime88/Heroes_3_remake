@@ -2459,10 +2459,12 @@ func _steward_state(s: String) -> void:
 		"little gold":
 			_fresh(300)
 		"all jobs":
+			# Hester's next building is the Harbour Granary. With the Briar
+			# Range next, the page is 3 px wider than its panel at 1280 px.
 			_fresh(1200)
 			game.state["day"] = 9
 			game.state["town"]["last_day"] = 9
-			for k in ["hall", "market", "inn"]:
+			for k in ["hall", "market", "inn", "briar", "stables"]:
 				Town.restore(game.state["town"], k)
 			game.state["town"]["pool"] = {"quay_guard": 8, "briar_scout": 6, "hillrunner": 4, "bell_warden": 2}
 			for job in ["auto_build", "auto_recruit", "auto_send"]:
@@ -3396,7 +3398,7 @@ func test_a_building_that_lacks_a_material_shows_where_it_comes_from() -> void:
 	_fresh(3000)
 	var Info: Script = load("res://ui/town_buildings.gd")
 	game.state["town"]["built"]["briar"] = true
-	game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+	game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1}
 	eq(Info.state(game.state, "stables"), "short", "the Hill Stables lack timber")
 	eq(Info.state(game.state, "study"), "ready", "the Lamp Study has its stone")
 	var ts := _screen(true)
@@ -3404,7 +3406,7 @@ func test_a_building_that_lacks_a_material_shows_where_it_comes_from() -> void:
 	var card: Control = ts._cards["stables"]
 	var build := _button(card, "Build · 1400")
 	check(build != null and build.disabled, "the Build button is off")
-	check(build.icon is PriceIcon and build.icon.shows == {"timber": 2, "stone": 1}, "the button shows the materials")
+	check(build.icon is PriceIcon and build.icon.shows == {"timber": 1, "stone": 1}, "the button shows the materials")
 	eq(build.icon.lacks, ["timber"] as Array[String], "the timber count is red")
 	var miss: Control = card.find_child("Missing_timber", true, false)
 	check(miss != null, "the card says timber is missing")
@@ -3424,13 +3426,13 @@ func test_a_building_that_lacks_a_material_shows_where_it_comes_from() -> void:
 	var trade: Button = card.find_child("Trade_timber", true, false)
 	check(trade != null and trade.text == "Buy 1 · 200", "the card sells the missing timber")
 	trade.pressed.emit()
-	eq(Materials.have(game.state, "timber"), 1, "the first tap buys nothing")
+	eq(Materials.have(game.state, "timber"), 0, "the first tap buys nothing")
 	eq(ts.armed(), trade, "the first tap arms the purchase")
 	trade.pressed.emit()
-	eq(Materials.have(game.state, "timber"), 1, "a bounce right after the first tap buys nothing")
+	eq(Materials.have(game.state, "timber"), 0, "a bounce right after the first tap buys nothing")
 	await _wait_ms(TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"] + 50)
 	trade.pressed.emit()
-	eq(Materials.have(game.state, "timber"), 2, "the second tap buys")
+	eq(Materials.have(game.state, "timber"), 1, "the second tap buys")
 	eq(int(game.state["gold"]), 2800, "for 200 gold")
 	await game.get_tree().process_frame
 	card = ts._cards["stables"]
@@ -3439,7 +3441,7 @@ func test_a_building_that_lacks_a_material_shows_where_it_comes_from() -> void:
 	check(card.find_child("Missing_timber", true, false) == null, "nothing is missing now")
 	await _two_taps(build)
 	check(game.state["town"]["built"].has("stables"), "the Stables are built")
-	eq(game.state["stock"], {"timber": 0, "stone": 2, "bronze": 1}, "the Stables used 2 timber and 1 stone")
+	eq(game.state["stock"], {"timber": 0, "stone": 2, "bronze": 1}, "the Stables used 1 timber and 1 stone")
 	eq(int(game.state["gold"]), 1400, "and 1400 gold")
 	_close()
 
@@ -3588,7 +3590,7 @@ func test_the_defence_keep_says_when_it_starts() -> void:
 	game.state["town"]["plan"] = "defence"
 	game.state["town"]["auto_build"] = true
 	game.state["town"]["built"]["briar"] = true
-	game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+	game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1}
 	eq(Town.kept_for(game.state, "forge"), {}, "no keep before the Stables")
 	eq(Town.steward_next(game.state).get("key", ""), "forge", "Hester builds the Forge with the only bronze")
 	var ts := _screen(true)
@@ -3698,7 +3700,7 @@ func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
 		_fresh(3000)
 		game.state["town"]["built"]["briar"] = true
 		game.state["town"]["built"]["market"] = true
-		game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1}
 		var ts := _screen(true, false, w, 720)
 		ts.show_page("buildings")
 		for i in range(3):
@@ -3712,7 +3714,7 @@ func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
 		check(ts.armed() == trade, "%d: the purchase is still armed" % w)
 		await _wait_ms(TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"] + 50)
 		trade.pressed.emit()
-		eq(Materials.have(game.state, "timber"), 2, "%d: the second tap buys" % w)
+		eq(Materials.have(game.state, "timber"), 1, "%d: the second tap buys" % w)
 		for i in range(3):
 			await game.get_tree().process_frame
 		var build := _button(ts._cards["stables"], "Build · 1400")

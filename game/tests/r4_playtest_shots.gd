@@ -3,7 +3,7 @@ extends Node
 ## news below the detour hint after a busy night, the claim toast after a
 ## camp battle and after a level-up, the Steward card on the morning that
 ## Hester first waits for a material, and the hint line after a tap on a
-## candle clears a planned route.
+## candle clears a planned route, also after a rest.
 ##
 ## It needs a window, because headless runs do not render. Run from a copy of
 ## the game folder with a private HOME, for example:
@@ -96,6 +96,7 @@ func _run() -> void:
 	await _claim_toast()
 	await _steward_waits()
 	await _cleared_route()
+	await _cleared_route_after_a_rest()
 	print("done")
 	get_tree().quit()
 
@@ -193,3 +194,18 @@ func _cleared_route() -> void:
 	await shot("06a_route_planned")
 	_tap_cell(adv, World.object_by_id("candle_quill")["pos"])
 	await shot("06b_after_the_candle_tap")
+
+## Item 6 (F07) after a rest: the hint line shows the route's words with the
+## day's news below them. A tap on the candle clears the route, and the hint
+## line gives its idle words above the same news.
+func _cleared_route_after_a_rest() -> void:
+	await _clear()
+	_new_game()
+	game.state["hero"]["mp"] = 20
+	var adv := await _adventure(Vector2i(28, 11))
+	_tap_cell(adv, Vector2i(26, 11))
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	await shot("06c_route_after_a_rest")
+	_tap_cell(adv, World.object_by_id("candle_quill")["pos"])
+	await shot("06d_after_the_candle_tap_after_a_rest")

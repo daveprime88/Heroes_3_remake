@@ -2203,7 +2203,9 @@ func _open_help() -> void:
 	if hiring:
 		col.add_child(UI.label("No troops wait in town. Hester can hire some with gold above your %d reserve." % int(Game.state["town"]["reserve"]), 19, UI.INK, true))
 		col.add_child(UI.label("Hire: " + _losses_text(offer["hire"]), 20))
-		col.add_child(UI.label("Cost: %d gold. You keep %d." % [offer["cost"], offer["gold_after"]], 20, UI.GOLD))
+		var price := {"gold": int(offer["cost"])}
+		price.merge(offer.get("materials", {}))
+		col.add_child(UI.label("Cost: %s. You keep %d." % [Materials.price_text(price), offer["gold_after"]], 20, UI.GOLD, true))
 	else:
 		col.add_child(UI.label("These troops wait in town. Sending them is free.", 19, UI.INK, true))
 	col.add_child(UI.label("Join your army: " + _losses_text(offer["join"]), 20, UI.GREEN, true))

@@ -14,6 +14,8 @@ extends RefCounted
 #           ward = takes half damage from spells.
 #           drain = recovers health equal to half the damage it deals.
 #   one, many: names for one creature and for several, where "name" plus "s" is wrong.
+#   cost: gold for one recruit. needs: materials for one recruit, by key in
+#         `Materials.TABLE`. Kinds without "needs" cost gold alone.
 const TYPES := {
 	"quay_guard": {"name": "Quay Guard", "tier": 1, "hp": 10, "atk": 4, "def": 6, "dmin": 2, "dmax": 3,
 		"speed": 4, "shots": 0, "traits": ["steadfast"], "side": "player", "cost": 60,
@@ -22,10 +24,10 @@ const TYPES := {
 		"speed": 5, "shots": 8, "traits": [], "side": "player", "cost": 90,
 		"blurb": "Shoots from cover. Weak when an enemy stands next to it."},
 	"hillrunner": {"name": "Hillrunner", "tier": 3, "hp": 18, "atk": 7, "def": 5, "dmin": 3, "dmax": 6,
-		"speed": 8, "shots": 0, "traits": ["flank"], "side": "player", "cost": 160,
+		"speed": 8, "shots": 0, "traits": ["flank"], "side": "player", "cost": 160, "needs": {"bronze": 1},
 		"blurb": "Fast rider. Hits shooters hard."},
 	"bell_warden": {"name": "Bell Warden", "tier": 4, "hp": 40, "atk": 9, "def": 11, "dmin": 6, "dmax": 9,
-		"speed": 3, "shots": 0, "traits": ["steadfast", "ward"], "side": "player", "cost": 420,
+		"speed": 3, "shots": 0, "traits": ["steadfast", "ward"], "side": "player", "cost": 420, "needs": {"bronze": 2},
 		"blurb": "Slow bronze sentinel. Spells only half hurt it."},
 	"moth_swarm": {"name": "Lantern Moths", "one": "Lantern Moth", "many": "Lantern Moths", "tier": 2, "hp": 8, "atk": 3, "def": 6, "dmin": 1, "dmax": 2,
 		"speed": 7, "shots": 0, "traits": ["flyer"], "side": "player", "cost": 0,
@@ -68,6 +70,13 @@ const SPELLS := {
 
 static func t(type_key: String) -> Dictionary:
 	return TYPES[type_key]
+
+## The price of one recruit: its gold and its materials.
+static func price(type_key: String) -> Dictionary:
+	var info: Dictionary = TYPES[type_key]
+	var out := {"gold": int(info["cost"])}
+	out.merge(info.get("needs", {}))
+	return out
 
 ## The creature name for a group of `count`: "Fog Wisp" for one, "Fog Wisps" otherwise.
 static func group_name(type_key: String, count: int) -> String:

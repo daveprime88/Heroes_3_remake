@@ -221,14 +221,14 @@ func test_a_save_from_before_guess_and_homes_still_loads() -> void:
 
 ## A player who updates the app in the middle of a battle sees the battle she
 ## left. Each save in tests/old_saves was written mid-battle by an earlier
-## build (version code 1 or 2), and its .expect file holds the outcome and the
+## build (version code 1 or 2, or version 0.5.0), and its .expect file holds the outcome and the
 ## stacks that build showed: [id, count, top health, marked, cell]. In these
 ## battles a counter-strike hit a stack that Glimmer had marked.
 func test_a_battle_saved_by_an_earlier_build_resumes_as_it_was() -> void:
 	var dir := "res://tests/old_saves/"
 	var files := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.ends_with(".json"))
 	files.sort()
-	eq(files.size(), 4, "old saves")
+	eq(files.size(), 5, "old saves")
 	for f in files:
 		var want: Dictionary = JSON.parse_string(_read(dir + f.replace(".json", ".expect")))
 		var g := _game("old_battle")

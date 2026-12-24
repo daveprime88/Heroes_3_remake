@@ -100,12 +100,36 @@ func test_a_new_dwelling_strengthens_the_army_before_day_eight() -> void:
 
 ## The balance style that builds by hand follows the Defence plan with the
 ## steward off, so the simulation measures dwellings that the player builds.
+## The Hill Stables need more timber than the start stock keeps after the
+## Briar Range. The hand builder who never trades stops at the Briar Range,
+## and the one who buys at the market builds the Stables too.
 func test_the_hand_building_style_builds_dwellings_itself() -> void:
 	const Player := preload("res://tests/balance_player.gd")
 	const Run := preload("res://tests/balance_run.gd")
-	game.new_game("spellcaster", 3)
-	var p = Player.new(game, "bram", Run.STYLES["manual_build"])
-	check(p.play(), "the ending: " + p.stuck_reason)
-	for task in ["auto_build", "auto_recruit", "auto_send"]:
-		eq(game.state["town"][task], false, task + " stays off")
-	check(game.state["town"]["built"].has("briar") and game.state["town"]["built"].has("stables"), "built " + str(game.state["town"]["built"].keys()))
+	for style in ["manual_build", "market_buyer"]:
+		game.new_game("spellcaster", 3)
+		var p = Player.new(game, "bram", Run.STYLES[style])
+		check(p.play(), style + " reaches the ending: " + p.stuck_reason)
+		for task in ["auto_build", "auto_recruit", "auto_send"]:
+			eq(game.state["town"][task], false, style + ": " + task + " stays off")
+		var built: Dictionary = game.state["town"]["built"]
+		check(built.has("briar"), style + " built " + str(built.keys()))
+		eq(built.has("stables"), style == "market_buyer", style + " built the Stables")
+		eq(p.trades.is_empty(), style == "manual_build", style + " traded " + str(p.trades))
+
+## The simulator counts Hillrunners that join from the town, although the
+## start army already holds Hillrunners. Before, the measure of the first
+## day a higher-tier unit joins never counted a Hillrunner.
+func test_the_simulator_counts_hillrunners_that_join_from_town() -> void:
+	const Player := preload("res://tests/balance_player.gd")
+	const Run := preload("res://tests/balance_run.gd")
+	game.new_game("guardian", 4)
+	var p = Player.new(game, "bram", Run.STYLES["bot"])
+	for a in game.state["army"]:
+		p.start_kinds.append(a["type"])
+	check("hillrunner" in p.start_kinds, "the start army holds Hillrunners")
+	p._note_army()
+	check(not p.first_join.has("hillrunner"), "the start army is no join")
+	game.state["town"]["garrison"]["hillrunner"] = 2
+	p._note_army(Town.call_reinforcements(game.state))
+	eq(p.first_join.get("hillrunner", -1), int(game.state["day"]), "the town's Hillrunners count as a join")

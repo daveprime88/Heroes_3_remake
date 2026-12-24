@@ -38,6 +38,8 @@ var _pressed := false
 var _stars: PackedVector2Array
 ## Number of redraws, for the idle-cost test.
 var draws := 0
+## How the last redraw marked each material site: "claimed" or "open".
+var site_marks := {}
 ## Seconds that a ring on a tile lasts, such as on a crossing that just opened.
 const PULSE_TIME := 4.0
 ## The tile that the ring marks, the tiles that show through the fog under
@@ -143,6 +145,7 @@ func _draw() -> void:
 
 func _draw_landmarks() -> void:
 	var k := map_rect().size.x / World.WIDTH
+	site_marks.clear()
 	for o in Game.visible_objects():
 		var p: Vector2i = o["pos"]
 		if not Game.is_explored(p):
@@ -164,6 +167,22 @@ func _draw_landmarks() -> void:
 			"guard":
 				draw_circle(c, k * 0.5, Color(0.2, 0.02, 0.02))
 				draw_circle(c, k * 0.36, Color(0.92, 0.3, 0.25))
+			"site":
+				_draw_site(o, c, k)
+
+## A material site: a square in its material's colour. Saltmere's own sites
+## are filled and framed in gold. A site still to claim is an outline.
+func _draw_site(o: Dictionary, c: Vector2, k: float) -> void:
+	var tint: Color = ResourceArt.TINT[o["resource"]]
+	var outer := Rect2(c - Vector2(k, k) * 0.8, Vector2(k, k) * 1.6)
+	draw_rect(outer, FRAME_DARK)
+	if Materials.claimed(Game.state, o["id"]):
+		draw_rect(outer.grow(-k * 0.12), UI.GOLD)
+		draw_rect(outer.grow(-k * 0.34), tint)
+		site_marks[o["id"]] = "claimed"
+	else:
+		draw_rect(outer.grow(-k * 0.2), tint, false, maxf(1.5, k * 0.3))
+		site_marks[o["id"]] = "open"
 
 func _draw_route() -> void:
 	if map == null or map.preview.is_empty():

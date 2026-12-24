@@ -7,6 +7,8 @@ const LANDMARKS := preload("res://assets/art/landmarks.png")
 const JOURNEY := preload("res://assets/art/journey.png")
 const RESOURCES := preload("res://assets/art/resources.png")
 const FIELDS := preload("res://assets/art/battlefields.png")
+const MILL := preload("res://assets/art/battlefield_mill.png")
+const MARKET_STALLS := preload("res://assets/art/market_stalls.png")
 
 # Source pixels measured from the top left. The wings and spears extend past
 # nominal grid lines, so equal-sized cells would clip the painted silhouettes.
@@ -60,20 +62,25 @@ const FINDS := {
 	"bronze": Rect2(1154, 632, 412, 367),
 	"log_page": Rect2(1703, 646, 401, 340),
 }
+# Each pair shares a base width so the counter stays in place when the awning opens.
+const STALLS := [
+	[Rect2(14, 8, 489, 480), Rect2(14, 522, 489, 500)],
+	[Rect2(526, 8, 489, 480), Rect2(526, 522, 489, 500)],
+	[Rect2(1038, 8, 490, 480), Rect2(1038, 522, 490, 500)],
+]
 ## One picture for each town building, all 3:2. `sheet` names a painting in
 ## this folder. Two crops of one painting share at most a tenth of either.
 ## `front` puts that creature in front of the crop, where the painting has no
 ## clear subject for the building. `at` is the creature's box as fractions of
 ## the picture, measured from the top left. Its bottom edge stands on ground
 ## in the painting. `tint` shades the creature to the painting's light.
-## `glow` is a warm fire at (x, y) with radius r, as fractions of the height.
 const BUILDINGS := {
 	"hall": {"sheet": "saltmere", "rect": Rect2(1185, 215, 375, 250)},
 	"belltower": {"sheet": "homecoming", "rect": Rect2(1580, 0, 270, 180)},
 	"inn": {"sheet": "saltmere", "rect": Rect2(840, 330, 375, 250)},
 	"barracks": {"sheet": "saltmere", "rect": Rect2(420, 520, 330, 220),
 		"front": "quay_guard", "at": Rect2(0.2, 0.12, 0.26, 0.5), "tint": Color(0.94, 0.94, 1.0)},
-	"forge": {"sheet": "saltmere", "rect": Rect2(550, 340, 300, 200), "glow": Vector3(0.79, 0.7, 0.2)},
+	"forge": {"sheet": "forge", "rect": Rect2(0, 0, 375, 250)},
 	"study": {"sheet": "harbour", "rect": Rect2(1170, 250, 330, 220)},
 	"library": {"sheet": "saltmere", "rect": Rect2(950, 20, 330, 220)},
 	"granary": {"sheet": "saltmere", "rect": Rect2(1470, 0, 300, 200)},
@@ -112,7 +119,14 @@ static func find(key: String) -> Texture2D:
 		return null
 	return _region("find/" + key, RESOURCES, FINDS[key])
 
+static func stall(index: int, open: bool) -> Texture2D:
+	var design := posmod(index, STALLS.size())
+	var state := int(open)
+	return _region("stall/%d/%d" % [design, state], MARKET_STALLS, STALLS[design][state])
+
 static func battlefield(terrain: String) -> Texture2D:
+	if terrain == "mill":
+		return _region("field/mill", MILL, Rect2(0, 1, 1254, 414))
 	# Omit the two transition pixels along each painted horizon.
 	var y := 419 if terrain == "market" else (837 if terrain == "shore" else 1)
 	return _region("field/" + str(y), FIELDS, Rect2(0, y, 1254, 414))

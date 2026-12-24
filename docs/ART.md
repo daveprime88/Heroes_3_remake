@@ -111,14 +111,35 @@ Enforce the geometric grid of 2 columns, 3 rows strictly. Make each wide little 
 
 ## Town building pictures
 
-No new painting was made for the town screen. `BUILDINGS` in the [Godot loader](../game/assets/art/art.gd) crops one 3:2 rectangle from an existing painting for each of the 12 buildings, and no two buildings share a rectangle. Nine crops come from `saltmere.png`, so most pictures match the place that the town screen rings in the panorama.
+`BUILDINGS` in the [Godot loader](../game/assets/art/art.gd) crops one 3:2 rectangle from an existing painting for each of the 12 buildings, and no two buildings share a rectangle. Six crops come from `saltmere.png`, the panorama behind the town screen.
 
-Three buildings use other paintings, because the panorama has no clear subject for them:
+The other six buildings use these paintings.
 
 | Building | Source | Why |
 | --- | --- | --- |
+| Anchor Forge | `forge.png` | The shipyard crop hid the purpose of the building. The new painting shows the anvil, anchor and furnace. |
 | Bell Tower | `homecoming.png`, the stone bell tower on the right | The panorama's bell sits inside the Town Hall's tower, so a crop of it repeats the Town Hall picture. |
+| Lamp Study | `harbour.png`, the waterfront houses | The windows show the lamplight. |
+| Gull Lookout | `harbour.png`, the lighthouse | The tower overlooks the approach by sea. |
 | Hill Stables | `homecoming.png`, the hillside cottages, with the Hillrunner from `troops.png` in front | The panorama's stables are a small house beside the windmill and show no horse. |
 | Briar Range | `harbour.png`, the misty wooded hills, with the Briar Scout from `troops.png` in front | The panorama's range is an arcade that looks like the Town Hall's cloister. |
 
 `game/ui/building_picture.gd` draws the crop and, where the table names one, the creature in front with a soft shadow. It also draws the state of the building on the picture. The gold coins for income are the gold pile from `journey.png`. The small icons for gold, strengths, morale, sight and growth are drawn in code by `game/ui/town_icon.gd`.
+
+## [battlefield_mill.png](../game/assets/art/battlefield_mill.png)
+
+```text
+Paint a single original 3:1 ultra-wide panorama for The Three Lanterns. Full bleed. A medieval mill meadow seen from a high balcony looking DOWN onto the grass. Detailed luminous gouache, naturalistic European fantasy miniature, finely brushed, autumn honey light and deep blue-green shadows. Strict layout: the bottom FOUR FIFTHS of the whole picture is one enormous flat EMPTY playing surface of muted olive-gold short grass and worn earth with subtle mottled brush texture, low contrast throughout, no path, no features. Confine all scenery to a very shallow ribbon at the very TOP. On the far upper bank at 61% across stands one distinctive cream stone windmill with a russet conical roof and four bold ivory cloth lattice sails in an X silhouetted against distant blue hills, all sails visible. A narrow blue sparkling mill stream crosses horizontally at its feet in the top fifth only. Little golden wheat fields and distant blue poplars. At extreme left edge only, a large old round millstone and sheaves. At extreme right edge only, a thin fringe of shaded reeds. No people, animals, text, grid, UI, borders or symbols.
+```
+
+## [market_stalls.png](../game/assets/art/market_stalls.png)
+
+```text
+Original transparent sprite sheet for The Three Lanterns. Landscape 3:2. Exactly THREE equal columns and TWO rows of isolated medieval wooden market stalls. Leave clear transparent gutters all around each object. Each column shows the SAME compact broad stall twice, identical size, footprint, angle and alignment, one directly above the other. High three-quarter view looking down on the front and a little of the right side. Each stall slightly wider than tall, fills most of its square. Rich hand-painted fantasy gouache miniature with crisp silhouettes, warm light from upper left, carved oak and brass, strong readable shapes at 50 pixels. TOP ROW all three stalls CLOSED, cold and dark, counters tightly shuttered, draped with tied-down dull blue-grey cloth, lamps completely unlit, no goods. BOTTOM ROW same three stalls OPEN, each with a bright scalloped striped canopy extended, a small glowing amber lantern on a post and goods neatly displayed ON the counter. Left column red and cream fruit seller with apples, middle blue and cream cloth merchant with colourful folded fabrics, right saffron and cream baker with golden loaves. No people, animals, text, labels, frames, outlines, grid lines, ground, scenery, loose objects or cast shadows. Transparent background.
+```
+
+## [forge.png](../game/assets/art/forge.png)
+
+```text
+Paint one original 3:2 landscape illustration for the Anchor Forge building card in The Three Lanterns. A close view into a medieval harbour smithy at blue twilight. Romantic, richly detailed hand-painted oil and gouache fantasy miniature. A large unmistakable dark iron ships anchor with curved flukes leans against a timber post at left, a heavy chain draped over it. A handsome steel anvil on an oak block dominates the lower middle, its bevel catching orange firelight. Behind it at right a blazing orange furnace in a rough stone arch illuminates tongs, brick and blackened timbers. Through the open workshop beyond the anvil glimpse the tranquil deep teal harbour of Saltmere with a mast and salmon tiled stone houses under a periwinkle evening sky. Strong simple silhouettes readable at thumbnail size, warm apricot highlights and deep cool blue shadows, believable craft details and painterly brushwork. Full bleed. No people, animals, writing, logos, borders or UI.
+```

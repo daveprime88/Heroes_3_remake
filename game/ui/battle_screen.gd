@@ -2265,17 +2265,22 @@ const LIT := Color(1.6, 1.4, 0.8)
 const LIT_TIME := 0.9
 ## Retry and Back to the map on a defeat. Empty after a win.
 var _lit_buttons: Array = []
+## The fade of the last light. A new Back stops it, so that two fades never
+## set the same buttons.
+var _lit_tween: Tween
 
 ## Android Back on a defeat takes no decision. It lights Retry and Back to the
 ## map for a moment, so the player sees the two ways on.
 func _light_result_choices() -> void:
-	if _lit_buttons.is_empty():
+	var lit := _lit_buttons.filter(func(b): return is_instance_valid(b) and not b.disabled)
+	if lit.is_empty():
 		return
-	var tw := create_tween().set_parallel(true)
-	for b: Button in _lit_buttons:
-		if is_instance_valid(b) and not b.disabled:
-			b.modulate = LIT
-			tw.tween_property(b, "modulate", Color.WHITE, LIT_TIME).set_delay(0.3)
+	if _lit_tween and _lit_tween.is_valid():
+		_lit_tween.kill()
+	_lit_tween = create_tween().set_parallel(true)
+	for b: Button in lit:
+		b.modulate = LIT
+		_lit_tween.tween_property(b, "modulate", Color.WHITE, LIT_TIME).set_delay(0.3)
 
 ## The advice after a lost battle with a stack to protect, beside its picture.
 ## Renewing the shield is advice only when the hero knows Lantern Ward and the

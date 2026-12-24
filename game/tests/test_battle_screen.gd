@@ -885,6 +885,31 @@ func test_back_on_a_defeat_lights_both_ways_on() -> void:
 	eq(go.modulate, Color.WHITE, "after a win Back lights nothing")
 	_close(bs)
 
+## Steps every running tween in the tree by `sec`, as frames would.
+func _step_tweens(sec: float) -> void:
+	for tw in game.get_tree().get_processed_tweens():
+		if tw.is_valid() and tw.is_running():
+			tw.custom_step(sec)
+
+## A second Back while the two ways on still fade lights them again at once.
+## The fade of the first Back stops, so it cannot pull the light back down,
+## and the buttons end plain.
+func test_a_second_back_lights_both_ways_on_again() -> void:
+	var bs := _lost_screen(func(s): s["town"]["garrison"] = {"quay_guard": 8})
+	var retry: Button = _find(bs._result_panel, "Button", "Try again")
+	var leave: Button = _find(bs._result_panel, "Button", "Back to the map")
+	bs.handle_back()
+	_step_tweens(0.75)
+	check(retry.modulate.r < BattleScreen.LIT.r - 0.2, "the first light fades: %s" % retry.modulate)
+	bs.handle_back()
+	_step_tweens(0.05)
+	eq(retry.modulate, BattleScreen.LIT, "a second Back lights Try again again")
+	eq(leave.modulate, BattleScreen.LIT, "a second Back lights Back to the map again")
+	_step_tweens(2.0)
+	eq(retry.modulate, Color.WHITE, "Try again ends plain")
+	eq(leave.modulate, Color.WHITE, "Back to the map ends plain")
+	_close(bs)
+
 ## Without ready troops or spare gold the panel keeps its plain choices.
 func test_defeat_without_possible_help_has_no_help_button() -> void:
 	var bs := _lost_screen(func(s):

@@ -2187,3 +2187,91 @@ func test_the_recap_shows_a_gold_candle() -> void:
 	check(not "candle" in kinds, "the recap has no blue candle")
 	recap.free()
 	_kill()
+
+# --- The morning report after a stop (playtest F08) ---------------------------
+
+## Opens the map of the saved game on a new main screen, as after Begin.
+func _open_map() -> Control:
+	main = Main.new()
+	main.size = Vector2(1600, 720)
+	game.get_tree().root.add_child(main)
+	main.show_adventure()
+	await _frames(3)
+	return main.adventure
+
+## A stop soon after the morning report, before the player does anything
+## more, still shows the report on Continue. Both nights here bring only
+## gold, whose report is the shortest. After a Camp and walk on night the
+## walk starts as the report ends, and saves only when it stops. The
+## replayed report shows once: after it, Continue shows none.
+func test_a_stop_just_after_the_morning_report_shows_it_again_once() -> void:
+	for kind in ["end day", "camp and walk on"]:
+		_new_save("guardian", 5)
+		game.set_flag("moth")
+		game.state["hero"]["mp"] = 0
+		game.save()
+		var adv := await _open_map()
+		if kind == "camp and walk on":
+			var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(9, 3), true)
+			await adv._walk(found["path"], found["costs"], {})
+			check(not adv.journey.is_empty(), "%s: a journey waits for the night" % kind)
+			adv.walk_on()
+		else:
+			adv._end_day()
+		await _frames(2)
+		check(adv.day_changing(), "%s: the report shows" % kind)
+		if not adv.day_changing():
+			_kill()
+			continue
+		eq(adv._day_change.entries.size(), 1, "%s: the night brought only gold: %s" % [kind, adv._day_change.entries])
+		adv._day_change.finish()
+		await _frames(1)
+		if kind == "camp and walk on":
+			check(adv.map.walking, "the walk is under way")
+		check(not game.state.has("report_day"), "%s: the game forgets the report" % kind)
+		eq(_saved().get("report_day", 0), 2, "%s: the save keeps the report's day" % kind)
+		# The app stops here.
+		await _continue_game()
+		await _frames(3)
+		var again: Control = main.adventure
+		check(again.day_changing(), "%s: Continue shows the report again" % kind)
+		if again.day_changing():
+			eq(again._day_change.day, 2, "%s: the report of day 2" % kind)
+			again._day_change.finish()
+			await _frames(1)
+		eq(_saved().get("report_day", 0), 0, "%s: once replayed, the save forgets it" % kind)
+		await _continue_game()
+		await _frames(3)
+		check(not main.adventure.day_changing(), "%s: a second Continue shows no report" % kind)
+		_kill()
+
+## A level-up that Continue shows over the map comes first. The morning report
+## waits under it and shows once the level-up is chosen.
+func test_a_saved_level_up_comes_before_the_replayed_report() -> void:
+	_new_save("guardian", 6)
+	game.state["day"] = 3
+	game.state["town"]["last_day"] = 3
+	game.state["town"]["news"] = ["Day 3: +500 gold.", "Hester hired 4 Quay Guards for the garrison."]
+	game.state["report_day"] = 3
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	check(_levelup_open(), "the level-up shows")
+	check(not main.adventure.day_changing(), "the report waits under the level-up")
+	eq(game.state.get("report_day", 0), 3, "the report is still due")
+	var choose := _control("Choose")
+	if choose == null:
+		check(false, "a Choose button")
+		_kill()
+		return
+	choose.pressed.emit()
+	await _frames(3)
+	check(not _levelup_open(), "the level-up is chosen")
+	check(main.adventure.day_changing(), "the report shows after the level-up")
+	if main.adventure.day_changing():
+		eq(main.adventure._day_change.day, 3, "the report of day 3")
+		main.adventure._day_change.finish()
+		await _frames(1)
+	eq(_saved().get("report_day", 0), 0, "the save forgets the report")
+	_kill()

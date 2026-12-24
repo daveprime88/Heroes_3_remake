@@ -165,6 +165,8 @@ var _portrait_key := ""
 ## The change of day while it shows, and the moves the Moves bar shows until
 ## morning fills it. A negative value shows the hero's moves.
 var _day_change: Control
+## True while the change of day on screen replays a report after Continue.
+var _replaying := false
 var _moves_shown := -1.0
 var _moves_fill: Tween
 ## Three lanterns and four candle memories under the army.
@@ -1193,9 +1195,14 @@ func _on_day_changed() -> void:
 	# A rest on a journey walks on at once, and the walk takes the troops.
 	if not _busy:
 		_morning_troops()
+	# The save keeps the report's day until the next save, so a stop before
+	# the player does anything more, as during the walk after Camp and walk
+	# on, shows the report again on Continue. A replayed report shows once.
 	if Game.state.has(REPORT_KEY):
 		Game.state.erase(REPORT_KEY)
-		Game.save()
+		if _replaying:
+			Game.save()
+	_replaying = false
 	# A double tap that skips the night must not walk with its second tap, or
 	# press a button in the sidebar.
 	map.taps_ignored_until = Time.get_ticks_msec() + TAP_GRACE_MS
@@ -1219,9 +1226,11 @@ func _shield_taps() -> void:
 	_tap_shield.add_child(timer)
 	add_child(_tap_shield)
 
-## After a stop of the app during a morning report, Continue shows that
-## report again. It waits a frame, so that a story, a level-up or a notice
-## that Continue opens over the map comes first, and then it shows nothing.
+## After a stop of the app during a morning report, or after it before the
+## next save, Continue shows that report again. It waits a frame, so that a
+## story, a level-up or a notice that Continue opens over the map comes first.
+## After a story it shows nothing. After a level-up or a notice it shows once
+## the page closes.
 func _replay_morning() -> void:
 	if Game.state.is_empty() or not is_inside_tree():
 		return
@@ -1229,10 +1238,11 @@ func _replay_morning() -> void:
 	if not (day is int or day is float) or int(day) != int(Game.state["day"]):
 		return
 	await get_tree().process_frame
+	while is_inside_tree() and _overlay_open() and _story_free():
+		await get_tree().process_frame
 	if not is_inside_tree() or Game.state.get(REPORT_KEY, 0) != day:
 		return
-	var calm: bool = String(Game.state.get("pending_story", "")) == "" and Game.state["ending"] == "" \
-		and Game.state.get("battle", {}).is_empty() and not _overlay_open()
+	var calm: bool = _story_free() and not _overlay_open()
 	var report := DayChange.last_morning(Game.state)
 	if not calm or report.is_empty() or day_changing() or day_change_scale <= 0.0:
 		Game.state.erase(REPORT_KEY)
@@ -1242,7 +1252,13 @@ func _replay_morning() -> void:
 	dc.setup(int(Game.state["day"]), report, (int(Game.state["day"]) - 1) % 7 == 0, false, Sound.reduced_motion, day_change_scale)
 	dc.finished.connect(_on_day_changed)
 	_day_change = dc
+	_replaying = true
 	add_child(dc)
+
+## True while no story, ending or battle waits, so a morning report may show.
+func _story_free() -> bool:
+	return not Game.state.is_empty() and String(Game.state.get("pending_story", "")) == "" \
+		and Game.state["ending"] == "" and Game.state.get("battle", {}).is_empty()
 
 ## With Auto-send on, the troops that came overnight to the station beside
 ## the camp join at dawn, after the morning report, as on a walk past it: by

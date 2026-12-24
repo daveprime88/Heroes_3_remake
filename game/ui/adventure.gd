@@ -1871,7 +1871,8 @@ func _glow_town(tick: bool = true) -> void:
 
 ## Gives `b` a pulsing gold frame while `on`. `was_on` is the frame's state
 ## from the last call. The frame comes and goes at once, but the pulse changes
-## only when `tick` is true. With reduced motion the frame holds still.
+## only when `tick` is true. With reduced motion, and once ambient motion has
+## settled, the frame holds still, so the phone draws no frames at rest.
 ## Returns `on`.
 func _glow(b: Button, on: bool, was_on: bool, tick: bool) -> bool:
 	if on == was_on and not tick:
@@ -1892,7 +1893,7 @@ func _glow(b: Button, on: bool, was_on: bool, tick: bool) -> bool:
 		else:
 			b.remove_theme_color_override("font_color")
 	var k := 1.0
-	if on and not Sound.reduced_motion:
+	if on and not Sound.reduced_motion and not preload("res://ui/calm.gd").settled():
 		k += 0.35 * (0.5 + 0.5 * sin(Time.get_ticks_msec() / 220.0))
 	var tint := Color(k, k, k)
 	if b.self_modulate != tint:

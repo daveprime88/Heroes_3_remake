@@ -2973,3 +2973,34 @@ func test_a_new_map_uses_the_ground_baked_before() -> void:
 	check(adv.map._bake_vp == ground and adv.map._mask_vp == mask, "the next map uses the same bake")
 	await _frames(2)
 	check(is_instance_valid(ground) and ground.get_parent() == tree.root, "the bake waits under the scene root")
+
+## The End day button stops its pulse once ambient motion has settled, so a
+## phone left on the map with no moves draws no frames. A touch starts the
+## pulse again.
+func test_the_end_day_glow_holds_still_once_settled() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", Vector2i(12, 10))
+	game.state["hero"]["mp"] = 0
+	adv._info.text = Adventure.HINTS["end_day"]
+	Calm.touched()
+	var seen := {}
+	for i in 6:
+		adv._glow_town(true)
+		seen[adv._end_day_btn.self_modulate] = true
+		await tree.create_timer(0.08).timeout
+	check(adv._end_day_glow, "the End day button glows while the hero has no moves")
+	check(seen.size() > 1, "the End day glow pulses after a touch")
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	adv._glow_town(true)
+	seen = {}
+	for i in 6:
+		adv._glow_town(true)
+		seen[adv._end_day_btn.self_modulate] = true
+		await tree.create_timer(0.08).timeout
+	eq(seen.size(), 1, "settled: the End day glow holds still")
+	check(adv._end_day_glow, "settled: the gold frame stays")
+	Calm.touched()
+	sound.reduced_motion = before

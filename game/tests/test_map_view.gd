@@ -586,6 +586,11 @@ func test_the_frame_rate_is_capped_at_60() -> void:
 	eq(int(ProjectSettings.get_setting("application/run/max_fps")), 60, "the project caps the frame rate")
 	eq(Engine.max_fps, 60, "the engine runs with the cap")
 
+## The game lets the phone turn its screen off after the phone's own timeout,
+## so a game left open does not keep the screen lit and drain the battery.
+func test_the_phone_screen_timeout_applies() -> void:
+	eq(ProjectSettings.get_setting("display/window/energy_saving/keep_screen_on"), false, "the project lets the screen turn off")
+
 ## Ambient motion redraws the map on every second frame of a 60 Hz screen, 30
 ## times a second, also when the frame times jitter a little round 1/60 s.
 func test_ambient_motion_keeps_its_pace_when_frame_times_jitter() -> void:

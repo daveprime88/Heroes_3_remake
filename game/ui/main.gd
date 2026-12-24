@@ -17,6 +17,7 @@ const CompanionChoice := preload("res://ui/companion_choice.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
 const RewardIcon := preload("res://ui/reward_icon.gd")
 const GoldCandle := preload("res://ui/gold_candle.gd")
+const Calm := preload("res://ui/calm.gd")
 
 var screen: Control
 var adventure: Control
@@ -26,6 +27,8 @@ func _ready() -> void:
 	theme = UI.theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().set_auto_accept_quit(false)
+	# Every touch from now on keeps ambient motion running. See ui/calm.gd.
+	Calm.touched()
 	Game.save_problem.connect(_show_save_problem, CONNECT_DEFERRED)
 	if OS.get_name() == "Android":
 		_fit_phone()

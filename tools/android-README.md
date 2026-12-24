@@ -78,6 +78,40 @@ The `-r` option preserves the save when you install an update. Uninstalling the 
 5. Play offline and close the app during a battle.
 6. Continue the battle and check that the previous attack resolved once.
 
+## Performance
+
+The benchmark opens the map, a town and a battle in a real window. It counts the frames that Godot draws, the canvas redraws and the draw calls, and times the map redraw. Run it on a copy of the game with a private home folder, so that it cannot touch your save.
+
+```sh
+godot="$HOME/.local/share/three-lanterns-toolchain/Godot.app/Contents/MacOS/Godot"
+work=$(mktemp -d)
+cp -R game "$work/game" && mkdir "$work/home" && cd "$work/game"
+HOME="$work/home" "$godot" --headless --editor --path . --import
+HOME="$work/home" "$godot" --path . --resolution 1600x720 --audio-driver Dummy \
+  --rendering-method gl_compatibility --script res://tests/perf_bench_main.gd \
+  -- --out="$work" --tag=now
+```
+
+The benchmark prints a table and writes `perf_now.md` in `$work`. Counts are more reliable than times, because the Mac changes its clock speed. The script `res://tests/perf_shots_main.gd` takes screenshots with reduced motion. Give it `--out=<folder>`, and give it `--compare=<folder>` to count the pixels that differ from an earlier set.
+
+These numbers come from an Apple M5 Pro Mac with a 60 Hz screen at 1600x720. Before the change, Godot drew 120 frames a second on this Mac, because nothing capped the rate.
+
+| Scene | Frames a second, 0.5.0 | Frames a second, now |
+| --- | --- | --- |
+| Map at rest | 120 | 30 |
+| Map a minute after the last touch | 120 | 0 |
+| Map with reduced motion | 120 | 0 |
+| Map scroll | 120, with the objects late on 178 of 234 moving frames | 60 while the view moves, with the objects late on 0 of 240 moving frames |
+| Hero walk | 120, with 120 full map redraws a second | 60, with at most 30 redraws of the objects a second |
+| Town at rest | 18 | 20 |
+| Town a minute after the last touch | 18 | 0 |
+| Town over the map | 120 | 20 |
+| Battle at rest | 120 | 30 |
+| Battle a minute after the last touch | 120 | 0 |
+| Second map build, to the first frame | 168 ms | 14 ms |
+
+Nobody has measured the heat or the battery on a phone. On a phone, check that the map scroll follows the finger, and check how warm the phone is after 15 minutes of play.
+
 ## Troubleshooting
 
 - **Black screen after launch.** Check the actual frame. The Android 36 emulator reported a successful start with Vulkan but failed to present a frame. The project uses the OpenGL ES compatibility renderer.

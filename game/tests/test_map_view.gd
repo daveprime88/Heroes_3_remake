@@ -482,3 +482,40 @@ func test_the_homecoming_turns_every_candle_gold() -> void:
 	_done(mv)
 
 const GoldCandle := preload("res://ui/gold_candle.gd")
+
+# --- Power -----------------------------------------------------------------------
+
+## Ambient motion settles a minute after the last touch and starts again at
+## the next touch. Before the first touch nothing settles.
+func test_ambient_motion_settles_a_minute_after_the_last_touch() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	Calm.touched()
+	check(not Calm.settled(), "a touch keeps the motion running")
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS - 1000)
+	check(not Calm.settled(), "59 seconds after a touch the motion still runs")
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	check(Calm.settled(), "61 seconds after a touch the motion has settled")
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	if sound != null:
+		var before: bool = sound.reduced_motion
+		sound.reduced_motion = false
+		var mv := _view()
+		check(not Calm.settled(), "a new map counts as a touch")
+		Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+		var t: float = mv._anim
+		mv._process(0.5)
+		eq(mv._anim, t, "the settled map holds still")
+		check(not mv.ambient_running(), "no ambient motion once settled")
+		mv.walking = true
+		mv._process(0.5)
+		check(mv._anim > t, "a walk moves the map although nobody touched it")
+		mv.walking = false
+		sound.reduced_motion = before
+		_done(mv)
+	Calm.touched()
+
+## The frame rate is capped at 60, so a 120 Hz phone does not draw twice as
+## many frames as the game needs.
+func test_the_frame_rate_is_capped_at_60() -> void:
+	eq(int(ProjectSettings.get_setting("application/run/max_fps")), 60, "the project caps the frame rate")
+	eq(Engine.max_fps, 60, "the engine runs with the cap")

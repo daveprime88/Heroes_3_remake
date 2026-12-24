@@ -169,7 +169,8 @@ const JOINED_HOLD := 2.4
 const JOINED_FADE := 0.4
 var _panel_w := PANEL_MAX
 var _since_side := 0.0
-var _seen := ""
+var _seen: Array = []
+var _marks_cam := Vector2(INF, INF)
 var _portrait_key := ""
 ## The change of day while it shows, and the moves the Moves bar shows until
 ## morning fills it. A negative value shows the hero's moves.
@@ -656,13 +657,22 @@ func _process(delta: float) -> void:
 	if not Game.state.is_empty() and map.lanterns_shown() != _lanterns_seen:
 		_lanterns_seen = map.lanterns_shown()
 		_refresh()
+	# The town screen is opaque and covers the whole map, so the map hides
+	# under it and its shaders cost nothing there.
+	var covered := _town_open()
+	if map.visible == covered:
+		map.visible = not covered
+	# The camp marks sit on the big map, so they follow each move of the view.
+	if map.cam != _marks_cam:
+		_marks_cam = map.cam
+		_route_marks.queue_redraw()
 	_since_side += delta
 	_glow_town(_since_side >= 0.033)
 	if _since_side < 0.033:
 		return
 	_since_side = 0.0
 	# The minimap and the camp marks follow the camera, the route and the hero.
-	var key := "%s|%s|%d|%s|%d" % [map.cam.round(), map.hero_px.round(), int(map.preview_goal.x * 100 + map.preview_goal.y),
+	var key := [map.cam.round(), map.hero_px.round(), map.preview_goal,
 		map.preview.get("path", []).size(), int(Game.state.get("hero", {}).get("mp", 0))]
 	if key != _seen:
 		_seen = key
@@ -1550,6 +1560,19 @@ func walk_on() -> void:
 ## news can never push it out of view.
 func _say(summary: String, text: String) -> void:
 	_info.text = (text + "\n" + summary) if summary != "" else text
+
+## True while the town screen is open over this screen.
+func _town_open() -> bool:
+	var host := get_parent()
+	if host == null:
+		return false
+	for i in range(host.get_child_count() - 1, -1, -1):
+		var c := host.get_child(i)
+		if c == self:
+			return false
+		if c.has_meta("town") and c is Control and (c as Control).visible and not c.is_queued_for_deletion():
+			return true
+	return false
 
 ## True while a story page, a level-up choice or a panel covers the map.
 func _overlay_open() -> bool:

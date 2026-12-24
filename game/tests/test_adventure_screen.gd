@@ -2904,3 +2904,118 @@ func test_every_sidebar_candle_burns_at_the_ending() -> void:
 	for id in ids:
 		check(adv.candle_burns(id), id + " burns at the ending")
 	game.state["ending"] = ""
+
+# --- Power and smooth scrolling --------------------------------------------------
+
+## Counts the redraws of the map's world layer, where the objects are drawn.
+var _world_draws := 0
+
+func _count_world_draws() -> void:
+	_world_draws += 1
+
+## A drag moves the map's layers on every frame, so the objects stay on the
+## ground under them, and it redraws the objects only when the view has moved
+## far. Ambient motion waits while the finger is down.
+func test_a_drag_moves_the_map_layers_without_redrawing_them() -> void:
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", Vector2i(12, 10))
+	var mv: Control = adv.map
+	mv._world.draw.connect(_count_world_draws)
+	var start: Vector2 = mv.size / 2.0
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = start
+	mv._gui_input(press)
+	var at := start
+	var anim: float = mv._anim
+	_world_draws = 0
+	for i in 8:
+		at += Vector2(-16, 0)
+		var move := InputEventMouseMotion.new()
+		move.position = at
+		mv._gui_input(move)
+		await _frames(1)
+		check(mv.objects_cam().distance_to(mv.cam) < 0.01, "frame %d: the objects sit on the ground under them" % i)
+	check(mv.finger_drags(), "the finger drags the map")
+	check(_world_draws <= 1, "8 moves of 16 pixels redraw the objects at most once, when the drag begins: %d" % _world_draws)
+	eq(mv._anim, anim, "ambient motion waits during the drag")
+	for i in 12:
+		at += Vector2(-16, 0)
+		var move := InputEventMouseMotion.new()
+		move.position = at
+		mv._gui_input(move)
+		await _frames(1)
+	check(_world_draws >= 2, "a long drag redraws the objects before their edge shows")
+	press.pressed = false
+	press.position = at
+	mv._gui_input(press)
+	check(not mv.finger_drags(), "the finger is up")
+	await _frames(3)
+	check(mv._anim > anim, "ambient motion runs again after the drag")
+	mv._world.draw.disconnect(_count_world_draws)
+	sound.reduced_motion = before
+
+## With reduced motion the map draws its objects only after a change, and a
+## minute after the last touch the ambient motion settles, so a phone left on
+## the map draws nothing. A touch starts the motion again.
+func test_the_map_draws_nothing_at_rest_once_settled() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	await _make("guardian", Vector2i(12, 10))
+	var mv: Control = adv.map
+	mv._world.draw.connect(_count_world_draws)
+	sound.reduced_motion = true
+	await _frames(3)
+	_world_draws = 0
+	await _frames(10)
+	eq(_world_draws, 0, "reduced motion: no redraws at rest")
+	sound.reduced_motion = false
+	await _frames(2)
+	_world_draws = 0
+	await tree.create_timer(0.3).timeout
+	check(_world_draws >= 3, "ambient motion redraws the objects: %d in 0.3 s" % _world_draws)
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	await _frames(3)
+	_world_draws = 0
+	var anim: float = mv._anim
+	await tree.create_timer(0.3).timeout
+	eq(_world_draws, 0, "settled: no redraws")
+	eq(mv._anim, anim, "settled: nothing moves")
+	var key := InputEventKey.new()
+	key.keycode = KEY_SHIFT
+	key.pressed = true
+	tree.root.push_input(key)
+	await tree.create_timer(0.2).timeout
+	check(mv._anim > anim and _world_draws > 0, "a touch starts the motion again")
+	mv._world.draw.disconnect(_count_world_draws)
+	sound.reduced_motion = before
+
+## The town screen covers the whole map, so the map hides under it and costs
+## nothing there. It shows again when the town closes.
+func test_the_map_hides_under_the_town_screen() -> void:
+	await _make("guardian", World.START)
+	var town := Control.new()
+	town.set_meta("town", true)
+	holder.add_child(town)
+	await _frames(2)
+	check(not adv.map.visible, "the map hides under the town")
+	check(adv.visible and adv.minimap.is_visible_in_tree(), "the sidebar stays")
+	town.queue_free()
+	await _frames(2)
+	check(adv.map.visible, "the map shows again after the town")
+
+## A map screen that replaces another uses the ground that the first one
+## baked, so the map after a battle shows without baking again. Between map
+## screens the bake waits under the scene root.
+func test_a_new_map_uses_the_ground_baked_before() -> void:
+	await _make("guardian", World.START)
+	var ground: SubViewport = adv.map._bake_vp
+	var mask: SubViewport = adv.map._mask_vp
+	await _make("spellcaster", World.START)
+	check(adv.map._bake_vp == ground and adv.map._mask_vp == mask, "the next map uses the same bake")
+	await _frames(2)
+	check(is_instance_valid(ground) and ground.get_parent() == tree.root, "the bake waits under the scene root")

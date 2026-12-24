@@ -31,6 +31,8 @@ const LAND := {
 ## The big map. The minimap reads its camera, size and path preview.
 var map: Control
 var _terrain: ImageTexture
+## The painted terrain never changes, so every minimap shares one image.
+static var _terrain_img: Image
 var _fog_img: Image
 var _fog_tex: ImageTexture
 var _fog_src := "unset"
@@ -50,7 +52,9 @@ func _ready() -> void:
 	set_process(false)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_terrain = ImageTexture.create_from_image(_paint_terrain())
+	if _terrain_img == null:
+		_terrain_img = _paint_terrain()
+	_terrain = ImageTexture.create_from_image(_terrain_img)
 	_fog_img = Image.create(World.WIDTH, World.HEIGHT, false, Image.FORMAT_RGBA8)
 	_fog_tex = ImageTexture.create_from_image(_fog_img)
 	var rng := RandomNumberGenerator.new()

@@ -468,7 +468,10 @@ func _bg_rect() -> Rect2:
 # --- Event playback ------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_time += delta
+	# Once ambient motion has settled, the troops hold still until the next
+	# touch, so the field needs no redraw. See _schedule_redraw().
+	if not Calm.settled() or _busy():
+		_time += delta
 	fx.update(delta * _speed())
 	if _banner_t > 0:
 		_banner_t -= delta
@@ -487,7 +490,40 @@ func _process(delta: float) -> void:
 		_so = Vector2(sin(_time * 93.0), cos(_time * 71.0)) * fx.shake
 	else:
 		_so = Vector2.ZERO
-	queue_redraw()
+	_schedule_redraw(delta)
+
+const Calm := preload("res://ui/calm.gd")
+## Seconds after a touch during which the field redraws on every frame, so a
+## tap's highlight shows at once.
+const TOUCH_FRESH := 1.5
+var _redraw_t := 0.0
+var _was_busy := true
+
+## True while anything on the field moves for a reason other than ambient
+## motion: an order plays, an effect runs, or a number or banner shows.
+func _busy() -> bool:
+	var busy := _playing or (_anim != null and _anim.is_running()) or fx.busy() or not _floaters.is_empty() \
+		or _banner_t > 0.0 or _hero_cast > 0.0
+	for id in disp:
+		var d: Dictionary = disp[id]
+		busy = busy or d["flash"] > 0.0 or d["white"] > 0.0 or d["bump"] > 0.0
+	return busy
+
+## Redraws on every frame while anything moves or just after a touch. At
+## rest the troops breathe and the active ring pulses at 30 frames a second.
+## Once ambient motion has settled, the field holds still and draws nothing
+## until the next touch. Returns true if it asked for a redraw.
+func _schedule_redraw(delta: float) -> bool:
+	var busy := _busy()
+	var idle := Calm.idle_ms()
+	var fresh := idle < 0 or idle < TOUCH_FRESH * 1000.0
+	_redraw_t += delta
+	var due := busy or _was_busy or fresh or (_redraw_t >= 1.0 / 30.0 and not Calm.settled())
+	if due:
+		_redraw_t = 0.0
+		queue_redraw()
+	_was_busy = busy
+	return due
 
 func _after_events() -> void:
 	if _ev_i < battle.events.size():

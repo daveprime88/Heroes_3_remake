@@ -3776,4 +3776,26 @@ func test_a_disarmed_price_comes_back_through_one_place() -> void:
 			eq(int(b.get_meta("cost")), cost, "%s: the cost stays" % at)
 			eq(b.text, "%s · %d" % [verb, cost], "%s: the text matches the verb and the cost" % at)
 			check(b.icon != null, "%s: the coin stays" % at)
+
+## The town painting's mist, lights and gulls hold still once ambient motion
+## has settled, a minute after the last touch, and move again after a touch.
+func test_the_town_painting_settles_without_a_touch() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = game.get_node("/root/Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	_fresh()
+	var ts := _screen(true)
+	var vista: Control = ts.vista
+	vista._process(0.1)
+	var t: float = vista._t
+	check(t > 0.0, "the painting moves after the town opens")
+	Calm.pretend_idle(Calm.SETTLE_AFTER_MS + 1000)
+	vista._process(0.1)
+	vista._process(0.1)
+	eq(vista._t, t, "settled, the painting holds still")
+	Calm.touched()
+	vista._process(0.1)
+	check(vista._t > t, "a touch starts the motion again")
+	sound.reduced_motion = before
 	_close()

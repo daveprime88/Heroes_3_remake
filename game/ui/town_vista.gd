@@ -9,11 +9,13 @@ extends Control
 ##
 ## With Sound.reduced_motion on, nothing moves: the light layers are drawn once
 ## at their average brightness. Otherwise the animated layers redraw at most
-## FPS times a second, and not at all while the app is in the background.
+## FPS times a second, and not at all while the app is in the background or
+## once `Calm` says that ambient motion has settled.
 
 signal place_tapped(key: String)
 
 const SALTMERE := preload("res://assets/art/saltmere.png")
+const Calm := preload("res://ui/calm.gd")
 const FPS := 20.0
 ## Where the cover crop sits when the screen and the painting differ in shape.
 ## 0 shows the left or top edge, 1 the right or bottom edge. The foreground wall
@@ -110,6 +112,8 @@ func _ready() -> void:
 	_add_layer(CanvasItemMaterial.BLEND_MODE_MIX, _draw_life)
 	resized.connect(_redraw_all)
 	set_process(animating())
+	# A new screen is something new to look at, so its ambient motion starts.
+	Calm.touched()
 
 func _add_layer(mode: int, painter: Callable) -> void:
 	var c := Control.new()
@@ -172,6 +176,9 @@ func _process(delta: float) -> void:
 	if _reduced():
 		set_process(false)
 		_redraw_all()
+		return
+	# Settled: the painting holds still until the next touch.
+	if Calm.settled():
 		return
 	_t += delta
 	_acc += delta

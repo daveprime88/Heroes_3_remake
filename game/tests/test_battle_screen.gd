@@ -1432,7 +1432,7 @@ func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
 # --- The mill's battlefield and crowded count plates -----------------------
 
 ## The mill road and the mill lantern have their own field: not the glade's
-## painting, with the mill on the far bank and a well among the obstacles.
+## painting, with a windmill in it and a well among the obstacles.
 func test_the_mill_battles_have_their_own_field() -> void:
 	var expect := {"glade_wisps": "glade", "mill_drakes": "mill", "lantern_mill": "mill",
 		"bridge_sentries": "meadow", "moth_guard": "meadow", "lantern_market": "market",
@@ -1445,7 +1445,9 @@ func test_the_mill_battles_have_their_own_field() -> void:
 	check(BattleScreen.OBSTACLE_ART.has("mill"), "the mill has its own obstacles")
 	check("well" in BattleScreen.OBSTACLE_ART["mill"], "a well stands on the mill road")
 	check(BattleScreen.OBSTACLE_ART["mill"] != BattleScreen.OBSTACLE_ART["glade"], "not the glade's obstacles")
-	check(load("res://assets/art/art.gd").scenery("mill") != null, "the mill picture is there to paint on the far bank")
+	var Art: Script = load("res://assets/art/art.gd")
+	check((Art.battlefield("mill") as AtlasTexture).atlas != (Art.battlefield("glade") as AtlasTexture).atlas,
+		"the mill has its own painting, not the glade's")
 
 ## Two stacks that stand face to face in one row keep their count plates
 ## apart. A stack alone, or with stacks on both sides, keeps its plate at its
@@ -1524,3 +1526,33 @@ func test_a_battle_at_rest_redraws_at_most_30_times_a_second() -> void:
 	eq(asked, 10, "a burst of sparks redraws every frame")
 	Calm.touched()
 	_close(bs)
+
+# --- The mill's windmill and forecasts in a crowd --------------------------
+
+## The windmill in the mill painting stands beside the field at the three
+## screen sizes, clear of every hex, so no stack, count plate or obstacle can
+## stand on it. The painting still covers the screen, and some of the
+## windmill shows.
+func test_the_mill_windmill_stands_clear_of_the_field() -> void:
+	var data := _data([{"type": "quay_guard", "count": 12}], [{"type": "reed_drake", "count": 4}])
+	for w in [1600, 1560, 1280]:
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs.setup(bs.battle, "mill_drakes")
+		bs._layout()
+		if not bs.has_method("_windmill_rect"):
+			check(false, "%d: the screen knows where the windmill is" % w)
+			_close_sized(bs)
+			continue
+		var bg: Rect2 = bs._bg_rect()
+		check(bg.position.x <= 0.0 and bg.end.x >= w and bg.position.y <= 0.0 and bg.end.y >= 720.0, "%d: the painting covers the screen: %s" % [w, bg])
+		var mill: Rect2 = bs._windmill_rect()
+		check(mill.position.x < w - 100.0, "%d: at least 100 px of the windmill shows: %s" % [w, mill])
+		check(mill.size.y > 300.0, "%d: the windmill keeps its painted size: %s" % [w, mill])
+		var hex_right: float = bs._px(Vector2i(Hex.COLS - 1, 1)).x + sqrt(3.0) * bs.R / 2.0
+		check(mill.position.x >= hex_right, "%d: the windmill starts at %.0f, right of the field at %.0f" % [w, mill.position.x, hex_right])
+		for x in Hex.COLS:
+			for y in Hex.ROWS:
+				var c: Vector2 = bs._px(Vector2i(x, y))
+				for face in [-1.0, 1.0]:
+					check(not bs._figure_rect("storm_spirit", c, face).intersects(mill), "%d: a stack on %d,%d stands clear of the windmill" % [w, x, y])
+		_close_sized(bs)

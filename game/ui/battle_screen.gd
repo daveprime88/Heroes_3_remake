@@ -458,12 +458,38 @@ func _hero_hand() -> Vector2:
 		return Vector2(field_origin.x - R, field_origin.y - R * 1.5)
 	return r.position + Vector2(r.size.x * 0.8, r.size.y * 0.08)
 
+## The windmill in the mill painting, sails and garden wall included, in
+## painting pixels.
+const WINDMILL := Rect2(899, 2, 227, 220)
+## Space between the field's right edge and the windmill's left sail.
+const WINDMILL_GAP := 12.0
+
+## Where the painted battlefield goes: scaled to cover the screen and centred.
+## The windmill of the mill painting stands in the meadow, as tall as half the
+## field. Centred, its sails would stand behind the hexes at the right, where
+## enemy stacks stand. So the mill painting moves right until the windmill
+## clears the field, as far as the painting still covers the screen. On a
+## narrow screen part of the windmill is then past the right edge.
 func _bg_rect() -> Rect2:
 	var tex: Texture2D = UIArt.battlefield(terrain)
 	var sz := tex.get_size()
 	var k := maxf(size.x / sz.x, size.y / sz.y)
 	var s := sz * k
-	return Rect2((size - s) / 2.0, s)
+	var r := Rect2((size - s) / 2.0, s)
+	if terrain == "mill":
+		var want := _field_right() + WINDMILL_GAP - WINDMILL.position.x * k
+		r.position.x = clampf(want, size.x - s.x, 0.0)
+	return r
+
+## The right edge of the hex field: the far corner of the last hex in an odd row.
+func _field_right() -> float:
+	return field_origin.x - sqrt(3.0) * R / 2.0 + sqrt(3.0) * R * (Hex.COLS + 0.5)
+
+## Where the windmill of the mill painting is on the screen.
+func _windmill_rect() -> Rect2:
+	var bg := _bg_rect()
+	var k := bg.size.y / UIArt.battlefield(terrain).get_size().y
+	return Rect2(bg.position + WINDMILL.position * k, WINDMILL.size * k)
 
 # --- Event playback ------------------------------------------------------
 
@@ -1598,10 +1624,7 @@ func _draw() -> void:
 ## The painted battlefield, scaled to cover the screen, with a gentle vignette.
 func _draw_backdrop() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.08, 0.1))
-	if terrain == "mill":
-		_draw_mill_backdrop()
-	else:
-		draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
+	draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
 	if terrain == "glade":
 		# The glade shares the meadow painting, cooled towards evening.
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.12, 0.2, 0.2))
@@ -1612,29 +1635,6 @@ func _draw_backdrop() -> void:
 		PackedColorArray([dark, clear, clear, dark]))
 	draw_polygon(PackedVector2Array([Vector2(size.x - edge, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(size.x - edge, size.y)]),
 		PackedColorArray([clear, dark, dark, clear]))
-
-## Where the mill stands on the mirrored meadow painting: the middle of its
-## base and its height, in backdrop pixels.
-const MILL_FOOT := Vector2(700, 96)
-const MILL_HEIGHT := 84.0
-
-## The mill road shares the meadow painting, mirrored so the old oak stands
-## on the enemy's side, with the mill from the map on the far bank and the
-## gold of late afternoon over it.
-func _draw_mill_backdrop() -> void:
-	var bg := _bg_rect()
-	draw_set_transform(Vector2(size.x, 0), 0.0, Vector2(-1, 1))
-	draw_texture_rect(UIArt.battlefield(terrain), bg, false)
-	draw_set_transform(Vector2.ZERO)
-	var mill: Texture2D = UIArt.scenery("mill")
-	if mill:
-		var k := bg.size.x / 1254.0
-		var h := MILL_HEIGHT * k
-		var w := h * mill.get_width() / mill.get_height()
-		var foot := bg.position + MILL_FOOT * k
-		# Distance pales the mill towards the colour of the far hills.
-		draw_texture_rect(mill, Rect2(foot - Vector2(w / 2.0, h), Vector2(w, h)), false, Color(0.86, 0.84, 0.8))
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.36, 0.08, 0.16))
 
 ## Dark bands behind the top and bottom bars, so text stays readable over art.
 func _draw_hud_backing() -> void:

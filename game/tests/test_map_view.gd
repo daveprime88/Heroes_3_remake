@@ -519,3 +519,29 @@ func test_ambient_motion_settles_a_minute_after_the_last_touch() -> void:
 func test_the_frame_rate_is_capped_at_60() -> void:
 	eq(int(ProjectSettings.get_setting("application/run/max_fps")), 60, "the project caps the frame rate")
 	eq(Engine.max_fps, 60, "the engine runs with the cap")
+
+## Ambient motion redraws the map on every second frame of a 60 Hz screen, 30
+## times a second, also when the frame times jitter a little round 1/60 s.
+func test_ambient_motion_keeps_its_pace_when_frame_times_jitter() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var sound: Node = Engine.get_main_loop().root.get_node_or_null("Sound")
+	var before: bool = sound.reduced_motion if sound != null else false
+	if sound != null:
+		sound.reduced_motion = false
+	var mv := _view()
+	Calm.touched()
+	mv._process(0.1)
+	# The layers drew at this camera, so only ambient motion asks for a redraw.
+	mv._world_cam = mv.cam
+	mv._hero_cam = mv.cam
+	mv._top_cam = mv.cam
+	mv._process(0.1)
+	var ticks := 0
+	for i in 60:
+		mv._process(0.0166 if i % 2 == 0 else 0.0167)
+		if mv._since_draw == 0.0:
+			ticks += 1
+	check(ticks >= 29 and ticks <= 31, "60 frames of about 1/60 s: %d ambient redraws" % ticks)
+	if sound != null:
+		sound.reduced_motion = before
+	_done(mv)

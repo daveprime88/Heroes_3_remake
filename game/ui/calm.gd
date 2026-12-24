@@ -14,6 +14,10 @@ extends RefCounted
 
 ## Milliseconds without a touch before ambient motion settles.
 const SETTLE_AFTER_MS := 60000
+## Seconds between two frames of ambient motion, for about 30 frames a
+## second. It is a little under 1/30 s, so that two frames of a 60 Hz screen
+## always reach it, also when frame times jitter round 1/60 s.
+const AMBIENT_STEP := 0.03
 
 static var _touch_ms := 0
 static var _started := false

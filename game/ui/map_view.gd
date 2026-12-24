@@ -59,7 +59,7 @@ const LAYER_MARGIN := 256.0
 ## The view counts as moving for this many seconds after it last moved.
 const MOVING_HOLD := 0.6
 ## Ambient motion redraws the world layer at most this often, in seconds.
-const AMBIENT_STEP := 1.0 / 30.0
+const AMBIENT_STEP := Calm.AMBIENT_STEP
 
 var cam := Vector2.ZERO
 var hero_px := Vector2.ZERO

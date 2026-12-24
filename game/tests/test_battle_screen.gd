@@ -1480,3 +1480,18 @@ func test_a_battle_at_rest_redraws_at_most_30_times_a_second() -> void:
 	eq(asked, 10, "a burst of sparks redraws every frame")
 	Calm.touched()
 	_close(bs)
+
+## A battle at rest redraws on every second frame of a 60 Hz screen, also when
+## the frame times jitter a little round 1/60 s.
+func test_a_battle_at_rest_keeps_its_pace_when_frame_times_jitter() -> void:
+	var Calm: Script = load("res://ui/calm.gd")
+	var bs := _screen(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 6}]))
+	bs._schedule_redraw(0.0)
+	Calm.pretend_idle(5000)
+	var asked := 0
+	for i in 60:
+		if bs._schedule_redraw(0.0166 if i % 2 == 0 else 0.0167):
+			asked += 1
+	check(asked >= 29 and asked <= 31, "60 frames of about 1/60 s: %d redraws" % asked)
+	Calm.touched()
+	_close(bs)

@@ -3,10 +3,11 @@ extends Control
 ##
 ## The painting fills the screen and brightens as buildings, family homes and
 ## lanterns return (see town_vista.gd). One compact panel in the lower left
-## holds the steward's plan. Buildings, Troops and Hero open in the same panel,
-## which then grows to full height but still leaves more than half of the
-## painting in view. Sending troops to the hero works only when the hero
-## stands at the town or a signal post.
+## holds the steward's plan, with the painting in view beside it. Buildings,
+## Troops and Hero open in the same panel, which then covers the painting
+## from edge to edge under the top bar, so their cards have room for larger
+## pictures and more columns. Sending troops to the hero works only when the
+## hero stands at the town or a signal post.
 ##
 ## Each job requires its own switch on the steward page. The troops page
 ## shares the same Auto-send switch. Choosing a plan assigns no jobs.
@@ -32,6 +33,19 @@ const PAGE_NAMES := {"steward": "Steward", "buildings": "Buildings", "troops": "
 const KEEP_NAMES := {"none": "None", "quarter": "A quarter", "half": "Half"}
 const TOP_BAR := 76.0
 const MARGIN := 16.0
+## The inner margin of the panel on a full page.
+const PAGE_PAD := 12.0
+## The space between two cards in a row.
+const CARD_GAP := 10.0
+## The narrowest card on a full page. A wider list gets more columns.
+const CARD_MIN := 340.0
+## The narrowest small card: a built building or a spell.
+const SMALL_MIN := 220.0
+## The narrowest troop card. The four kinds share one row at every phone size.
+const TROOP_MIN := 280.0
+## A card's picture on a full page is this many times as wide as it is tall,
+## so that a whole card fits the list's height.
+const PICTURE_SHAPE := 2.0
 # A tap this soon after a build or a look opens is part of the tap before it.
 const BUILD_REPEAT_MS := 600
 ## A purchase takes two taps. The first arms its button, and the button then
@@ -176,6 +190,17 @@ func _build_top_bar() -> void:
 	bar.add_child(chip)
 	bar.add_child(UI.button("Back to the map", func(): closed.emit(), 220))
 
+## The panel's frame. A full page is a little more opaque, because it covers
+## the painting, and keeps thinner margins, so its cards get the width.
+func _page_box(full: bool) -> StyleBoxFlat:
+	var s := UI.panel_box(Color(0.06, 0.08, 0.14, 0.96 if full else 0.9))
+	if full:
+		s.content_margin_left = PAGE_PAD
+		s.content_margin_right = PAGE_PAD
+		s.content_margin_top = PAGE_PAD
+		s.content_margin_bottom = PAGE_PAD
+	return s
+
 func _chip_box() -> StyleBoxFlat:
 	var s := UI.panel_box(Color(0.06, 0.08, 0.14, 0.82))
 	s.content_margin_top = 10
@@ -195,7 +220,8 @@ func _queue_layout() -> void:
 	_layout.call_deferred()
 
 ## Places the panel. The steward panel hugs the lower left. The other pages
-## take the left column at full height and stay under half the width.
+## cover the painting from the left margin to the right margin, under the top
+## bar.
 func _layout() -> void:
 	_layout_queued = false
 	if _panel == null:
@@ -215,12 +241,11 @@ func _layout() -> void:
 		_panel.position = Vector2(MARGIN, h - MARGIN - ph)
 		_panel.size = Vector2(pw, ph)
 	else:
-		var pw := clampf(w * 0.45, 480.0, 700.0)
 		_panel.position = Vector2(MARGIN, TOP_BAR)
-		_panel.size = Vector2(pw, max_h)
-		# The building cards take their width from the screen, so a new
-		# screen width builds them again.
-		if page == "buildings" and absf(_card_width() - _cards_width) > 0.5:
+		_panel.size = Vector2(w - 2 * MARGIN, max_h)
+		# The building and hero cards take their width from the screen, so a
+		# new screen width builds them again.
+		if page in ["buildings", "hero"] and absf(_card_width() - _cards_width) > 0.5:
 			_rebuild_cards.call_deferred()
 	_place_pin()
 	_in_layout = false
@@ -276,6 +301,7 @@ func _refresh() -> void:
 	_day.text = "Day %d" % int(st["day"])
 	_gold.text = "%d gold  ·  +%d a day" % [int(st["gold"]), Forecast.daily_income(st)]
 	vista.configure(st)
+	_panel.add_theme_stylebox_override("panel", _page_box(page != "steward"))
 	_fill_nav(town)
 	for c in _content.get_children():
 		_content.remove_child(c)
@@ -982,15 +1008,66 @@ static func _plural(t: String) -> String:
 
 # --- Buildings -----------------------------------------------------------
 
-## The width of one building card. Two cards share each row of the list.
+## The width of the list on a full page: the screen less its margins, the
+## panel's margins, the list's right margin and the scroll bar.
+func _list_width() -> float:
+	var w := size.x if size.x > 0.0 else 1600.0
+	return w - 2.0 * MARGIN - 2.0 * PAGE_PAD - 14.0 - 14.0
+
+## How many cards of at least `least` pixels share a row of the list.
+func _columns(least := CARD_MIN) -> int:
+	return clampi(floori((_list_width() + CARD_GAP) / (least + CARD_GAP)), 2, 8)
+
+## The width of one card in a row of `cols` cards.
+func _column_width(cols: int) -> float:
+	return floorf((_list_width() - (cols - 1) * CARD_GAP) / cols)
+
+## The width of one building card: three to a row at 1280 units, four at
+## the phones' widths.
 func _card_width() -> float:
-	var pw := clampf(size.x * 0.45, 480.0, 700.0) if size.x > 0.0 else 576.0
-	return floorf((pw - 36.0 - 14.0 - 14.0 - 10.0) * 0.5)
+	return _column_width(_columns())
+
+## The width of a small card: a built building or a spell.
+func _small_width() -> float:
+	return _column_width(_columns(SMALL_MIN))
+
+## The height of a picture `w` wide on a full page, no taller than the
+## picture of a card one column wide, so the cards of a row end level.
+func _pic_h(w: float, shape := PICTURE_SHAPE) -> float:
+	return minf(roundf(w / shape), roundf((_card_width() - 20.0) / shape))
+
+## Lays out `items` as cards in rows of `cols`, each made by
+## `make.call(item, width, wide)`. A last row with fewer cards shares the
+## list's width among them, so no row ends in a gap. A card at least twice a
+## column wide is `wide`: its picture sits on the left, a column wide, with
+## the words beside it. The first grid is named `grid_name`.
+func _card_rows(v: Control, items: Array, cols: int, make: Callable, grid_name := "") -> void:
+	var full := _list_width()
+	var cw := _column_width(cols)
+	var whole := items.size() - items.size() % cols
+	if whole > 0:
+		var grid := _grid(cols)
+		if grid_name != "":
+			grid.name = grid_name
+		for it in items.slice(0, whole):
+			grid.add_child(make.call(it, cw, false))
+		v.add_child(grid)
+	var rest := items.slice(whole)
+	if rest.size() == 1:
+		v.add_child(make.call(rest[0], full, true))
+	elif rest.size() > 1:
+		var grid := _grid(rest.size())
+		if whole == 0 and grid_name != "":
+			grid.name = grid_name
+		var rw := floorf((full - (rest.size() - 1) * CARD_GAP) / rest.size())
+		for it in rest:
+			grid.add_child(make.call(it, rw, rw >= 2.0 * cw))
+		v.add_child(grid)
 
 ## The building the plan suggests comes first, as a wide card that glows.
-## The other buildings follow in groups. Two cards share a row, and a group
-## with an odd number of cards ends with a wide card, so no row has a gap.
-## Built buildings are small cards, three to a row. While the page stays
+## The other buildings follow in groups, in rows of three or four cards, and
+## a short last row shares the width, so no row has a gap. Built buildings
+## are small cards, five or six to a row. While the page stays
 ## open, the cards keep the order they had when it opened, so a build leaves
 ## every card where it was.
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
@@ -1005,12 +1082,15 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
 			"caption": v.add_child(_caption(row[1]))
 			"built": _fill_built(v, row[1])
-			"wide": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
-			"pairs":
-				var grid := _grid(2)
-				for k in row[1]:
-					_add_card(grid, k, _building_card(k, town))
-				v.add_child(grid)
+			"cards":
+				_card_rows(v, row[1], _columns(), func(k: String, w: float, wide: bool) -> Control:
+					var card: PanelContainer
+					if wide:
+						card = _wide_card(k, town, Town.next_building(town).get("key", "") == k, w)
+					else:
+						card = _building_card(k, town, w)
+					_cards[k] = card
+					return card)
 
 ## The buildings in the groups of the Buildings page, each group in the
 ## plan's order: {next: the plan's next key or "", ready: [...],
@@ -1048,7 +1128,7 @@ func _unlock_waiting(town: Dictionary) -> void:
 	_building_groups["waiting"] = still
 
 ## The rows of the Buildings page, in order: ["next", key], ["hint"],
-## ["caption", text], ["pairs", keys], ["wide", key] and ["built", keys].
+## ["caption", text], ["cards", keys] and ["built", keys].
 func _building_order(groups: Dictionary) -> Array:
 	var rows := []
 	var next: String = groups["next"]
@@ -1066,11 +1146,7 @@ func _building_order(groups: Dictionary) -> Array:
 		if g == "built":
 			rows.append(["built", keys])
 			continue
-		var pairs := keys.size() - keys.size() % 2
-		if pairs > 0:
-			rows.append(["pairs", keys.slice(0, pairs)])
-		if pairs < keys.size():
-			rows.append(["wide", keys[-1]])
+		rows.append(["cards", keys])
 	return rows
 
 func _grid(columns: int) -> GridContainer:
@@ -1097,8 +1173,7 @@ func _next_tag(town: Dictionary) -> String:
 ## A card: the building's own picture, its name, what it gives as a picture
 ## and a number, one short line, and its state. A tap on the picture or the
 ## name opens the closer look. A tap elsewhere rings the building in Saltmere.
-func _building_card(key: String, town: Dictionary) -> PanelContainer:
-	var w := _card_width()
+func _building_card(key: String, town: Dictionary, w: float) -> PanelContainer:
 	var look := Info.state(town, key, int(Game.state["gold"]))
 	# After a build the cards keep their places, so the plan's new next
 	# building can be a card in a group. It glows there.
@@ -1108,39 +1183,40 @@ func _building_card(key: String, town: Dictionary) -> PanelContainer:
 	_card_text(col, key, town, look, is_next)
 	return _card_panel(key, col, w, is_next)
 
-## A card as wide as the list: the picture on the left, the words and the
-## Build button on the right. `is_next` marks the plan's next building.
-func _wide_card(key: String, town: Dictionary, is_next: bool) -> PanelContainer:
+## A wide card, `full` wide: the picture on the left, a column wide, and the
+## words and the Build button on the right. `is_next` marks the plan's next
+## building.
+func _wide_card(key: String, town: Dictionary, is_next: bool, full := -1.0) -> PanelContainer:
 	var w := _card_width()
 	var look := Info.state(town, key, int(Game.state["gold"]))
 	var row := UI.hbox(12)
 	var pic := _card_picture(key, look, w - 10.0, is_next)
+	pic.size_flags_horizontal = Control.SIZE_FILL
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(pic)
 	var col := UI.vbox(6)
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_card_text(col, key, town, look, is_next)
+	_narrow_buttons(col, w)
 	row.add_child(col)
-	return _card_panel(key, row, 2.0 * w + 10.0, is_next)
+	return _card_panel(key, row, _list_width() if full < 0.0 else full, is_next)
 
-## Built buildings as small cards, three to a row. One left over is a row
-## card as wide as the list, and two left over share a row.
+## Keeps the buttons of a wide card a column wide at most, at its left, so
+## a Build button does not stretch across the screen.
+static func _narrow_buttons(col: Control, w: float) -> void:
+	for b in col.find_children("*", "Button", true, false):
+		var btn := b as Button
+		if btn.size_flags_horizontal & Control.SIZE_EXPAND:
+			btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			btn.custom_minimum_size.x = maxf(btn.custom_minimum_size.x, w - 20.0)
+
+## Built buildings as small cards, five or six to a row. One left over is a
+## row card as wide as the list, and a short last row shares the width.
 func _fill_built(v: VBoxContainer, keys: Array) -> void:
-	var full := 2.0 * _card_width() + 10.0
-	var threes := keys.size() - keys.size() % 3
-	if threes > 0:
-		var grid := _grid(3)
-		for k in keys.slice(0, threes):
-			_add_card(grid, k, _built_card(k, floorf((full - 20.0) / 3.0)))
-		v.add_child(grid)
-	var rest := keys.slice(threes)
-	if rest.size() == 2:
-		var grid := _grid(2)
-		for k in rest:
-			_add_card(grid, k, _built_card(k, floorf((full - 10.0) / 2.0)))
-		v.add_child(grid)
-	elif rest.size() == 1:
-		_add_card(v, rest[0], _built_row(rest[0], full))
+	_card_rows(v, keys, _columns(SMALL_MIN), func(k: String, w: float, wide: bool) -> Control:
+		var card := _built_row(k, w) if wide else _built_card(k, w)
+		_cards[k] = card
+		return card)
 
 ## A built building: its picture with the Built ribbon and its name. A tap
 ## opens the closer look with what it gives.
@@ -1157,7 +1233,7 @@ func _built_card(key: String, w: float) -> PanelContainer:
 ## and the short line.
 func _built_row(key: String, w: float) -> PanelContainer:
 	var row := UI.hbox(12)
-	var pic := _card_picture(key, "built", floorf((w - 20.0) / 3.0), false)
+	var pic := _card_picture(key, "built", _small_width() - 20.0, false)
 	pic.size_flags_horizontal = Control.SIZE_FILL
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(pic)
@@ -1177,7 +1253,7 @@ func _built_name(key: String) -> Label:
 	return n
 
 func _card_picture(key: String, look: String, w: float, is_next: bool) -> Control:
-	var pic := Info.picture(key, look, w, roundf(w / 1.75))
+	var pic := Info.picture(key, look, w, _pic_h(w))
 	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL if not is_next else Control.SIZE_FILL
 	if is_next:
 		pic.tag = _next_tag(Game.state["town"])
@@ -1589,6 +1665,9 @@ var _troops_at := -BUILD_REPEAT_MS
 var _troops_width := 0.0
 ## The size of a troop picture on the send card: a touch target.
 const SEND_TILE := 56.0
+## The width of the send card's column of controls, and the space before it.
+const SEND_CONTROLS := 540.0
+const SEND_GAP := 16
 ## The narrowest picture of a dwelling on a locked troop card.
 const NEEDS_PICTURE_MIN := 42.0
 
@@ -1601,7 +1680,7 @@ const NEEDS_PICTURE_MIN := 42.0
 func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	if not resized.is_connected(_troops_resized):
 		resized.connect(_troops_resized)
-	_troops_width = _card_width()
+	_troops_width = _troop_card_width()
 	var st: Dictionary = Game.state
 	var can_send := at_town or at_post
 	var moved: Dictionary = _send_preview()["moved"]
@@ -1622,11 +1701,9 @@ func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 		v.add_child(send if lead == "send" else hire)
 	v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
 	v.add_child(_troops_recruits_head())
-	var grid := _grid(2)
-	grid.name = "Recruits"
-	for t in TroopsInfo.kinds():
-		grid.add_child(_troop_card(t, town, _troops_width))
-	v.add_child(grid)
+	var kinds := TroopsInfo.kinds()
+	_card_rows(v, kinds, _troop_columns(), func(t: String, w: float, _wide: bool) -> Control:
+		return _troop_card(t, town, w), "Recruits")
 	if lead != "hire" and hire != null:
 		v.add_child(hire)
 	if lead != "send":
@@ -1643,8 +1720,16 @@ static func _troops_present(counts: Dictionary) -> Dictionary:
 
 ## A screen of another width builds the troops list again, so the cards fit.
 func _troops_resized() -> void:
-	if page == "troops" and _scroll != null and absf(_card_width() - _troops_width) > 0.5:
+	if page == "troops" and _scroll != null and absf(_troop_card_width() - _troops_width) > 0.5:
 		_refresh.call_deferred()
+
+## The troop cards share one row: one card for each kind, while each card
+## stays at least TROOP_MIN wide.
+func _troop_columns() -> int:
+	return mini(TroopsInfo.kinds().size(), _columns(TROOP_MIN))
+
+func _troop_card_width() -> float:
+	return _column_width(_troop_columns())
 
 ## The day new recruits arrive, or -1 if not within a week.
 func _troops_week_day() -> int:
@@ -1685,7 +1770,7 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	var dw := TroopsInfo.dwelling(t)
 	var waiting := int(town["pool"].get(t, 0))
 	var col := UI.vbox(6)
-	var pic := TroopsInfo.picture(t, look, w - 20.0, roundf((w - 20.0) / 1.75))
+	var pic := TroopsInfo.picture(t, look, w - 20.0, minf(roundf((w - 20.0) / PICTURE_SHAPE), roundf((_troops_width - 20.0) / PICTURE_SHAPE)))
 	pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if look != "locked":
 		pic.ribbon = "%d ready" % waiting
@@ -1845,7 +1930,7 @@ func _troops_hire_card(safe: Dictionary, all: Dictionary, glow: bool) -> PanelCo
 		var row := _troops_hire_row(all["bought"], "Hire all %d" % _troops_total(all["bought"]), int(all["cost"]), true, func(): request_hire(false))
 		row.name = "UseReserve"
 		col.add_child(row)
-	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
+	var card := _troops_card_panel(col, _list_width(), glow)
 	card.name = "HireAll"
 	return card
 
@@ -1948,14 +2033,8 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var there := _troops_army_row(before, army)
 	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(there)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(rows)
-	col.add_child(_troops_keep_row(town))
-	var act := UI.hbox(10)
-	var send := _troops_send_button(moved)
-	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act.add_child(send)
-	act.add_child(_troops_auto_switch())
-	col.add_child(act)
 	var note := troops_note(town, moved, can_send)
 	var tone := UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK
 	if not _last_sent.is_empty():
@@ -1963,7 +2042,21 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var line := _text(note, 16, tone, 100)
 	line.name = "Note"
 	col.add_child(line)
-	var card := _troops_card_panel(col, 2.0 * _troops_width + 10.0, glow)
+	# The share, Send and Auto-send keep a steady column on the right.
+	var controls := UI.vbox(10)
+	controls.name = "SendControls"
+	controls.custom_minimum_size.x = SEND_CONTROLS
+	controls.add_child(_troops_keep_row(town))
+	var act := UI.hbox(10)
+	var send := _troops_send_button(moved)
+	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act.add_child(send)
+	act.add_child(_troops_auto_switch())
+	controls.add_child(act)
+	var body := UI.hbox(SEND_GAP)
+	body.add_child(col)
+	body.add_child(controls)
+	var card := _troops_card_panel(body, _list_width(), glow)
 	card.name = "SendCard"
 	return card
 
@@ -1973,7 +2066,7 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 ## pictures in view below it. `least` is the column's own narrowest width.
 func _troops_split(here: int, army: int, least: float) -> float:
 	var cell := SEND_TILE + 8.0
-	var inner := 2.0 * _troops_width + 10.0 - 20.0
+	var inner := _list_width() - 20.0 - SEND_CONTROLS - SEND_GAP
 	# The arrow between the columns and the two gaps beside it.
 	var room := inner - 30.0 - 16.0
 	var best := least
@@ -2278,10 +2371,7 @@ func _after_hire(got: Dictionary, kind := "") -> void:
 func _troop_card_node(t: String) -> Control:
 	if _scroll == null:
 		return null
-	var grid := _scroll.find_child("Recruits", true, false)
-	if grid == null:
-		return null
-	for c in grid.get_children():
+	for c in _scroll.find_children("*", "PanelContainer", true, false):
 		if c.get_meta("troop", "") == t:
 			return c
 	return null
@@ -2433,8 +2523,8 @@ const HeroXpBar := preload("res://ui/xp_bar.gd")
 func _fill_hero(v: VBoxContainer) -> void:
 	var st: Dictionary = Game.state
 	var h: Dictionary = st["hero"]
-	var w := _card_width()
-	var full := 2.0 * w + 10.0
+	_cards_width = _card_width()
+	var full := _list_width()
 	v.add_child(_hero_card(full))
 	var free := not Progression.lossless_swaps(st).is_empty()
 	var hint := _text(HeroCards.FREE_HINT if free else HeroCards.HINT, 16, UI.GOLD if free else UI.DIM)
@@ -2455,30 +2545,16 @@ func _fill_hero(v: VBoxContainer) -> void:
 		v.add_child(HeroCards.waiting_card(st, waiting, full, open_waiting))
 	elif picks.is_empty():
 		v.add_child(HeroCards.first_pick_card(st, full))
-	var pairs := picks.size() - picks.size() % 2
-	if pairs > 0:
-		var grid := _grid(2)
-		grid.name = "Picks"
-		for i in range(pairs):
-			grid.add_child(_pick_card(i, w, false))
-		v.add_child(grid)
-	if pairs < picks.size():
-		v.add_child(_pick_card(picks.size() - 1, w, true))
+	_card_rows(v, range(picks.size()), _columns(), func(i: int, cw: float, wide: bool) -> Control:
+		return _pick_card(i, cw, wide), "Picks")
 	v.add_child(_caption("The army"))
 	v.add_child(_army_tiles())
 	var found: Array = h["artifacts"]
 	if not found.is_empty():
 		v.add_child(_caption("Found on the road"))
-		# As with the choices, an odd last card is as wide as the list.
-		var paired := found.size() - found.size() % 2
-		if paired > 0:
-			var grid := _grid(2)
-			grid.name = "Equipment"
-			for i in range(paired):
-				grid.add_child(HeroCards.equipment_card(st, found[i], w))
-			v.add_child(grid)
-		if paired < found.size():
-			v.add_child(HeroCards.equipment_card(st, found[-1], full))
+		# As with the choices, a short last row shares the list's width.
+		_card_rows(v, found, _columns(), func(a: String, cw: float, _wide: bool) -> Control:
+			return HeroCards.equipment_card(st, a, cw), "Equipment")
 
 ## The hero: her portrait, name and class, the level with the experience
 ## bar, her four main strengths, and who travels with her. A tap on the
@@ -2520,7 +2596,10 @@ func _hero_card(w: float) -> PanelContainer:
 	top.name = "Who"
 	_tappable(top, open_hero)
 	col.add_child(top)
-	col.add_child(HeroCards.stat_grid(st, HeroCards.CARD_STATS, 4))
+	# The four strengths sit beside the name, so the card stays low.
+	var strengths := HeroCards.stat_grid(st, HeroCards.CARD_STATS, 4)
+	strengths.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(strengths)
 	var comps := HeroCards.companions(st)
 	if not comps.is_empty():
 		col.add_child(_companion_row(comps))
@@ -2559,9 +2638,9 @@ func _companion_row(comps: Array) -> Control:
 		flow.add_child(row)
 	return flow
 
-## The hero's spells as cards, laid out as the built buildings are: three to
-## a row, a single one left over as a low card as wide as the list, and two
-## left over sharing a row. Each card has the spell's painting, its name, and
+## The hero's spells as cards, laid out as the built buildings are: five or
+## six to a row, a single one left over as a low card as wide as the list,
+## and a short last row sharing the width. Each card has the spell's painting, its name, and
 ## its mana cost under the painting. A tap on one opens the spellbook at that
 ## spell. The Spellbook button above the cards opens it as it is, with the
 ## spells she can still learn.
@@ -2569,32 +2648,19 @@ func _spell_row() -> Control:
 	var box := UI.vbox(10)
 	box.name = "Spells"
 	var keys: Array = Game.stats()["spells"]
-	var full := 2.0 * _card_width() + 10.0
-	var threes := keys.size() - keys.size() % 3
-	if threes > 0:
-		var grid := _grid(3)
-		for k in keys.slice(0, threes):
-			grid.add_child(_spell_card(k, floorf((full - 20.0) / 3.0)))
-		box.add_child(grid)
-	var rest := keys.slice(threes)
-	if rest.size() == 2:
-		var grid := _grid(2)
-		for k in rest:
-			grid.add_child(_spell_card(k, floorf((full - 10.0) / 2.0)))
-		box.add_child(grid)
-	elif rest.size() == 1:
-		box.add_child(_spell_card(rest[0], full, true))
+	_card_rows(box, keys, _columns(SMALL_MIN), func(k: String, w: float, wide: bool) -> Control:
+		return _spell_card(k, w, wide))
 	return box
 
-## One spell as a card. `wide` puts the painting on the left, a third of the
-## card, with the name, the mana cost and one short line beside it.
+## One spell as a card. `wide` puts the painting on the left, as wide as
+## a small card's, with the name, the mana cost and one short line beside it.
 func _spell_card(key: String, w: float, wide := false) -> PanelContainer:
 	var open := func(): _open_spellbook(key)
-	var pw := floorf((w - 20.0) / 3.0) if wide else w - 20.0
-	# Every painting has at least the height of one in a row of three. A wider
+	var third := _small_width() - 20.0
+	var pw := third if wide else w - 20.0
+	# Every painting has at least the height of one on a small card. A wider
 	# one grows taller, so that the box is never wider than the painting's own
 	# shape and the painting is trimmed, never stretched.
-	var third := floorf((2.0 * _card_width() + 10.0 - 20.0) / 3.0) - 20.0
 	var pic := HeroPicture.new("spell:" + key, pw, maxf(roundf(third / 1.9), ceilf(pw / 2.2)))
 	pic.name = "SpellPicture"
 	pic.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
@@ -2631,15 +2697,16 @@ func _spell_card(key: String, w: float, wide := false) -> PanelContainer:
 ## a large figure, one short line, and Swap. A tap on the card opens both
 ## choices of that level, as the level-up showed them. A choice that a swap
 ## cannot improve says so instead of Swap. A swap that gains something and
-## loses nothing has a gold edge. `wide` makes the card as wide as the list,
-## with the picture on the left.
+## loses nothing has a gold edge. The card is `cw` wide. `wide` puts the
+## picture on the left, a column wide.
 func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 	var st: Dictionary = Game.state
 	var p: Dictionary = st["hero"]["picks"][index]
 	var key: String = p["pick"]
 	var swap := Progression.swap_preview(st, index)
 	var free: bool = swap["no_loss"]
-	var pic := HeroPicture.new(key, cw - (10.0 if wide else 20.0), roundf((cw - 20.0) / 2.1))
+	var col_w := _card_width()
+	var pic := HeroPicture.new(key, col_w - 10.0 if wide else cw - 20.0, roundf((col_w - 20.0) / 2.1))
 	pic.name = "PickPicture"
 	pic.ribbon = "Level %d" % int(p["level"])
 	if free:
@@ -2683,7 +2750,9 @@ func _pick_card(index: int, cw: float, wide: bool) -> PanelContainer:
 		body = UI.vbox(6)
 	body.add_child(pic)
 	body.add_child(col)
-	var card := HeroCards.card_panel(body, 2.0 * cw + 10.0 if wide else cw, free)
+	if wide:
+		_narrow_buttons(col, col_w)
+	var card := HeroCards.card_panel(body, cw, free)
 	card.name = "Pick_%d" % index
 	card.set_meta("pick", index)
 	_tappable(card, func(): open_pick(index))

@@ -2049,6 +2049,27 @@ func test_no_town_hint_when_the_walk_opens_the_post() -> void:
 	eq(reached_log, ["@reinforce"], "the post opens the troop controls")
 	check(not game.hint_shown("town"), "the town hint is still to come")
 
+## A walk that leaves 1 move, too few for any step, gives the End day hint
+## with the cost of the cheapest step. The sidebar says 1 move, so the hint
+## does not say "out of moves". The End day button still glows.
+func test_end_day_hint_with_a_move_left_gives_the_cost() -> void:
+	await _make("guardian", World.START, func(): game.mark_hint("move"))
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(6, 12), true)
+	game.state["hero"]["mp"] = int(found["costs"].back()) + 1
+	await adv._walk(found["path"], found["costs"], found["target"])
+	await _frames(4)
+	eq(int(game.state["hero"]["mp"]), 1, "the walk leaves 1 move")
+	check(game.out_of_moves(), "no step fits in 1 move")
+	var cheapest := 1 << 30
+	for d in game.DIRS8:
+		var p: Vector2i = game.hero_pos() + d
+		if game._on_map(p) and game.passable(p):
+			cheapest = mini(cheapest, game.step_cost(game.hero_pos(), p))
+	eq(adv._info.text, "A step costs at least %d moves, and you have 1. Tap End day to rest until morning." % cheapest, "the hint gives the cost")
+	check(game.hint_shown("end_day"), "the save records the hint")
+	await _frames(2)
+	check(adv._end_day_glow, "the End day button glows while its hint shows")
+
 ## A walk that uses up the moves and ends at Saltmere with automatic
 ## transfers keeps the End day hint for a later walk.
 func test_end_day_hint_waits_behind_a_troop_call_in_town() -> void:

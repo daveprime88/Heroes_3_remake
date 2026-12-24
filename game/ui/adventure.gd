@@ -1990,7 +1990,25 @@ func _offer_hint(summary: String) -> void:
 	if key == "":
 		return
 	Game.mark_hint(key)
-	_say(summary, town_hint() if key == "town" else HINTS[key])
+	_say(summary, town_hint() if key == "town" else end_day_hint())
+
+## The End day hint. With moves left that no step can use, it gives the cost
+## of the cheapest step, so it never contradicts the counter in the sidebar.
+func end_day_hint() -> String:
+	var mp := int(Game.state["hero"]["mp"])
+	if mp <= 0:
+		return HINTS["end_day"]
+	var here := Game.hero_pos()
+	var cheapest := 1 << 30
+	for d in Game.DIRS8:
+		var p: Vector2i = here + d
+		if Game._on_map(p) and Game.passable(p):
+			cheapest = mini(cheapest, Game.step_cost(here, p))
+	return END_DAY_COST % [cheapest, mp]
+
+## The End day hint for a hero with moves left that no step can use.
+const END_DAY_COST := "A step costs at least %d moves, and you have %d. Tap End day to rest until morning."
+const END_DAY_COST_START := "A step costs at least "
 
 ## The words of the town hint for the mark that the Town button shows now: a
 ## full dot for gold above the reserve, a ring for the reserve only.
@@ -2005,7 +2023,8 @@ func _glow_town(tick: bool = true) -> void:
 	if _town_btn == null or Game.state.is_empty():
 		return
 	_town_glow = _glow(_town_btn, Game.hint_shown("town") and not Game.hint_shown("town_opened"), _town_glow, tick)
-	_end_day_glow = _glow(_end_day_btn, _info.text.begins_with(HINTS["end_day"]) and Game.out_of_moves(), _end_day_glow, tick)
+	var end_day_shown := _info.text.begins_with(HINTS["end_day"]) or _info.text.begins_with(END_DAY_COST_START)
+	_end_day_glow = _glow(_end_day_btn, end_day_shown and Game.out_of_moves(), _end_day_glow, tick)
 
 ## Gives `b` a pulsing gold frame while `on`. `was_on` is the frame's state
 ## from the last call. The frame comes and goes at once, but the pulse changes

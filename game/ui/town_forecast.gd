@@ -68,7 +68,10 @@ static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 static func outlook(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var fc := days(state)
-	var nb := Town.steward_next(state)
+	# Hester chooses in the morning, after the sites have sent their materials.
+	var dawn: Dictionary = state.duplicate(true)
+	Materials.collect(dawn)
+	var nb := Town.steward_next(dawn)
 	var build_day := -1
 	if not nb.is_empty():
 		for e in fc:
@@ -78,7 +81,7 @@ static func outlook(state: Dictionary) -> Dictionary:
 	var t: Dictionary = fc[0]
 	return {
 		"next": nb,
-		"skipped": Town.steward_skipped(state),
+		"skipped": Town.steward_skipped(dawn),
 		"build_day": build_day,
 		"tomorrow": t,
 		"spends_tomorrow": not t["built"].is_empty() or not t["hired"].is_empty(),

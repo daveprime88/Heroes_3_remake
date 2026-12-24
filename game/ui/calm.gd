@@ -30,7 +30,8 @@ static var _hooked := false
 static var _waking := false
 ## The low-processor mode before the return, which `_wake_ended()` restores.
 static var _wake_mode := true
-static var _wake_until := 0
+## Counts the returns. Only the timer of the last return ends the wake.
+static var _wake_count := 0
 
 ## Records a touch now. Call it on input and when a new screen opens.
 static func touched() -> void:
@@ -86,18 +87,20 @@ static func woke() -> void:
 		_waking = true
 		_wake_mode = OS.low_processor_usage_mode
 	OS.low_processor_usage_mode = false
-	_wake_until = Time.get_ticks_msec() + WAKE_MS
-	tree.create_timer(WAKE_MS / 1000.0, true, false, true).timeout.connect(_wake_ended)
+	_wake_count += 1
+	tree.create_timer(WAKE_MS / 1000.0, true, false, true).timeout.connect(_wake_ended.bind(_wake_count))
 
 ## True while the game draws every frame after a return (`woke()`).
 static func waking() -> bool:
 	return _waking
 
-## Restores the low-processor mode once WAKE_MS have passed since the last
-## return. The timer of an earlier return finds a later return and waits for
-## that one's timer.
-static func _wake_ended() -> void:
-	if not _waking or Time.get_ticks_msec() + 20 < _wake_until:
+## Restores the low-processor mode when the timer of return `count` ends,
+## if no later return came. The timer counts frame times from the start of
+## the frame of the return, so on a slow phone it can end a frame before
+## WAKE_MS of the clock have passed. It does not compare with the clock, so
+## that the mode always comes back.
+static func _wake_ended(count: int) -> void:
+	if not _waking or count != _wake_count:
 		return
 	_waking = false
 	OS.low_processor_usage_mode = _wake_mode

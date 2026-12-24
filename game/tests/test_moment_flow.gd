@@ -306,6 +306,36 @@ func test_a_return_draws_every_frame_for_three_seconds() -> void:
 	OS.low_processor_usage_mode = before
 	_kill()
 
+## On a slow phone the return can come late in a long frame. The 3 seconds
+## of the wake timer then count from the start of that frame, so the timer
+## ends a little before 3 seconds of the clock have passed. The mode still
+## comes back. A pause and a return inside the 3 seconds also end with the
+## mode from before the first return.
+func test_the_mode_comes_back_after_a_return_in_a_slow_frame() -> void:
+	_new_save("guardian", 96)
+	game.save()
+	await _continue_game()
+	var Calm: Script = load("res://ui/calm.gd")
+	var before := OS.low_processor_usage_mode
+	OS.low_processor_usage_mode = true
+	await _frames(1)
+	OS.delay_msec(300)
+	main.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	check(not OS.low_processor_usage_mode, "the game draws every frame after the return")
+	await _wait(4.0)
+	check(OS.low_processor_usage_mode, "the low-processor mode comes back after a return in a slow frame")
+	check(not Calm.waking(), "the wake has ended")
+	main.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await _wait(1.0)
+	main.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	await _wait(0.5)
+	main.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	check(not OS.low_processor_usage_mode, "a second return draws every frame")
+	await _wait(3.5)
+	check(OS.low_processor_usage_mode, "after a pause inside the 3 seconds, the mode comes back")
+	OS.low_processor_usage_mode = before
+	_kill()
+
 # --- Upgrade cards --------------------------------------------------------------
 
 var UpgradeCard: Script = load("res://ui/upgrade_card.gd")

@@ -143,6 +143,8 @@ func _ready() -> void:
 	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(_content)
 	_strip = Garrison.new()
+	_strip.unit_tapped.connect(_on_strip_unit)
+	_strip.label_tapped.connect(_on_strip_label)
 	add_child(_strip)
 	# A change to the save while the town is open, such as a hire, a send or
 	# a new day, shows in the strip at once.
@@ -371,6 +373,25 @@ func _show_garrison() -> void:
 	if _strip == null or Game.state.is_empty():
 		return
 	_strip.show_troops(_troops_present(Game.state["town"]["garrison"]), _last_hire)
+
+## A tap on a picture in the strip opens that group's closer look, with its
+## count. It spends nothing and moves nobody.
+func _on_strip_unit(t: String, count: int) -> void:
+	if _dialog != null:
+		return
+	open_unit(t, count)
+
+## A tap on "Garrison" opens the Troops page, where the troops are sent. On
+## the Troops page it brings the send card into view.
+func _on_strip_label() -> void:
+	if _dialog != null:
+		return
+	if page != "troops":
+		show_page("troops")
+	elif _scroll != null:
+		var card := _scroll.find_child("SendCard", true, false) as Control
+		if card != null:
+			_reveal(card)
 
 func _fill_nav(_town: Dictionary) -> void:
 	for c in _nav.get_children():

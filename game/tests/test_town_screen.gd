@@ -3620,3 +3620,53 @@ func test_the_garrison_strip_follows_each_change() -> void:
 	check(hired > 0, "Hester hired on the new day")
 	eq(_strip_counts(ts), ["quay_guard:%d" % hired], "the new day's hire shows at once")
 	_close()
+
+## A tap on a picture in the garrison strip opens that group's closer look
+## with its count, and Back closes it. A tap on "Garrison" opens the Troops
+## page, and on the Troops page it brings the send card into view. No tap on
+## the strip spends gold or moves troops, and a tap on it disarms an armed
+## Build button without building.
+func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
+	for w in [1280, 1600]:
+		_fresh(5000)
+		game.state["town"]["garrison"] = {"quay_guard": 12, "briar_scout": 8}
+		var ts := _screen(true, false, w, 720)
+		for i in range(3):
+			await game.get_tree().process_frame
+		var gold := int(game.state["gold"])
+		var army: Array = game.state["army"].duplicate(true)
+		var tile: Control = ts._strip.tiles()[1]
+		await _tap_on(tile)
+		eq(_look(ts), "UnitLook", "%d: a tap on a picture opens its look" % w)
+		check(_all_text(ts._dialog).contains("8 Briar Scouts"), "%d: the look names the group: %s" % [w, _all_text(ts._dialog)])
+		check(ts.handle_back(), "%d: Back closes the look" % w)
+		eq(ts.page, "steward", "%d: and stays on the page" % w)
+		await game.get_tree().process_frame
+		await _tap_on(ts._strip.find_child("Word", true, false))
+		eq(ts.page, "troops", "%d: a tap on Garrison opens the Troops page" % w)
+		if ts._scroll == null:
+			_close()
+			continue
+		ts._scroll.scroll_vertical = 100000
+		for i in range(3):
+			await game.get_tree().process_frame
+		await _tap_on(ts._strip.find_child("Word", true, false))
+		for i in range(3):
+			await game.get_tree().process_frame
+		var send: Control = ts._scroll.find_child("SendCard", true, false)
+		check(ts._scroll.get_global_rect().intersects(send.get_global_rect()), "%d: on the Troops page it shows the send card" % w)
+		ts.show_page("buildings")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var b := _build_button_in_view(ts)
+		b.pressed.emit()
+		check(ts.armed() == b, "%d: Build is armed" % w)
+		var built: int = game.state["town"]["built"].size()
+		await _tap_on(ts._strip.tiles()[0])
+		check(ts.armed() == null, "%d: a tap on the strip disarms Build" % w)
+		eq(game.state["town"]["built"].size(), built, "%d: and builds nothing" % w)
+		ts.handle_back()
+		eq(int(game.state["gold"]), gold, "%d: the strip spent no gold" % w)
+		eq(game.state["town"]["garrison"], {"quay_guard": 12, "briar_scout": 8}, "%d: the garrison stays" % w)
+		eq(game.state["army"], army, "%d: the army stays" % w)
+		_close()

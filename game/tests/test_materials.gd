@@ -179,6 +179,18 @@ func test_the_steward_never_trades() -> void:
 	eq(s["town"]["built"].keys(), ["barracks", "market"], "nothing built without materials")
 	check(not s["town"]["garrison"].has("hillrunner"), "no Hillrunners without bronze")
 
+## The chest's repair of the Seaside Inn and the market that the first
+## lantern reopens cost no materials, even with an empty stock.
+func test_the_chest_inn_and_the_market_cost_no_materials() -> void:
+	game.new_game("guardian", 21)
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	check(not Materials.can_pay(game.state, Town.price("inn"), false), "the inn costs timber to build by hand")
+	game.apply_effect("chest_gold")
+	check(game.state["town"]["built"].has("inn"), "the chest repaired the Seaside Inn")
+	Town.restore(game.state["town"], "market")
+	check(Materials.market_open(game.state), "the Moonlit Market reopened")
+	eq(game.state["stock"], {"timber": 0, "stone": 0, "bronze": 0}, "no materials spent")
+
 ## In the Defence plan, once the Hill Stables stand, the steward keeps 3
 ## bell bronze for the Bell Tower and its first Bell Warden. The Bell Tower
 ## comes straight after the Stables.

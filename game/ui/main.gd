@@ -651,10 +651,12 @@ func _hold_taps_under(box: Rect2) -> void:
 	map.add_child(cover)
 	get_tree().create_timer(AFTER_SCENE_BOX_MS / 1000.0).timeout.connect(cover.queue_free)
 
-## A page that says the candles turn gold turns them gold on the map.
+## A page that says the candles turn gold turns them gold on the map and in
+## the sidebar.
 func _on_page_shown(page: Dictionary) -> void:
 	if page.get("gold_candles", false) and adventure != null and is_instance_valid(adventure):
 		adventure.map.turn_candles_gold()
+		adventure.follow_candles()
 
 func _check_level() -> void:
 	if Game.state.is_empty():
@@ -971,6 +973,7 @@ func _frame_homecoming() -> void:
 	if adventure != null and is_instance_valid(adventure):
 		adventure.map.hold_view_on(HOMECOMING_VIEW * adventure.map.TILE)
 		adventure.map.hold_candles_blue()
+		adventure.follow_candles()
 	# The gold candle is recoloured pixel by pixel on its first use. Doing it
 	# here keeps that pause out of the page on which the candles turn.
 	GoldCandle.texture()

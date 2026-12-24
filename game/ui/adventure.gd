@@ -2077,9 +2077,20 @@ func _draw_tracker() -> void:
 		seen += 1
 
 ## True if the sidebar shows candle `id` burning gold: the player saw its
-## memory, or the story has ended and every candle burns for the lit coast.
+## memory, or the map shows every candle gold for the lit coast. The
+## homecoming holds the map's candles unlit until its page turns them gold.
 func candle_burns(id: String) -> bool:
-	return Game.flag("memory_" + id) or String(Game.state.get("ending", "")) != ""
+	return Game.flag("memory_" + id) or map.homecoming_gold() >= 0.5
+
+## The map held its candles unlit for the homecoming, or began to turn them
+## gold. The sidebar row follows once the map's candles are half way gold.
+func follow_candles() -> void:
+	_tracker.queue_redraw()
+	var tw := create_tween()
+	tw.tween_interval(map.CANDLES_TURN * 0.5 + 0.05)
+	tw.tween_callback(_tracker.queue_redraw)
+	tw.tween_interval(map.CANDLES_TURN * 0.5)
+	tw.tween_callback(_tracker.queue_redraw)
 
 ## A hanging lantern about `h` pixels tall, centred on `c`. A lit one glows
 ## gold. A dark one keeps a pale frame, so it still reads as a lantern.

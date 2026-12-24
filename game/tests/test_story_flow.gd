@@ -2360,3 +2360,47 @@ func test_a_level_up_at_the_ending_is_named_beside_view_hero() -> void:
 	check(main.screen.find_child("LevelUpWaits", true, false) == null, "no words when no level-up waits")
 	check(_control("View hero") != null, "View hero is still there")
 	_kill()
+
+## The sidebar's candle row follows the map during the homecoming. While the
+## map holds the candles blue, a candle whose memory the player never saw
+## stays unlit in the row too. The page that turns the map's candles gold
+## turns the row gold, and the row is drawn again once the map's candles are
+## half way gold.
+func test_the_sidebar_candles_wait_for_the_homecoming_page() -> void:
+	_new_save("guardian", 72)
+	for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 3
+	game.state["companion"] = "bram"
+	game.state["ending"] = "beacon"
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null, "the homecoming plays")
+	if d == null:
+		_kill()
+		return
+	var adv: Control = main.adventure
+	var mv: Control = adv.map
+	var unseen := ""
+	for o in World.OBJECTS:
+		if o["type"] == "candle" and o["id"] != "candle_pell":
+			unseen = o["id"]
+	check(adv.candle_burns("candle_pell"), "a seen candle burns on the first page")
+	check(not adv.candle_burns(unseen), "an unseen candle waits on the first page, as on the map")
+	var drawn: Array = []
+	adv._tracker.draw.connect(func(): drawn.append(mv.homecoming_gold()))
+	var at := -1
+	for i in d.pages.size():
+		if d.pages[i].get("gold_candles", false):
+			at = i
+	var before: bool = Sound.reduced_motion
+	Sound.reduced_motion = false
+	d.index = at
+	d._show()
+	await _wait(mv.CANDLES_TURN + 0.2)
+	check(adv.candle_burns(unseen), "the gold page turns the unseen candle gold")
+	check(drawn.any(func(g): return g >= 0.5), "the row is drawn once the map's candles are gold: %s" % [drawn])
+	Sound.reduced_motion = before
+	_kill()

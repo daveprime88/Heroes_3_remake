@@ -1472,6 +1472,8 @@ func cancel_journey() -> void:
 	_disarm_end_day()
 	var label: String = journey.get("label", "")
 	journey = {}
+	# The save holds the journey, so a stop after the cancel must not bring it back.
+	Game.save()
 	_detour = false
 	map.clear_preview()
 	_info.text = ("The journey to %s is cancelled. %s" % [label, HINT]) if label != "" else HINT

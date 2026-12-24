@@ -2404,3 +2404,26 @@ func test_the_sidebar_candles_wait_for_the_homecoming_page() -> void:
 	check(drawn.any(func(g): return g >= 0.5), "the row is drawn once the map's candles are gold: %s" % [drawn])
 	Sound.reduced_motion = before
 	_kill()
+
+## A journey that the player cancels with ✕ stays cancelled after a stop and
+## Continue.
+func test_a_cancelled_journey_stays_cancelled_after_continue() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(12, 2), true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	check(not adv.journey.is_empty(), "the walk stopped short with a journey")
+	adv.cancel_journey()
+	await _frames(1)
+	check(not _saved().has("journey"), "the save forgets the cancelled journey")
+	# The app stops here.
+	await _continue_game()
+	await _frames(2)
+	check(main.adventure.journey.is_empty(), "no journey after Continue")
+	check(main.adventure.map.preview.is_empty(), "the map shows no way")
+	_kill()

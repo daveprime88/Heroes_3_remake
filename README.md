@@ -63,9 +63,10 @@ Step 4 needs a signing key, which is not in this repository. [The Android guide]
 
 ## How this was made
 
-David directed the game. AI agents wrote the code, painted the pictures, composed the music, and tested each version. The first commit is from 22 December 2026, and version 0.6.0 was finished on 24 December. Five documents record how that went:
+David directed the game. AI agents wrote the code, painted the pictures, composed the music, and tested each version. The first commit is from 22 December 2026, and version 0.6.0 was finished on 24 December. Six documents record how that went:
 
 - **[The handoff](HANDOFF.md)** is the working record. It holds the current state, David's decisions, the open points and the steps to continue. Read "Resume here" first if you want to work on the game. The agents updated it after each message from David, so that another agent could take over at any point.
+- **[The journey](docs/JOURNEY.md)** is the log of how the game was made, and a guide for the next one. It covers the decisions, the taste behind them, the lessons and what can be reused.
 - **[The playtest record](docs/PLAYTEST.md)** says what each tester did, what went wrong, and what nobody has checked.
 - **[The art notes](docs/ART.md)** hold the prompt for each painting.
 - **[The score notes](tools/score/README.md)** describe each music track and how to render it.

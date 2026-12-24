@@ -15,8 +15,10 @@ static func daily_income(state: Dictionary) -> int:
 
 ## What the steward does on each of the next `count` days if the player does
 ## nothing else. Each entry has: day, income, built (keys), build_cost,
-## hired ({type: count}), hire_cost, gold (after the day) and week (true when
-## new recruits arrive that morning).
+## hired ({type: count}), hire_cost, gold (after the day), stock (materials
+## after the day, by key) and week (true when new recruits arrive that
+## morning). The rules pay each claimed site, so the forecast agrees with
+## them on when a site pays.
 static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 	var sim: Dictionary = state.duplicate(true)
 	var out := []
@@ -51,19 +53,25 @@ static func days(state: Dictionary, count: int = PREVIEW_DAYS) -> Array:
 			"hired": hired,
 			"hire_cost": hire_cost,
 			"gold": gold,
+			"stock": Materials.stock(sim).duplicate(),
 			"week": news.any(func(n): return String(n).begins_with("A new week")),
 		})
 	return out
 
 ## The steward's outlook: the next building, the day she can afford it and
-## whether she spends anything tomorrow. Keys: next (Town.next_building),
+## whether she spends anything tomorrow. Keys: next (Town.steward_next: the
+## next building whose materials are in stock), skipped
+## (Town.steward_skipped: the buildings she passes over and why),
 ## build_day (-1 if not within the preview), tomorrow (first entry of days()),
 ## spends_tomorrow, paused (true when Auto-build and Auto-hire are both off)
 ## and forecast (the full list).
 static func outlook(state: Dictionary) -> Dictionary:
 	var town: Dictionary = state["town"]
 	var fc := days(state)
-	var nb := Town.next_building(town)
+	# Hester chooses in the morning, after the sites have sent their materials.
+	var dawn: Dictionary = state.duplicate(true)
+	Materials.collect(dawn)
+	var nb := Town.steward_next(dawn)
 	var build_day := -1
 	if not nb.is_empty():
 		for e in fc:
@@ -73,12 +81,30 @@ static func outlook(state: Dictionary) -> Dictionary:
 	var t: Dictionary = fc[0]
 	return {
 		"next": nb,
+		"skipped": Town.steward_skipped(dawn),
 		"build_day": build_day,
 		"tomorrow": t,
 		"spends_tomorrow": not t["built"].is_empty() or not t["hired"].is_empty(),
 		"paused": not town["auto_build"] and not town["auto_recruit"],
 		"forecast": fc,
 	}
+
+## The building that the town screen marks as next: the pin over the
+## painting, the Next tag and the first card on the Buildings page. With
+## Auto-build off it is the plan's next building. With Auto-build on it is
+## the building that Hester builds next (`Town.steward_next`): the first one
+## that she builds in the forecast, else the one she saves for. It is never a
+## building that she skips for its materials, so it is "" when every
+## building left in the plan lacks a material. "" when the plan is complete.
+static func marked_next(state: Dictionary) -> String:
+	var plan_next := String(Town.next_building(state["town"]).get("key", ""))
+	if not state["town"]["auto_build"] or plan_next == "":
+		return plan_next
+	var out := outlook(state)
+	for e in out["forecast"]:
+		if not e["built"].is_empty():
+			return String(e["built"][0])
+	return String(out["next"].get("key", ""))
 
 ## Gold that a purchase of `cost` takes from below the player's reserve.
 ## Zero means the reserve stays whole.
@@ -113,8 +139,6 @@ static func home_ready(state: Dictionary, key: String) -> bool:
 	return v != null
 
 ## The most of one kind the player can hire now with all their gold,
-## reserve included.
+## reserve included, and the materials in stock.
 static func hire_max(state: Dictionary, type_key: String) -> int:
-	var waiting := int(state["town"]["pool"].get(type_key, 0))
-	var each := int(Creatures.t(type_key)["cost"])
-	return waiting if each <= 0 else mini(waiting, maxi(0, int(state["gold"])) / each)
+	return Town.most_units(state, type_key, false)

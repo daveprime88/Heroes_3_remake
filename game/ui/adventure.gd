@@ -73,8 +73,8 @@ const TOUCH_ROOMY := 84.0
 ## the sidebar.
 const ARMY_MIN_H := 58.0
 ## The tallest the minimap grows. On a wide screen the look buttons take the
-## width it leaves, so the lanterns and candles fit under the army.
-const MINIMAP_MAX_H := 136.0
+## width it leaves, so the lanterns, candles and materials fit under the army.
+const MINIMAP_MAX_H := 128.0
 
 var map: Control
 var minimap: Control
@@ -102,6 +102,9 @@ var _toast_t := 0.0
 ## The plate under the toast, and the big-map point it floats over, or
 ## (-1, -1) for the top of the map.
 var _toast_plate: PanelContainer
+var _toast_icon: TextureRect
+## The size of the picture in a toast.
+const TOAST_ICON := 34.0
 var _toast_at := Vector2(-1, -1)
 ## How far above its point a toast's plate ends, so it clears the hero.
 const TOAST_ABOVE := 58.0
@@ -113,8 +116,14 @@ var _hero_level: Label
 var _xp_bar: Control
 var _day: Label
 var _gold: Label
-var _week: Label
-var _income: Label
+## The gold that arrives each morning, as the sidebar shows it.
+var _gold_income := 0
+## The day, gold and material counters, and the row of materials in it.
+var _stock_area: VBoxContainer
+var _stock_row: Control
+## The height of the material row: its pictures are STOCK_ICON tall.
+const STOCK_ROW_H := 28.0
+const STOCK_ICON := 26.0
 var _moves_bar: Control
 var _mana_bar: Control
 var _army_strip: Control
@@ -257,7 +266,19 @@ func _ready() -> void:
 	plate.shadow_offset = Vector2(1.5, 2.5)
 	_toast_plate.add_theme_stylebox_override("panel", plate)
 	_toast_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_plate.add_child(_toast)
+	# A gain of a material shows its picture before the words.
+	var toast_row := UI.hbox(8)
+	toast_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_icon = TextureRect.new()
+	_toast_icon.custom_minimum_size = Vector2(TOAST_ICON, TOAST_ICON)
+	_toast_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_toast_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_toast_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_icon.visible = false
+	toast_row.add_child(_toast_icon)
+	_toast.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	toast_row.add_child(_toast)
+	_toast_plate.add_child(toast_row)
 	_toast_plate.visible = false
 	add_child(_toast_plate)
 
@@ -363,27 +384,53 @@ func _build_sidebar() -> void:
 	_hero_card.gui_input.connect(_tap_handler(func(): open_sheet(-1)))
 	col.add_child(_hero_card)
 
-	# Day, gold, moves and mana.
+	# Day and gold, and under them the three materials. The whole area is
+	# one touch target that opens the panel with the income and the market.
+	# The moves and mana bars follow closely, so the sidebar fits 720 px.
+	var counters := UI.vbox(2)
+	_stock_area = ReachColumn.new()
+	_stock_area.add_theme_constant_override("separation", 0)
+	_stock_area.hit = _hit_local
+	_stock_area.name = "StockArea"
+	_stock_area.mouse_filter = Control.MOUSE_FILTER_STOP
+	_stock_area.gui_input.connect(_tap_handler(func():
+		_disarm_end_day()
+		open_stock()))
 	var grid := GridContainer.new()
 	grid.columns = 2
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 2)
 	_day = UI.label("", 17, UI.INK)
 	_day.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_gold = UI.label("", 17, UI.GOLD)
 	_gold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_week = UI.label("", 15, UI.DIM)
-	_income = UI.label("", 15, UI.DIM)
 	# Long numbers shorten with an ellipsis rather than widen the sidebar.
-	for l in [_day, _gold, _week, _income]:
+	for l in [_day, _gold]:
 		l.clip_text = true
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		l.custom_minimum_size.x = 60
+		grid.add_child(l)
+	_stock_area.add_child(grid)
+	_stock_row = Control.new()
+	_stock_row.name = "StockRow"
+	_stock_row.custom_minimum_size = Vector2(0, STOCK_ROW_H)
+	_stock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stock_row.draw.connect(_draw_stock)
+	_stock_area.add_child(_stock_row)
+	counters.add_child(_stock_area)
+
+	# Moves and mana.
+	var bars := GridContainer.new()
+	bars.columns = 2
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars.add_theme_constant_override("h_separation", 10)
 	_moves_bar = _bar(UI.GREEN)
 	_mana_bar = _bar(UI.BLUE)
-	for c in [_day, _gold, _week, _income, _moves_bar, _mana_bar]:
-		grid.add_child(c)
-	col.add_child(grid)
+	for c in [_moves_bar, _mana_bar]:
+		bars.add_child(c)
+	counters.add_child(bars)
+	col.add_child(counters)
 
 	# The army: one cell per stack. A tap opens the sheet on that stack.
 	_army_strip = Control.new()
@@ -520,12 +567,19 @@ class ReachControl extends Control:
 	func _has_point(p: Vector2) -> bool:
 		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
 
+## A column that takes taps in the rect that `hit` returns for it.
+class ReachColumn extends VBoxContainer:
+	var hit: Callable
+	func _has_point(p: Vector2) -> bool:
+		return (hit.call(self) as Rect2).has_point(p) if hit.is_valid() else Rect2(Vector2.ZERO, size).has_point(p)
+
 ## The rect of `c` that takes a tap, in the coordinates of `c`. The Hero and
 ## Goal buttons reach to the sidebar's edge and top, and halfway into the gaps
 ## beside the minimap and between each other. They stop at the minimap and at
 ## the hero card. The lanterns and candles reach into the gaps above and
 ## below their row and, where the army cells leave room, up toward the army
-## until the area is TOUCH_ROOMY tall.
+## until the area is TOUCH_ROOMY tall. The gold and materials reach into the
+## gaps under the hero card and over the moves bar.
 func _hit_local(c: Control) -> Rect2:
 	var own := Rect2(Vector2.ZERO, c.size)
 	if _side == null or _look_buttons.size() < 2:
@@ -556,6 +610,9 @@ func _hit_local(c: Control) -> Rect2:
 		# Below the army cells the strip is empty, and a tap there does nothing.
 		var spare := maxf(0.0, _army_strip.size.y - _army_cell_h())
 		top = minf(gap_above + spare, maxf(gap_above, TOUCH_ROOMY - g.size.y - bottom))
+	elif c == _stock_area:
+		top = maxf(0.0, g.position.y - _hero_card.get_global_rect().end.y)
+		bottom = maxf(0.0, _moves_bar.get_global_rect().position.y - g.end.y)
 	return Rect2(Vector2(-left, -top), c.size + Vector2(left + right, top + bottom))
 
 ## The next visible control after `c` in its container, or null.
@@ -683,8 +740,10 @@ func _process(delta: float) -> void:
 ## big map such as the hero, the plate floats just above that point and
 ## follows it as the view moves. Without it, the plate sits at the top of
 ## the map.
-func toast(text: String, at := Vector2(-1, -1)) -> void:
+func toast(text: String, at := Vector2(-1, -1), icon: Texture2D = null) -> void:
 	_toast.text = text
+	_toast_icon.texture = icon
+	_toast_icon.visible = icon != null
 	_toast_at = at
 	_toast_t = 3.2
 	_toast_plate.modulate.a = 1.0
@@ -745,9 +804,8 @@ func _refresh() -> void:
 	if map.lanterns_shown() < 1 and Game.state["town"]["built"].has("market"):
 		income -= int(Town.BUILDINGS["market"].get("income", 0))
 	_refresh_gold()
-	var to_week := 7 - ((day - 1) % 7)
-	_week.text = "Recruits tomorrow" if to_week == 1 else "Recruits in %d days" % to_week
-	_income.text = "+%s a day" % _thousands(income)
+	_gold_income = income
+	_stock_row.queue_redraw()
 	var mp := int(h["mp"]) if _moves_shown < 0.0 else int(round(_moves_shown))
 	_set_bar(_moves_bar, mp, int(st["max_mp"]), "Moves %d / %d" % [mp, int(st["max_mp"])])
 	_set_bar(_mana_bar, int(h["mana"]), int(st["max_mana"]), "Mana %d / %d" % [int(h["mana"]), int(st["max_mana"])])
@@ -770,6 +828,47 @@ func _refresh_companions() -> void:
 		for c in comps:
 			_comp_faces.add_child(UI.portrait(c, 34))
 		_ignore_mouse(_hero_card)
+
+## The three materials: a picture and the stock of each, in equal parts of
+## the row.
+func _draw_stock() -> void:
+	var font := get_theme_default_font()
+	var keys := Materials.keys()
+	var part := _stock_row.size.x / keys.size()
+	var y := (_stock_row.size.y - STOCK_ICON) / 2.0
+	for i in keys.size():
+		var key: String = keys[i]
+		var x := part * i
+		var tex := ResourceArt.texture(key)
+		if tex != null:
+			var sz := tex.get_size()
+			var w := STOCK_ICON * sz.x / sz.y
+			_stock_row.draw_texture_rect(tex, Rect2(x + (STOCK_ICON - w) / 2.0, y, w, STOCK_ICON), false)
+		var n := str(Materials.have(Game.state, key))
+		var base := (_stock_row.size.y + font.get_ascent(STOCK_TEXT) - font.get_descent(STOCK_TEXT)) / 2.0
+		_stock_row.draw_string(font, Vector2(x + STOCK_ICON + 6, base), n, HORIZONTAL_ALIGNMENT_LEFT, part - STOCK_ICON - 8, STOCK_TEXT, UI.INK)
+
+## The size of the numbers in the material row.
+const STOCK_TEXT := 18
+
+## The gold that arrives each morning, as the sidebar counts it.
+func gold_income() -> int:
+	return _gold_income
+
+## The line that heads the material panel: gold, its daily income and the
+## days until new recruits.
+func stock_gold_line() -> String:
+	var day := int(Game.state["day"])
+	var to_week := 7 - ((day - 1) % 7)
+	return "%s gold · +%s a day · %s" % [_thousands(int(Game.state["gold"])), _thousands(_gold_income),
+		"recruits tomorrow" if to_week == 1 else "recruits in %d days" % to_week]
+
+## Opens the panel of gold and materials: each material's stock, its daily
+## gift and the market.
+func open_stock() -> void:
+	if map.walking or _busy or get_node_or_null("StockPanel") != null:
+		return
+	StockPanel.open(self, stock_gold_line, _refresh)
 
 ## The Town button's mark: a gold dot while Saltmere can buy something and
 ## keep its whole reserve, a gold ring while every purchase would spend part
@@ -1928,10 +2027,37 @@ func _offer_hint(summary: String) -> void:
 	elif not Game.hint_shown("town") and not Game.hint_shown("town_opened") and Game.town_can_spend() \
 			and nearby_station() != "town":
 		key = "town"
+	elif not Game.hint_shown("materials") and materials_hint() != "":
+		key = "materials"
 	if key == "":
 		return
+	var line := town_hint() if key == "town" else (materials_hint() if key == "materials" else String(HINTS[key]))
 	Game.mark_hint(key)
-	_say(summary, town_hint() if key == "town" else HINTS[key])
+	_say(summary, line)
+
+## Where each material comes from, for the materials hint.
+const MATERIAL_SOURCE := {"timber": "the sawmill by Saltmere", "stone": "the quarry south of the fog",
+	"bronze": "the bell foundry east of the river"}
+
+## The hint for the first time the plan's next building has its gold but
+## lacks a material whose site Saltmere does not own yet: what it lacks and
+## where that comes from. "" otherwise, because a site that Saltmere owns
+## sends its material each morning.
+static func materials_hint() -> String:
+	var nb := Town.next_building(Game.state["town"])
+	if nb.is_empty():
+		return ""
+	var key: String = nb["key"]
+	var short := Materials.shortfall(Game.state, Town.price(key), true)
+	if short.has("gold"):
+		return ""
+	for k in Materials.materials_of(short):
+		if Materials.claimed(Game.state, String(Materials.TABLE[k]["site"])):
+			continue
+		var market := " or buy it at the market" if Materials.market_open(Game.state) else ""
+		return "The %s needs %s more. Win %s%s." % [Town.BUILDINGS[key]["name"],
+			Materials.amount_text(k, int(short[k])), MATERIAL_SOURCE[k], market]
+	return ""
 
 ## The words of the town hint for the mark that the Town button shows now: a
 ## full dot for gold above the reserve, a ring for the reserve only.

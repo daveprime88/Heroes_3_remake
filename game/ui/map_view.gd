@@ -466,6 +466,16 @@ func describe(o: Dictionary) -> String:
 		"moth": return "A glowing moth"
 		"well": return "The market well"
 		"mine": return "An old salt mine"
+		"site":
+			var site := String(Materials.TABLE[o["resource"]]["site_name"])
+			return ("Saltmere's " + site.to_lower()) if Materials.claimed(Game.state, o["id"]) else "The " + site.to_lower()
+		"find":
+			# The name says what the find gives, as "Gold" does for a pile.
+			for k in o.get("gives", {}):
+				if k == "xp":
+					return "A lamplighter's log page, %d xp" % int(o["gives"][k])
+				var text := Materials.amount_text(k, int(o["gives"][k]))
+				return text.substr(0, 1).to_upper() + text.substr(1)
 		"shrine": return "Standing stones"
 		"artifact": return "Something glints"
 		"bridge": return "The broken bridge"
@@ -1226,8 +1236,23 @@ func _draw_object(o: Dictionary) -> void:
 			_sparkle(g + Vector2(8, -12), p.x)
 		"sign":
 			_draw_sign(c)
+		"site":
+			_draw_site(o, c, foot)
+		"find":
+			_sprite(ResourceArt.texture(ResourceArt.find_key(o)), foot + Vector2(0, -4), 40.0)
+			_sparkle(c + Vector2(10, -10), p.x + p.y)
 		"bridge", "town":
 			pass
+
+## A material site. Once Saltmere owns it, a gold pennant flies over it, as
+## over the salt mine.
+func _draw_site(o: Dictionary, c: Vector2, foot: Vector2) -> void:
+	var r := _sprite(ResourceArt.texture(String(o["id"])), foot + Vector2(0, 6), 70.0)
+	if Materials.claimed(Game.state, o["id"]):
+		var pole := Vector2(r.end.x - 10, r.position.y + 8)
+		_ci.draw_line(pole + Vector2(0, 26), pole + Vector2(0, -16), Color(0.3, 0.22, 0.14), 2.5)
+		var wave := 0.0 if _still() else sin(_anim * 4.0) * 2.0
+		_ci.draw_colored_polygon(PackedVector2Array([pole + Vector2(1, -16), pole + Vector2(18, -11 + wave), pole + Vector2(1, -5)]), UI.GOLD)
 
 ## The kinds of optional find that glint on the map until the player uses
 ## one of that kind.

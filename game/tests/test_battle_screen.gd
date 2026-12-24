@@ -791,6 +791,22 @@ func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
 	eq(emitted, [{"retry": "glade_wisps"}], "Try again retries the battle")
 	_close(bs)
 
+## A hire that uses bell bronze names it in the cost, and hires only what
+## the stock covers. Accepting spends the bronze.
+func test_defeat_help_names_the_bell_bronze_it_uses() -> void:
+	var bs := _lost_screen(func(s):
+		s["town"]["pool"] = {"hillrunner": 4}
+		s["town"]["garrison"] = {}
+		s["stock"] = {"timber": 0, "stone": 0, "bronze": 1})
+	bs._open_help()
+	var shown := _texts(bs._help_panel)
+	check("Hire: 1 Hillrunner" in shown, "one Hillrunner for one bronze: %s" % [shown])
+	check("Cost: 160 gold and 1 bell bronze. You keep 1340." in shown, "the cost names the bronze: %s" % [shown])
+	bs._accept_help()
+	eq(Materials.have(game.state, "bronze"), 0, "the bronze is spent")
+	eq(int(game.state["gold"]), 1340, "and the gold")
+	_close(bs)
+
 ## No ready troops: the review gives the hire, the full cost and the gold
 ## left. Acceptance charges that amount above the reserve and saves.
 func test_defeat_can_hire_help_above_the_reserve_and_saves() -> void:

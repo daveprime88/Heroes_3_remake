@@ -19,8 +19,8 @@ import statistics
 import sys
 from collections import defaultdict
 
-FIGHTS = ["glade_wisps", "lantern_market", "bridge_sentries", "mill_drakes", "lantern_mill",
-          "moth_guard", "harbour_storm", "lantern_breakwater"]
+FIGHTS = ["glade_wisps", "sawmill_camp", "quarry_camp", "lantern_market", "bridge_sentries", "mill_drakes",
+          "lantern_mill", "foundry_camp", "moth_guard", "harbour_storm", "lantern_breakwater"]
 
 
 def load(paths):

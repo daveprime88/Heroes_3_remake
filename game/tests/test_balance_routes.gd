@@ -52,3 +52,83 @@ func test_a_manual_player_can_finish_with_help_only_after_defeat() -> void:
 	check(p.troops_called > 0, "the player used the help offer")
 	for task in ["auto_send", "auto_build", "auto_recruit"]:
 		eq(game.state["town"][task], false, task + " stays off")
+
+## Astra's chest route. Astra reached the breakwater with 542 experience, at
+## level 5, before the log pages and the camps existed. The same hero now
+## takes every experience find first: the three log pages and the three camps
+## that guard the sites, in the order of the road. Each find brings at most
+## one level, and each level gets its own page on the map, so the hero meets
+## the breakwater at level 6 with the pick made. The breakwater brings level
+## 7, which waits on its own page at the ending. The route ends at level 7
+## with 1022 experience, 378 short of the last threshold.
+func test_the_chest_route_with_every_experience_find_gets_a_page_for_each_level() -> void:
+	game.new_game("guardian", 5)
+	game.state["pending_story"] = ""
+	game.state["hero"]["xp"] = 542
+	eq(Progression.level_for_xp(542), 5, "542 experience is level 5")
+	eq(_level_pages(), [2, 3, 4, 5], "a page for each level before the finds")
+	var gained := 0
+	for id in ["page_glade", "sawmill_camp", "quarry_camp", "page_mill", "foundry_camp", "page_harbour"]:
+		var before: int = game.level()
+		var xp := int(game.state["hero"]["xp"])
+		var o := World.object_by_id(id)
+		if o["type"] == "find":
+			eq(game.interact(o), "@got:" + id, "%s is taken" % id)
+		else:
+			_win(id)
+		var got := int(game.state["hero"]["xp"]) - xp
+		eq(got, _find_xp(o), "%s gives its experience" % id)
+		gained += got
+		check(game.level() - before <= 1, "%s brings one level at most: %d to %d" % [id, before, game.level()])
+		eq(_level_pages(), range(before + 1, game.level() + 1), "%s: a page for each new level" % id)
+	eq(gained, 194, "the pages and the camps give 194 experience")
+	eq(int(game.state["hero"]["xp"]), 736, "experience before the breakwater")
+	eq(game.level(), 6, "the hero meets the breakwater at level 6")
+	eq(Progression.pending_levels(game.state), 0, "with every level chosen")
+	game.state["lanterns"] = 2
+	for f in ["lantern1", "lantern2", "ferryman"]:
+		game.set_flag(f)
+	_win("lantern_breakwater")
+	eq(int(game.state["hero"]["xp"]), 1022, "experience after the breakwater")
+	eq(game.level(), 7, "the route ends at level 7")
+	eq(Progression.xp_to_next(1022), 378, "the last threshold is still ahead")
+	eq(_level_pages(), [], "the map shows no page after the last lantern")
+	eq(Progression.pending_levels(game.state), 1, "level 7 waits for the ending")
+	eq(_level_pages(true), [7], "the ending offers level 7 on its own page")
+	var levels: Array = game.state["hero"]["picks"].map(func(p): return int(p["level"]))
+	eq(levels, [2, 3, 4, 5, 6, 7], "one pick for each level, none skipped")
+
+## Opens the level-up pages that the game would show now, as main.gd's
+## _check_level does: on the map only before the last lantern, and at the
+## ending when `at_ending`. Takes the first offer on each page and returns
+## the level of each page in turn. Each page must offer two upgrades.
+func _level_pages(at_ending := false) -> Array:
+	var shown := []
+	while Progression.pending_levels(game.state) > 0:
+		if not at_ending and int(game.state["lanterns"]) >= 3:
+			break
+		var lvl: int = game.state["hero"]["picks"].size() + 2
+		var o := Progression.offers(game.state, lvl)
+		check(o.size() == 2 and o[0] != o[1], "level %d offers two upgrades: %s" % [lvl, str(o)])
+		check(Progression.choose(game.state, o[0]), "level %d takes its pick" % lvl)
+		shown.append(lvl)
+	return shown
+
+## Wins the battle at `id` with an army that cannot lose, through the same
+## calls as a real fight.
+func _win(id: String) -> void:
+	game.state["army"] = [{"type": "quay_guard", "count": 90}, {"type": "briar_scout", "count": 60}, {"type": "hillrunner", "count": 30}]
+	var b: Battle = game.begin_battle(id)
+	b.apply({"t": "auto"})
+	eq(b.outcome, "win", "%s is won" % id)
+	game.finish_battle(b)
+
+## The experience that a find or a won guard gives: a page's "xp", or the
+## health of every creature in the guard's army.
+func _find_xp(o: Dictionary) -> int:
+	if o.has("gives"):
+		return int(o["gives"].get("xp", 0))
+	var hp := 0
+	for s in o["army"]:
+		hp += int(s["count"]) * int(Creatures.t(s["type"])["hp"])
+	return hp

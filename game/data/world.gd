@@ -45,6 +45,11 @@ const COST := {".": 3, ":": 3, "T": 5, "=": 2, "s": 3, "m": 4, "w": 3, "f": 3, "
 
 ## Objects. `when` hides an object until a flag is set. `until` hides it once a flag is set.
 ## Guards and lanterns start a battle. A guard also attacks when the hero stops next to it.
+## A site produces a material (`resource`, a key of `Materials.TABLE`). Its
+## `guard` must be beaten first. The win claims it: `first` units arrive at
+## once and `daily` units each morning after. A find gives what `gives` holds,
+## by material key, "gold" or "xp", once. Sites, camps and finds stand beside
+## the roads, never on a way that a companion needs.
 const OBJECTS := [
 	{"id": "town", "type": "town", "pos": Vector2i(2, 10)},
 	{"id": "candle_steps", "type": "candle", "pos": Vector2i(6, 7), "memory": "memory_arden"},
@@ -55,6 +60,14 @@ const OBJECTS := [
 		"army": [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 5}], "obstacles": 3},
 	{"id": "moth", "type": "moth", "pos": Vector2i(9, 1), "until": "moth"},
 	{"id": "chest_crossroads", "type": "chest", "pos": Vector2i(4, 13)},
+	{"id": "sawmill", "type": "site", "pos": Vector2i(2, 7), "resource": "timber", "first": 2, "daily": 2, "guard": "sawmill_camp"},
+	{"id": "sawmill_camp", "type": "guard", "pos": Vector2i(3, 7), "label": "Fog wisps at the sawmill",
+		"army": [{"type": "fog_wisp", "count": 6}], "obstacles": 3},
+	{"id": "timber_road", "type": "find", "pos": Vector2i(6, 11), "gives": {"timber": 1}},
+	{"id": "page_glade", "type": "find", "pos": Vector2i(7, 2), "gives": {"xp": 20}},
+	{"id": "timber_glade", "type": "find", "pos": Vector2i(11, 5), "gives": {"timber": 1}},
+	{"id": "stone_cross", "type": "find", "pos": Vector2i(11, 12), "gives": {"stone": 1}},
+	{"id": "bronze_bridge", "type": "find", "pos": Vector2i(12, 9), "gives": {"bronze": 1}},
 	{"id": "gold_north", "type": "gold", "pos": Vector2i(12, 2), "amount": 500},
 	{"id": "gold_west", "type": "gold", "pos": Vector2i(2, 4), "amount": 300},
 	{"id": "scholar_road", "type": "scholar", "pos": Vector2i(12, 7), "skills": ["logistics", "fortune"]},
@@ -63,6 +76,11 @@ const OBJECTS := [
 		"army": [{"type": "fog_wisp", "count": 12}, {"type": "coal_sprite", "count": 6}, {"type": "dusk_moth", "count": 4}],
 		"bonus": {"atk": 0, "def": 0}, "obstacles": 4},
 	{"id": "gold_market", "type": "gold", "pos": Vector2i(3, 17), "amount": 400},
+	{"id": "quarry", "type": "site", "pos": Vector2i(5, 15), "resource": "stone", "first": 2, "daily": 2, "guard": "quarry_camp"},
+	{"id": "quarry_camp", "type": "guard", "pos": Vector2i(6, 16), "label": "A drake at the quarry",
+		"army": [{"type": "reed_drake", "count": 1}, {"type": "fog_wisp", "count": 2}], "obstacles": 3},
+	{"id": "stone_market", "type": "find", "pos": Vector2i(11, 16), "gives": {"stone": 1}},
+	{"id": "bronze_market", "type": "find", "pos": Vector2i(7, 20), "gives": {"bronze": 1}},
 	{"id": "well_market", "type": "well", "pos": Vector2i(5, 19)},
 	{"id": "bram", "type": "recruit", "pos": Vector2i(7, 18), "companion": "bram", "when": "lantern1", "until": "companion"},
 	{"id": "odile", "type": "recruit", "pos": Vector2i(12, 18), "companion": "odile", "when": "lantern1", "until": "companion"},
@@ -80,6 +98,10 @@ const OBJECTS := [
 	{"id": "post_mill", "type": "waypoint", "pos": Vector2i(21, 9)},
 	{"id": "mine_salt", "type": "mine", "pos": Vector2i(17, 16), "income": 200},
 	{"id": "shrine_star", "type": "shrine", "pos": Vector2i(18, 13), "spell": "haste"},
+	{"id": "page_mill", "type": "find", "pos": Vector2i(17, 4), "gives": {"xp": 20}},
+	{"id": "foundry", "type": "site", "pos": Vector2i(21, 14), "resource": "bronze", "first": 2, "daily": 1, "guard": "foundry_camp"},
+	{"id": "foundry_camp", "type": "guard", "pos": Vector2i(21, 13), "label": "Drakes at the bell foundry",
+		"army": [{"type": "reed_drake", "count": 2}, {"type": "coal_sprite", "count": 2}], "obstacles": 4},
 	{"id": "moth_guard", "type": "guard", "pos": Vector2i(20, 18), "label": "Hungry dusk moths",
 		"army": [{"type": "dusk_moth", "count": 9}], "obstacles": 3},
 	{"id": "relic_cloak", "type": "artifact", "pos": Vector2i(21, 19), "artifact": "cloak"},
@@ -95,6 +117,7 @@ const OBJECTS := [
 	{"id": "scholar_harbour", "type": "scholar", "pos": Vector2i(30, 2), "skills": ["leadership", "archery"]},
 	{"id": "relic_lamp", "type": "artifact", "pos": Vector2i(27, 17), "artifact": "lamp"},
 	{"id": "gold_harbour", "type": "gold", "pos": Vector2i(30, 19), "amount": 600},
+	{"id": "page_harbour", "type": "find", "pos": Vector2i(30, 16), "gives": {"xp": 20}},
 	{"id": "lantern_breakwater", "type": "lantern", "pos": Vector2i(35, 6), "lantern": 3, "label": "The breakwater lantern",
 		"when": "ferryman", "protect": "moth_swarm",
 		"army": [{"type": "storm_spirit", "count": 3}, {"type": "coal_sprite", "count": 10}, {"type": "dusk_moth", "count": 6}, {"type": "fog_wisp", "count": 12}],

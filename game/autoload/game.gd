@@ -65,6 +65,7 @@ func new_game(hero_class: String, seed_value: int = 0) -> void:
 		"seed": seed_value,
 		"day": 1,
 		"gold": 1500,
+		"stock": Materials.START.duplicate(),
 		"hero": {"class": hero_class, "name": cls["name"], "xp": 0, "picks": [], "mana": 0, "mp": 0,
 			"pos": [World.START.x, World.START.y], "artifacts": [], "learned": [], "skills_taught": {}},
 		"army": cls["army"].duplicate(true),
@@ -247,6 +248,8 @@ func _read_state(file: String):
 ## Returns "" if the rules can run on `s`, or the first key that would stop
 ## them. Numbers may be ints or floats, because JSON keeps no integer type.
 ## Saves from before guess, homes and hints existed have none of those keys.
+## Saves from before materials existed have no "stock", and keep the START
+## stock of `Materials` until it changes.
 static func _check_state(s, in_checkpoint := false) -> String:
 	if not s is Dictionary:
 		return "the top level"
@@ -270,6 +273,12 @@ static func _check_state(s, in_checkpoint := false) -> String:
 		return "homes"
 	if s.has("hints") and not s["hints"] is Dictionary:
 		return "hints"
+	if s.has("stock"):
+		if not s["stock"] is Dictionary:
+			return "stock"
+		for k in s["stock"]:
+			if not Materials.TABLE.has(k) or not _whole(s["stock"][k]):
+				return "stock"
 	var hero: Dictionary = s["hero"]
 	if not hero.get("class") is String or not Progression.CLASSES.has(hero["class"]) or not hero.get("name") is String:
 		return "hero.class"
@@ -478,24 +487,24 @@ func town_can_spend() -> bool:
 	return town_spend() != ""
 
 ## What Saltmere can buy now: "spare" if a building or one waiting troop costs
-## no more than the gold above the reserve, "reserve" if every such purchase
-## would spend part of the reserve, and "" if the treasury pays for none.
+## no more than the gold above the reserve and the materials in stock,
+## "reserve" if every such purchase would spend part of the reserve, and "" if
+## the treasury and the stock pay for none. `Materials.shortfall()` decides,
+## as it does for the purchase itself.
 func town_spend() -> String:
 	var town: Dictionary = state["town"]
-	var gold := int(state["gold"])
-	var spare := Town.spendable(state)
-	var costs: Array[int] = []
+	var prices: Array[Dictionary] = []
 	for k in Town.BUILDINGS:
 		if Town.can_build(town, k):
-			costs.append(int(Town.BUILDINGS[k]["cost"]))
+			prices.append(Town.price(k))
 	for t in town["pool"]:
-		if int(town["pool"][t]) > 0:
-			costs.append(int(Creatures.t(t)["cost"]))
+		if int(town["pool"][t]) > 0 and int(Creatures.t(t)["cost"]) > 0:
+			prices.append(Creatures.price(t))
 	var kind := ""
-	for cost in costs:
-		if cost <= spare:
+	for p in prices:
+		if Materials.can_pay(state, p, true):
 			return "spare"
-		if cost <= gold:
+		if Materials.can_pay(state, p, false):
 			kind = "reserve"
 	return kind
 
@@ -562,7 +571,7 @@ func tile_cost(p: Vector2i) -> int:
 	return World.COST[t]
 
 func object_visible(o: Dictionary) -> bool:
-	if state["done"].has(o["id"]) and o["type"] in ["gold", "chest", "guard", "moth", "artifact", "scholar", "shrine", "recruit", "bridge"]:
+	if state["done"].has(o["id"]) and o["type"] in ["gold", "chest", "guard", "moth", "artifact", "scholar", "shrine", "recruit", "bridge", "find"]:
 		return false
 	if o.has("when") and not flag(o["when"]):
 		return false
@@ -632,16 +641,32 @@ func guards_on_path(from: Vector2i, path: Array, seen_only: bool = true) -> Arra
 
 ## Main-quest objects that a guard protects. The hero must beat the guard
 ## before using the object, even from inside the guard's zone after a lost
-## battle or after backing away from the fight.
+## battle or after backing away from the fight. A site names its own guard
+## under "guard" in `World.OBJECTS`, and the same rule binds it.
 const QUEST_GUARDS := {"moth": "glade_wisps"}
 
 ## The guard that must be beaten before `o` can be used, or {}.
 func quest_guard(o: Dictionary) -> Dictionary:
-	var id: String = QUEST_GUARDS.get(o.get("id", ""), "")
+	var id: String = QUEST_GUARDS.get(o.get("id", ""), o.get("guard", ""))
 	if id == "":
 		return {}
 	var g := World.object_by_id(id)
 	return g if object_visible(g) else {}
+
+## Claims the site `id` for Saltmere: its first materials arrive at once, and
+## its daily materials each morning from tomorrow. Returns the materials that
+## arrived, as {"key", "amount"}, or {} if the site was claimed before.
+## The caller saves.
+func claim_site(id: String) -> Dictionary:
+	var o := World.object_by_id(id)
+	if o.get("type", "") != "site" or state["done"].has(id):
+		return {}
+	state["done"][id] = true
+	var key: String = o["resource"]
+	Materials.add(state, key, int(o["first"]))
+	add_journal("The %s works for Saltmere now. It sends %s each morning." % [
+		Materials.TABLE[key]["site_name"], Materials.amount_text(key, int(o["daily"]))])
+	return {"key": key, "amount": int(o["first"])}
 
 const DIRS8 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
@@ -991,6 +1016,23 @@ func interact(o: Dictionary) -> String:
 			return "bridge_broken"
 		"sign":
 			return String(o["text"])
+		"site":
+			if claim_site(id).is_empty():
+				return "@site:" + id
+			save()
+			return "@claim:" + id
+		"find":
+			state["done"][id] = true
+			var gift: Dictionary = o["gives"]
+			for k in gift:
+				if k == "xp":
+					add_xp(int(gift[k]))
+				elif k == "gold":
+					state["gold"] = int(state["gold"]) + int(gift[k])
+				else:
+					Materials.add(state, k, int(gift[k]))
+			save()
+			return "@got:" + id
 		"mine":
 			if not state["done"].has(id):
 				state["done"][id] = true
@@ -1205,6 +1247,10 @@ func finish_battle(b: Battle) -> Dictionary:
 		state["hero"]["mana"] = int(b.hero["mana"])
 		state["done"][id] = true
 		state["battles_won"] = int(state["battles_won"]) + 1
+		# A camp that guarded a site leaves the site to Saltmere.
+		var site := Materials.guarded_site(o)
+		if not site.is_empty() and not claim_site(site["id"]).is_empty():
+			result["claimed"] = site["id"]
 		if o["type"] == "lantern":
 			state["lanterns"] = int(o["lantern"])
 			set_flag("lantern%d" % int(o["lantern"]))

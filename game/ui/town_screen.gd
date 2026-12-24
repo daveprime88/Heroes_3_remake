@@ -84,8 +84,8 @@ var _scroll: ScrollContainer
 var _gold: Label
 ## The day's income beside the gold, such as "+750 a day".
 var _income: Label
-## The counters in the top bar's chip: the gold now, and room for up to four
-## more materials (`add_counter`).
+## The counters in the top bar's chip: the gold now, then timber, stone and
+## bell bronze (`add_counter`).
 var _purse: HBoxContainer
 var _bar: HBoxContainer
 var _day: Label
@@ -121,6 +121,9 @@ var _armed_at := 0
 # and its place, so the built card shows that it is built where the player
 # tapped it. A card that the build unlocked moves up to the ready group.
 var _building_groups: Dictionary = {}
+# The building marked next, from `Forecast.marked_next` at the last refresh.
+# The pin and the Buildings page read it, so a layout runs no forecast.
+var _marked := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -137,10 +140,10 @@ func _ready() -> void:
 	_pin.focus_mode = Control.FOCUS_ACCESSIBILITY
 	_pin.pressed.connect(func():
 		Sound.sfx("tap")
-		var nb := Town.next_building(Game.state["town"])
-		if not nb.is_empty():
+		var next := _marked
+		if next != "":
 			show_page("buildings")
-			focus_building(nb["key"]))
+			focus_building(next))
 	add_child(_pin)
 
 	_build_top_bar()
@@ -221,15 +224,26 @@ func _build_top_bar() -> void:
 	bar.add_child(spacer)
 	_purse = UI.hbox(14)
 	_purse.name = "Purse"
+	_purse.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var gold := add_counter(TownIcon.new("coin", 24), "", "gold")
 	_gold = gold.get_node("Value")
-	_income = UI.label("", 16, UI.DIM)
-	_income.name = "Income"
-	_income.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_income.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	gold.add_child(_income)
+	_income = _counter_income(gold)
+	# Each material as its picture and its stock, with what the claimed site
+	# sends each morning in green, as the gold shows its income.
+	for k in Materials.keys():
+		_counter_income(add_counter(_material_pic(k, 24), "", k))
+	# Gold and the materials share one chip. A tap on it opens the panel with
+	# each material's source and the market.
 	var chip := UI.panel(_purse, Color(0.06, 0.08, 0.14, 0.82))
+	chip.name = "MoneyChip"
+	chip.mouse_filter = Control.MOUSE_FILTER_STOP
+	chip.custom_minimum_size.y = UI.TOUCH
 	chip.add_theme_stylebox_override("panel", _chip_box())
+	var tap := Tap.new()
+	chip.gui_input.connect(func(e: InputEvent):
+		if tap.feed(e):
+			Sound.sfx("tap")
+			open_stock())
 	bar.add_child(chip)
 	bar.add_child(UI.button("Back to the map", func(): closed.emit(), 220))
 
@@ -245,9 +259,10 @@ func _page_box(full: bool) -> StyleBoxFlat:
 	return s
 
 ## Adds a counter to the purse in the top bar: a small icon and a number,
-## named `key`. The gold is the first. Another material, such as timber,
-## comes after it, and the bar keeps room for four more at 1280 units. The
-## number is the child "Value", so a refresh can set its text.
+## named `key`. This is the one place that makes a counter. The gold is the
+## first, and timber, stone and bell bronze follow it. The bar keeps room
+## for four counters after the gold at 1280 units. The number is the child
+## "Value", so a refresh can set its text.
 func add_counter(icon: Control, value: String, key: String) -> HBoxContainer:
 	var row := UI.hbox(6)
 	row.name = "Counter_" + key
@@ -272,6 +287,42 @@ func _fit_top_bar() -> void:
 	var room := (size.x if size.x > 0.0 else 1600.0) - 2.0 * MARGIN
 	if _bar.get_combined_minimum_size().x > room:
 		_lit.visible = false
+
+## A small green label after a counter's number, for what arrives each
+## morning, such as "+500 a day" or "+2". `_show_counters` sets its text.
+func _counter_income(counter: HBoxContainer) -> Label:
+	var l := UI.label("", 16, UI.GREEN if counter.name != "Counter_gold" else UI.DIM)
+	l.name = "Income"
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	counter.add_child(l)
+	return l
+
+## Writes the gold, the income and each material's stock and daily income
+## into the counters of the top bar. A material whose site is not claimed
+## shows no income.
+func _show_counters(st: Dictionary) -> void:
+	_gold.text = str(int(st["gold"]))
+	_income.text = "+%d a day" % Forecast.daily_income(st)
+	var daily := Materials.daily(st)
+	for k in Materials.keys():
+		var c := _purse.get_node_or_null("Counter_" + k)
+		if c == null:
+			continue
+		(c.get_node("Value") as Label).text = str(Materials.have(st, k))
+		var inc := c.get_node("Income") as Label
+		inc.text = "+%d" % int(daily[k]) if int(daily.get(k, 0)) > 0 else ""
+		inc.visible = inc.text != ""
+	_fit_top_bar()
+
+## Opens the panel of gold and materials over the town. A purchase that
+## waits for its second tap is disarmed first.
+func open_stock() -> void:
+	if get_node_or_null("StockPanel") != null:
+		return
+	_disarm()
+	StockPanel.open(self, func(): return "%s gold · +%s a day" % [Materials.grouped(int(Game.state["gold"])),
+		Materials.grouped(Forecast.daily_income(Game.state))], _refresh)
 
 func _chip_box() -> StyleBoxFlat:
 	var s := UI.panel_box(Color(0.06, 0.08, 0.14, 0.82))
@@ -337,17 +388,19 @@ static func _sort_now(n: Node) -> void:
 	for c in n.get_children():
 		_sort_now(c)
 
-## The "Next" tag floats above the building Hester builds next. It hides when
-## the panel or the top bar would cover it.
+## The "Next" tag floats above the building Hester builds next
+## (`Forecast.marked_next`), never above one that she skips for its
+## materials. It hides when she builds nothing, and when the panel or the top
+## bar would cover it.
 func _place_pin() -> void:
-	var nb := Town.next_building(Game.state["town"])
-	if nb.is_empty() or not Vista.PLACES.has(nb["key"]):
+	var next := _marked
+	if next == "" or not Vista.PLACES.has(next):
 		_pin.visible = false
 		return
 	var auto: bool = Game.state["town"]["auto_build"]
-	_pin.text = ("Next: " if auto else "Plan suggests: ") + Town.BUILDINGS[nb["key"]]["name"]
+	_pin.text = ("Next: " if auto else "Plan suggests: ") + Town.BUILDINGS[next]["name"]
 	_pin.size = _pin.get_combined_minimum_size()
-	var r: Rect2 = vista.screen_rect(Vista.PLACES[nb["key"]]["rect"])
+	var r: Rect2 = vista.screen_rect(Vista.PLACES[next]["rect"])
 	var pos := Vector2(r.get_center().x - _pin.size.x * 0.5, r.position.y - _pin.size.y - 4)
 	pos.x = clampf(pos.x, MARGIN, size.x - MARGIN - _pin.size.x)
 	pos.y = maxf(pos.y, TOP_BAR)
@@ -378,8 +431,8 @@ func _refresh() -> void:
 	_pips.queue_redraw()
 	_lit.text = "%d of 3 lanterns lit" % lit
 	_day.text = "Day %d" % int(st["day"])
-	_gold.text = str(int(st["gold"]))
-	_income.text = "+%d a day" % Forecast.daily_income(st)
+	_show_counters(st)
+	_marked = Forecast.marked_next(st)
 	vista.configure(st)
 	_show_garrison()
 	_panel.add_theme_stylebox_override("panel", _page_box(page != "steward"))
@@ -643,14 +696,24 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 			build = {"key": e["built"][0], "day": int(e["day"])}
 		if hire.is_empty() and not e["hired"].is_empty():
 			hire = {"counts": e["hired"], "cost": int(e["hire_cost"]), "day": int(e["day"])}
-	if nb.is_empty():
+	var plan_next := Town.next_building(town)
+	var shown := ""
+	if plan_next.is_empty():
 		col.add_child(_plan_done_card(town))
 	elif not town["auto_build"]:
-		col.add_child(_next_building_card(nb["key"], _next_tag(town), true))
+		col.add_child(_next_building_card(plan_next["key"], _next_tag(town), true))
 	elif not build.is_empty():
+		shown = build["key"]
 		col.add_child(_next_building_card(build["key"], _steward_when(build["day"])))
-	else:
+	elif not nb.is_empty():
+		shown = nb["key"]
 		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size()))
+	else:
+		# Every building left in the plan lacks a material.
+		col.add_child(_next_building_card(plan_next["key"], "Needs materials", true))
+	var mats := _steward_materials(out, shown)
+	if mats != null:
+		col.add_child(mats)
 	if town["auto_recruit"]:
 		if hire.is_empty():
 			var none := _steward_fact("", "Nothing to hire yet", UI.DIM)
@@ -658,6 +721,91 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 			col.add_child(none)
 		else:
 			col.add_child(_next_hire_card(hire["counts"], hire["cost"], _steward_when(hire["day"])))
+
+## One line on materials, as short facts with pictures: the plan building
+## that Hester skips for a lacking material, and the bell bronze that the
+## Defence plan keeps. null when neither applies. `shown` is the building
+## that the card above names as hers to build. A site can send its material
+## before that day, so the line never says that she skips it.
+func _steward_materials(out: Dictionary, shown: String) -> Control:
+	var row := UI.hbox(16)
+	row.name = "StewardMaterials"
+	var skipped: Array = out.get("skipped", []).filter(func(e): return e["key"] != shown)
+	# With no building to build, the next card already says it needs materials.
+	if Game.state["town"]["auto_build"] and not skipped.is_empty() and shown != "" and not out.get("next", {}).is_empty():
+		var first: Dictionary = skipped[0]
+		var m: String = first["missing"].keys()[0]
+		var fact := _material_fact(m, "Skips the %s" % Town.BUILDINGS[first["key"]]["name"], UI.DIM)
+		fact.name = "Skips"
+		row.add_child(fact)
+	var keep := Town.kept_for(Game.state, "")
+	if keep.has("bronze"):
+		# Beside a skipped building the line keeps to "Keeps 3", and drops it
+		# when even that does not fit. The help panel says what it is for.
+		var aim := "the Bell Tower" if not Game.state["town"]["built"].has(Town.DEFENCE_TOWER) else "a Bell Warden"
+		var words := "Keeps %d for %s" % [int(keep["bronze"]), aim] if row.get_child_count() == 0 else "Keeps %d" % int(keep["bronze"])
+		# The labels have no theme yet, so the row's width comes from the font.
+		var need := 0.0
+		for t in [words] + ([] if row.get_child_count() == 0 else [_label_of(row.get_child(0)).text]):
+			need += 28.0 + ThemeDB.fallback_font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		need += 16.0 * row.get_child_count()
+		if need <= _steward_width:
+			var fact := _material_fact("bronze", words, UI.INK)
+			fact.name = "Keeps"
+			row.add_child(fact)
+	if row.get_child_count() == 0:
+		row.free()
+		return null
+	return row
+
+## The materials of `price` on a dark chip, for the lower left corner of a
+## picture: each picture with its count, red where the stock falls short.
+## null for a price in gold alone. It draws its numbers, so the steward page
+## keeps its count of labels.
+func _materials_chip(price: Dictionary) -> PanelContainer:
+	if Materials.materials_of(price).is_empty():
+		return null
+	var icon := PriceIcon.new(price, Materials.shortfall(Game.state, price, false), 22, false)
+	var pic := TextureRect.new()
+	pic.texture = icon
+	pic.custom_minimum_size = Vector2(icon.get_width(), icon.get_height())
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var chip := PanelContainer.new()
+	chip.name = "Materials"
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.06, 0.08, 0.14, 0.95)
+	box.border_color = UI.GOLD
+	box.set_border_width_all(2)
+	box.content_margin_left = 7
+	box.content_margin_right = 7
+	box.content_margin_top = 3
+	box.content_margin_bottom = 3
+	chip.add_theme_stylebox_override("panel", box)
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.add_child(pic)
+	chip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	chip.offset_left = 4
+	chip.offset_bottom = -4
+	chip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	return chip
+
+## The label in a row from `_material_fact`.
+static func _label_of(fact: Node) -> Label:
+	for c in fact.get_children():
+		if c is Label:
+			return c
+	return null
+
+## A material's picture and a short line, as `_steward_fact` gives for icons.
+func _material_fact(m: String, text: String, color: Color) -> HBoxContainer:
+	var row := UI.hbox(6)
+	row.add_child(_material_pic(m, 22))
+	var l := UI.label(text, 17, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return row
 
 ## "Tomorrow" or "Day 11".
 func _steward_when(day: int) -> String:
@@ -675,12 +823,16 @@ func _steward_picture_size() -> Vector2:
 ## or that it uses the reserve, as on the Buildings page. A tap anywhere on
 ## the card opens the building's closer look.
 func _next_building_card(key: String, tag: String, manual := false) -> PanelContainer:
-	var gold := int(Game.state["gold"])
 	var cost := int(Town.BUILDINGS[key]["cost"])
-	var look := Info.state(Game.state["town"], key, gold)
+	var look := Info.state(Game.state, key)
 	var note: Control = null
 	if manual and look == "short":
-		note = _steward_fact("coin", "%d more gold needed" % (cost - gold), UI.DIM)
+		var short := Materials.shortfall(Game.state, Town.price(key), false)
+		if short.has("gold"):
+			note = _steward_fact("coin", "%d more gold needed" % int(short["gold"]), UI.DIM)
+		else:
+			var m: String = Materials.materials_of(short).keys()[0]
+			note = _material_fact(m, _more_needed(m, int(short[m])), UI.DIM)
 	elif manual and Forecast.reserve_used(Game.state, cost) > 0:
 		note = _steward_fact("", "Uses reserve", UI.GOLD)
 	var col := UI.vbox(6)
@@ -688,6 +840,11 @@ func _next_building_card(key: String, tag: String, manual := false) -> PanelCont
 	var pic := Info.picture(key, look, ps.x, ps.y)
 	pic.tag = tag
 	pic.tapped.connect(func(_k): open_building(key))
+	# The materials it costs sit on the picture's lower left corner, so the
+	# card keeps its size.
+	var mats := _materials_chip(Town.price(key))
+	if mats != null:
+		pic.add_child(mats)
 	col.add_child(pic)
 	var row := UI.hbox(8)
 	var n := UI.label(Town.BUILDINGS[key]["name"], 19, UI.GOLD)
@@ -934,6 +1091,15 @@ func open_steward_help() -> void:
 	head.add_child(who)
 	left.add_child(head)
 	left.add_child(_text(steward_line(out), 18, UI.INK, 260))
+	var keeps := ""
+	if town["plan"] == "defence":
+		# The rule starts when the Hill Stables stand. Before that she may
+		# spend the bell bronze, so the line says when it starts.
+		keeps = " Once the Hill Stables stand, she keeps %d for the Bell Tower and a Bell Warden." % int(Town.DEFENCE_KEEPS["bronze"])
+	var mats := _help_fact(_material_pic("timber", 40),
+		"Hester skips what lacks timber, stone or bell bronze. She never buys them.%s" % keeps)
+	mats.name = "MaterialsHelp"
+	left.add_child(mats)
 	left.add_child(_upcoming(out, again))
 	row.add_child(left)
 	var right := UI.vbox(12)
@@ -992,6 +1158,9 @@ func steward_head(out: Dictionary) -> Array:
 	if town["auto_build"] and not nb.is_empty():
 		var b: Dictionary = Town.BUILDINGS[nb["key"]]
 		return ["Next: %s · %d gold" % [b["name"], int(nb["cost"])], "Not affordable in the next %d days." % out["forecast"].size()]
+	if town["auto_build"] and not Town.next_building(town).is_empty():
+		var b: Dictionary = Town.BUILDINGS[Town.next_building(town)["key"]]
+		return ["Next: %s · %d gold" % [b["name"], int(b["cost"])], "It waits for timber, stone or bell bronze."]
 	if town["auto_build"]:
 		return ["The plan is complete", "Every building in it stands."]
 	return ["Nothing to hire yet", "Auto-hire buys new recruits with the gold above the reserve."]
@@ -1013,6 +1182,8 @@ func steward_line(out: Dictionary) -> String:
 		say = "Tomorrow I hire %s." % _hire_summary(t["hired"])
 	if t["built"].is_empty():
 		if nb.is_empty():
+			if town["auto_build"] and not Town.next_building(town).is_empty():
+				say += " The plan's next buildings lack materials, so I wait for them."
 			if town["auto_recruit"]:
 				say += " I hire with the gold above the reserve."
 		elif not town["auto_build"]:
@@ -1184,22 +1355,23 @@ func _card_rows(v: Control, items: Array, cols: int, make: Callable, grid_name :
 			grid.add_child(make.call(it, rw, rw >= 2.0 * cw))
 		v.add_child(grid)
 
-## The building the plan suggests comes first, as a wide card that glows.
-## The other buildings follow in groups, in rows of three or four cards, and
-## a short last row shares the width, so no row has a gap. Built buildings
-## are small cards, five or six to a row. While the page stays
+## The building marked next (`Forecast.marked_next`) comes first, as a wide
+## card that glows. The other buildings follow in groups, in rows of three or
+## four cards, and a short last row shares the width, so no row has a gap.
+## Built buildings are small cards, five or six to a row. While the page stays
 ## open, the cards keep the order they had when it opened, so a build leaves
 ## every card where it was.
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 	_cards_width = _card_width()
+	var next := _marked
 	if _building_groups.is_empty():
-		_building_groups = _building_groups_now(town)
+		_building_groups = _building_groups_now(town, next)
 	else:
 		_unlock_waiting(town)
 	var hint := false
 	for row in _building_order(_building_groups):
 		match row[0]:
-			"next": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
+			"next": _add_card(v, row[1], _wide_card(row[1], town, next == row[1]))
 			"hint": hint = true
 			"caption":
 				# The hint shares the first caption's line, to leave the room
@@ -1211,19 +1383,18 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 				_card_rows(v, row[1], _columns(), func(k: String, w: float, wide: bool) -> Control:
 					var card: PanelContainer
 					if wide:
-						card = _wide_card(k, town, Town.next_building(town).get("key", "") == k, w)
+						card = _wide_card(k, town, next == k, w)
 					else:
-						card = _building_card(k, town, w)
+						card = _building_card(k, town, w, next == k)
 					_cards[k] = card
 					return card)
 
 ## The buildings in the groups of the Buildings page, each group in the
-## plan's order: {next: the plan's next key or "", ready: [...],
-## waiting: [...], story: [...], built: [...]}.
-func _building_groups_now(town: Dictionary) -> Dictionary:
+## plan's order: {next: `next`, the key that `Forecast.marked_next` gives or
+## "", ready: [...], waiting: [...], story: [...], built: [...]}.
+func _building_groups_now(town: Dictionary, next: String) -> Dictionary:
 	var plan: Dictionary = Town.PLANS[town["plan"]]
-	var nb := Town.next_building(town)
-	var groups := {"next": nb.get("key", ""), "ready": [], "waiting": [], "story": [], "built": []}
+	var groups := {"next": next, "ready": [], "waiting": [], "story": [], "built": []}
 	for k in Town.BUILDINGS:
 		var b: Dictionary = Town.BUILDINGS[k]
 		if k == groups["next"]:
@@ -1298,11 +1469,10 @@ func _next_tag(town: Dictionary) -> String:
 ## A card: the building's own picture, its name, what it gives as a picture
 ## and a number, one short line, and its state. A tap on the picture or the
 ## name opens the closer look. A tap elsewhere rings the building in Saltmere.
-func _building_card(key: String, town: Dictionary, w: float) -> PanelContainer:
-	var look := Info.state(town, key, int(Game.state["gold"]))
-	# After a build the cards keep their places, so the plan's new next
-	# building can be a card in a group. It glows there.
-	var is_next: bool = Town.next_building(town).get("key", "") == key
+## After a build the cards keep their places, so the new next building can be
+## a card in a group. It glows there: `is_next`.
+func _building_card(key: String, town: Dictionary, w: float, is_next: bool) -> PanelContainer:
+	var look := Info.state(Game.state, key)
 	var col := UI.vbox(6)
 	col.add_child(_card_picture(key, look, w - 20.0, is_next))
 	_card_text(col, key, town, look, is_next)
@@ -1313,7 +1483,7 @@ func _building_card(key: String, town: Dictionary, w: float) -> PanelContainer:
 ## building.
 func _wide_card(key: String, town: Dictionary, is_next: bool, full := -1.0) -> PanelContainer:
 	var w := _card_width()
-	var look := Info.state(town, key, int(Game.state["gold"]))
+	var look := Info.state(Game.state, key)
 	var row := UI.hbox(12)
 	var pic := _card_picture(key, look, w - 10.0, is_next)
 	pic.size_flags_horizontal = Control.SIZE_FILL
@@ -1389,7 +1559,6 @@ func _card_picture(key: String, look: String, w: float, is_next: bool) -> Contro
 ## the buildings it needs, or the story.
 func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String, is_next: bool) -> void:
 	var b: Dictionary = Town.BUILDINGS[key]
-	var gold := int(Game.state["gold"])
 	var n := UI.label(b["name"], 20, UI.GOLD if look == "built" or is_next else UI.INK)
 	UI.make_wrapping(n, 100)
 	n.name = "Name"
@@ -1412,51 +1581,68 @@ func _card_text(col: VBoxContainer, key: String, town: Dictionary, look: String,
 			col.add_child(done)
 		"ready", "short":
 			var cost := int(b["cost"])
-			var btn := _spend_button("Build", cost, func(): request_build(key),
+			var btn := _spend_button("Build", Town.price(key), func(): request_build(key),
 				func(): return Forecast.reserve_used(Game.state, cost) > 0)
+			var short := Materials.shortfall(Game.state, Town.price(key), false)
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = look == "short"
 			col.add_child(btn)
 			if look == "short":
-				col.add_child(_missing_gold(cost - gold))
+				if short.has("gold"):
+					col.add_child(_missing_gold(int(short["gold"])))
+				for m in Materials.materials_of(short):
+					col.add_child(_missing_material(m, int(short[m]), key))
 			elif Forecast.reserve_used(Game.state, cost) > 0:
 				col.add_child(_text("Uses reserve", 16, UI.GOLD, 100))
 
-## "Build · 1500" with a coin after the price.
-func _build_button(cost: int, cb: Callable, min_w := 0) -> Button:
+## "Build · 1500" with a coin after the price and the materials of `price`
+## after the coin.
+func _build_button(price: Dictionary, cb: Callable, min_w := 0) -> Button:
 	var btn := UI.button("", cb, min_w)
-	show_cost(btn, "Build", cost)
+	_show_price(btn, "Build", price)
 	return btn
 
 ## Writes a price onto a purchase button. This is the one place that does:
-## every Build and Hire button, the armed "Tap again", the price that comes
-## back when the button disarms, and the picker's Hire go through it. The short form is the verb, a dot and the gold, with a
-## coin after it, such as "Build · 1500". The long form, for the picker,
-## says "Hire 4 for 240 gold". A cost in other materials belongs here too,
-## as small icons with numbers after the gold: the card buttons keep room
-## for two or three such pairs at 1280 units (COST_PAIR).
-static func show_cost(b: Button, verb: String, gold: int, long := false) -> void:
+## every Build, Hire and Buy button, the armed "Tap again", the price that
+## comes back when the button disarms, the closer look's Build and the
+## picker's Hire go through it. The short form is the verb, a dot and the
+## gold, then a coin and each material of `materials` as its picture and
+## count, such as "Build · 1400" with a coin, 2 timber and 1 stone. A
+## material in `short`, which the stock cannot cover, has a red count. A
+## Build button on a card has room for three materials at 1280 units, in the
+## plain and the armed state (COST_PAIR). The long form, for the picker,
+## says "Hire 4 for 640 gold", with the materials after the words.
+static func show_cost(b: Button, verb: String, gold: int, long := false, materials := {}, short := {}) -> void:
 	b.set_meta("verb", verb)
 	b.set_meta("cost", gold)
+	b.set_meta("materials", materials)
+	b.set_meta("short", short)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if long:
 		b.text = "%s for %d gold" % [verb, gold]
-		b.icon = null
+		b.icon = null if materials.is_empty() else PriceIcon.new(materials, short, 24, false)
 		return
 	b.text = "%s · %d" % [verb, gold]
-	b.icon = TownIcon.coin_texture(24)
-	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.icon = TownIcon.coin_texture(24) if materials.is_empty() else PriceIcon.new(materials, short)
 
-## A button that spends gold, such as "Build · 1500" with a coin after the
-## price (`show_cost`). It takes two
+## `show_cost` for a whole price, such as `Town.price("stables")`: its gold
+## and its materials, with a red count for each material that the stock
+## cannot cover now.
+static func _show_price(b: Button, verb: String, price: Dictionary, long := false) -> void:
+	var short := Materials.materials_of(Materials.shortfall(Game.state, price, false))
+	show_cost(b, verb, int(price.get("gold", 0)), long, Materials.materials_of(price), short)
+
+## A button that spends gold, and materials when `price` has them, such as
+## "Build · 1500" with a coin after the price (`show_cost`). It takes two
 ## taps, as Quick combat and End day do: the first arms it, and it turns
 ## gold and reads "Tap again" with the price. The second tap buys. A tap
 ## elsewhere, a scroll, Android Back, a new page or ARM_MS disarm it. When
 ## `asks` returns true, the purchase uses the reserve: the first tap then
 ## opens the reserve question, and the question is the second step. A tap
 ## while `soon` returns true does nothing.
-func _spend_button(verb: String, cost: int, buy: Callable, asks: Callable, soon := Callable()) -> Button:
+func _spend_button(verb: String, price: Dictionary, buy: Callable, asks: Callable, soon := Callable()) -> Button:
 	var b := UI.button("", func(): pass)
-	show_cost(b, verb, cost)
+	_show_price(b, verb, price)
 	b.pressed.connect(func():
 		if soon.is_valid() and soon.call():
 			return
@@ -1491,7 +1677,7 @@ func _arm(b: Button) -> void:
 	# The button keeps its width, so the second tap lands where the first did.
 	_armed_min_w = b.custom_minimum_size.x
 	b.custom_minimum_size.x = maxf(_armed_min_w, b.size.x)
-	show_cost(b, "Tap again", int(b.get_meta("cost", 0)))
+	show_cost(b, "Tap again", int(b.get_meta("cost", 0)), false, b.get_meta("materials", {}), b.get_meta("short", {}))
 	var box := UI.theme().get_stylebox("pressed", "Button").duplicate() as StyleBoxFlat
 	box.border_color = UI.GOLD
 	box.set_border_width_all(3)
@@ -1512,7 +1698,7 @@ func _disarm() -> void:
 	_armed = null
 	if b == null:
 		return
-	show_cost(b, _armed_verb, int(b.get_meta("cost", 0)))
+	show_cost(b, _armed_verb, int(b.get_meta("cost", 0)), false, b.get_meta("materials", {}), b.get_meta("short", {}))
 	b.custom_minimum_size.x = _armed_min_w
 	for s in _ARM_BOXES:
 		b.remove_theme_stylebox_override(s)
@@ -1601,6 +1787,84 @@ func _missing_gold(n: int) -> Control:
 	row.add_child(_text("%d more gold needed" % n, 16, UI.DIM, 90))
 	return row
 
+## A material that a building lacks: its picture and how many more, then
+## the picture and name of the site that sends it and, once the market is
+## open, a purchase of what is missing. The purchase takes two taps. After a
+## purchase `after` runs, if it is valid. `compact` puts it all on one row
+## of 56 px, for the closer look, which must fit the screen with two
+## materials missing.
+func _missing_material(m: String, n: int, building: String, after := Callable(), compact := false) -> Control:
+	var box: BoxContainer = UI.hbox(10) if compact else UI.vbox(4)
+	box.name = "Missing_" + m
+	var row := UI.hbox(6)
+	row.add_child(_material_pic(m, 22))
+	row.add_child(_text(_more_needed(m, n), 16, UI.DIM, 90))
+	var from := UI.hbox(8)
+	from.name = "Source"
+	var site := _material_pic(Materials.TABLE[m]["site"], 44)
+	site.name = "Site"
+	from.add_child(site)
+	var l := _text("From the %s" % String(Materials.TABLE[m]["site_name"]).to_lower(), 16, UI.DIM, 80)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if compact:
+		var words := UI.vbox(0)
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		words.add_child(row)
+		l.size_flags_vertical = Control.SIZE_FILL
+		words.add_child(l)
+		from.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		from.add_child(words)
+		box.add_child(from)
+	else:
+		from.add_child(l)
+		box.add_child(row)
+		box.add_child(from)
+	# On a card the purchase takes the card's whole width, so "Tap again"
+	# fits in it. On one row it keeps the width that "Tap again" needs.
+	if Materials.market_open(Game.state):
+		var cost := n * int(Materials.MARKET[m])
+		var buy := _spend_button("Buy %d" % n, {"gold": cost}, func(): _trade(m, n, building, after), func(): return false)
+		buy.name = "Trade_" + m
+		buy.disabled = int(Game.state["gold"]) < cost
+		if compact:
+			buy.custom_minimum_size.x = 220
+			buy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		else:
+			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(buy)
+	return box
+
+## "1 more timber needed".
+static func _more_needed(m: String, n: int) -> String:
+	return "%d more %s needed" % [n, Materials.TABLE[m]["one" if n == 1 else "many"]]
+
+## A picture from ResourceArt at `px` square.
+static func _material_pic(key: String, px: float) -> TextureRect:
+	var pic := TextureRect.new()
+	pic.texture = ResourceArt.texture(key)
+	pic.custom_minimum_size = Vector2(px, px)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return pic
+
+## Buys `n` of material `m` at the market for the card of `building`, which
+## keeps its place in the list. `after` runs last, if it is valid, such as
+## the closer look that opens again with the new stock.
+func _trade(m: String, n: int, building: String, after := Callable()) -> void:
+	var bought := 0
+	for i in n:
+		if Town.trade(Game.state, m):
+			bought += 1
+	if bought > 0:
+		Game.save()
+		Game.changed.emit()
+	_refresh_in_place(func(): return _cards.get(building))
+	if after.is_valid():
+		after.call()
+
 ## Calls `cb` on a tap: a press and a release close together, both on the
 ## control and on the screen. A swipe that starts here scrolls the page and
 ## calls nothing. A tap that a picture inside already answered with a look
@@ -1658,7 +1922,7 @@ func open_building(key: String, back := Callable()) -> void:
 	var town: Dictionary = Game.state["town"]
 	var b: Dictionary = Town.BUILDINGS[key]
 	var gold := int(Game.state["gold"])
-	var look := Info.state(town, key, gold)
+	var look := Info.state(Game.state, key)
 	var opened := Time.get_ticks_msec()
 	var again := func(): open_building(key, back)
 	var wide := minf(1000.0, size.x - 64.0)
@@ -1666,8 +1930,7 @@ func open_building(key: String, back := Callable()) -> void:
 	var row := UI.hbox(20)
 	row.custom_minimum_size.x = wide - 36.0
 	var pic := Info.picture(key, look, pw, roundf(pw / 1.5))
-	var nb := Town.next_building(town)
-	if not nb.is_empty() and nb["key"] == key:
+	if Forecast.marked_next(Game.state) == key:
 		pic.tag = _next_tag(town)
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(pic)
@@ -1687,9 +1950,14 @@ func open_building(key: String, back := Callable()) -> void:
 	match look:
 		"built": status = "Built. It works for you every day."
 		"story": status = "The story restores it. No gold needed."
-		"locked": status = "Build the %s it needs first. Then it costs %d gold." % ["buildings" if missing.size() > 1 else "building", int(b["cost"])]
-		"short": status = "It costs %d gold. You have %d, so you need %d more." % [int(b["cost"]), gold, int(b["cost"]) - gold]
-		"ready": status = "It costs %d gold. You have %d." % [int(b["cost"]), gold]
+		"locked": status = "Build the %s it needs first. Then it costs %s." % ["buildings" if missing.size() > 1 else "building", Materials.price_text(Town.price(key))]
+		"short":
+			var short := Materials.shortfall(Game.state, Town.price(key), false)
+			var lack: Array[String] = []
+			for k in short:
+				lack.append(Materials.amount_text(k, int(short[k])) if k != "gold" else "%d gold" % int(short[k]))
+			status = "It costs %s. You need %s more." % [Materials.price_text(Town.price(key)), " and ".join(lack)]
+		"ready": status = "It costs %s. You have %d gold." % [Materials.price_text(Town.price(key)), gold]
 	if order.has(key) and look != "built":
 		var step := 0
 		for k in order:
@@ -1699,11 +1967,16 @@ func open_building(key: String, back := Callable()) -> void:
 				break
 		status += " Step %d of the %s plan." % [step, Town.PLANS[town["plan"]]["name"]]
 	col.add_child(_text(status, 17, UI.GREEN if look == "built" else UI.DIM, 300))
+	if look == "short":
+		var short := Materials.shortfall(Game.state, Town.price(key), false)
+		# A purchase here opens the look again, so it shows the new stock.
+		for m in Materials.materials_of(short):
+			col.add_child(_missing_material(m, int(short[m]), key, again, true))
 	var buttons := UI.hbox(12)
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_child(UI.button("Close", _dismiss, 140))
 	if look in ["ready", "short"]:
-		var build := _build_button(int(b["cost"]), func():
+		var build := _build_button(Town.price(key), func():
 			if Time.get_ticks_msec() - opened < BUILD_REPEAT_MS:
 				return
 			_close_dialog()
@@ -1937,13 +2210,16 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 			col.add_child(fact)
 		_:
 			var count := TroopsInfo.hire_count(st, t)
-			var cost := count * int(info["cost"])
-			var b := _troops_button("Hire %d" % count, cost, func(): open_hire_picker(t, count))
+			var b := _troops_button("Hire %d" % count, Materials.times(Creatures.price(t), count), func(): open_hire_picker(t, count))
 			b.name = "Hire_" + t
+			var short := Materials.shortfall(st, Creatures.price(t), false)
 			b.disabled = look == "short"
 			col.add_child(b)
 			if look == "short":
-				col.add_child(_missing_gold(int(info["cost"]) - int(st["gold"])))
+				if short.has("gold"):
+					col.add_child(_missing_gold(int(short["gold"])))
+				for m in Materials.materials_of(short):
+					col.add_child(_missing_material(m, int(short[m]), ""))
 	if _last_hire.has(t):
 		var hired := _icon_fact("house", "%d hired, in Saltmere" % int(_last_hire[t]), UI.GREEN)
 		hired.name = "Hired"
@@ -1995,6 +2271,11 @@ func _troop_facts(t: String, town: Dictionary) -> Control:
 	facts.add_theme_constant_override("h_separation", 16)
 	facts.add_theme_constant_override("v_separation", 4)
 	facts.add_child(_icon_fact("coin", "%d each" % int(Creatures.t(t)["cost"]), UI.GOLD))
+	var needs := Materials.materials_of(Creatures.price(t))
+	for m in needs:
+		var fact := _material_fact(m, "%d each" % int(needs[m]), UI.INK)
+		fact.name = "Needs_" + m
+		facts.add_child(fact)
 	var g := TroopsInfo.growth(town, t)
 	var built: bool = town["built"].has(TroopsInfo.dwelling(t))
 	var grow := _icon_fact("growth", "+%d a week" % g, UI.GREEN if g > 0 and built else UI.DIM)
@@ -2016,11 +2297,12 @@ func _troops_tap(cb: Callable) -> Callable:
 		if not _troops_soon():
 			cb.call()
 
-## A button with a coin after its price, such as "Hire 8 · 480". It ignores
-## a tap that comes just after a hire or a send.
-func _troops_button(verb: String, cost: int, cb: Callable) -> Button:
+## A button with a coin after its price, such as "Hire 8 · 480", and the
+## materials of `price` after the coin. It ignores a tap that comes just
+## after a hire or a send.
+func _troops_button(verb: String, price: Dictionary, cb: Callable) -> Button:
 	var b := UI.button("", _troops_tap(cb))
-	show_cost(b, verb, cost)
+	_show_price(b, verb, price)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return b
 
@@ -2075,6 +2357,15 @@ func _troops_hire_card(safe: Dictionary, all: Dictionary, glow: bool) -> PanelCo
 	card.name = "HireAll"
 	return card
 
+## The whole price of the troops in `counts`: gold and materials.
+static func _hire_price(counts: Dictionary) -> Dictionary:
+	var out := {}
+	for t in counts:
+		var p := Materials.times(Creatures.price(t), int(counts[t]))
+		for k in p:
+			out[k] = int(out.get(k, 0)) + int(p[k])
+	return out
+
 ## How many troops `counts` holds in all.
 static func _troops_total(counts: Dictionary) -> int:
 	var n := 0
@@ -2091,7 +2382,7 @@ func _troops_hire_row(counts: Dictionary, what: String, cost: int, reserve: bool
 		var badge := _troops_reserve_badge()
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(badge)
-	var b := _spend_button(what, cost, cb,
+	var b := _spend_button(what, _hire_price(counts), cb,
 		func(): return Forecast.reserve_used(Game.state, cost) > 0, _troops_soon)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_END
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2576,6 +2867,9 @@ func _show_picker() -> void:
 	var facts := HFlowContainer.new()
 	facts.add_theme_constant_override("h_separation", 16)
 	facts.add_child(_icon_fact("coin", "%d each" % each, UI.GOLD))
+	var needs := Materials.materials_of(Creatures.price(t))
+	for m in needs:
+		facts.add_child(_material_fact(m, "%d each · you have %d" % [int(needs[m]), Materials.have(st, m)], UI.INK))
 	facts.add_child(_icon_fact("", "You have %d gold" % gold, UI.DIM))
 	who.add_child(facts)
 	head.add_child(who)
@@ -2605,9 +2899,14 @@ func _show_picker() -> void:
 	row.add_child(mx)
 	col.add_child(row)
 
-	col.add_child(_text("Price: %d gold  ·  Gold left: %d" % [cost, gold - cost], 19, UI.INK, 300))
+	col.add_child(_text("Price: %s  ·  Gold left: %d" % [Materials.price_text(Materials.times(Creatures.price(t), n)), gold - cost], 19, UI.INK, 300))
 	var reserve := int(st["town"]["reserve"])
-	if used > 0:
+	# A material can stop the count before the gold does.
+	var by_gold := mini(pool, gold / maxi(1, each))
+	if most < pool and most < by_gold and not needs.is_empty():
+		var m: String = needs.keys()[0]
+		col.add_child(_text("Your %s pays for %d of the %d." % [Materials.TABLE[m]["many"], most, pool], 17, UI.DIM, 300))
+	elif used > 0:
 		col.add_child(_text("This uses %d gold of your %d reserve. You confirm before you pay." % [used, reserve], 17, UI.GOLD, 300))
 	elif most < pool:
 		col.add_child(_text("Your gold pays for %d of the %d. Your %d reserve stays whole at this number." % [most, pool, reserve], 17, UI.DIM, 300))
@@ -2618,7 +2917,7 @@ func _show_picker() -> void:
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_child(UI.button("Cancel", func(): _close_dialog(), 160))
 	var ok := UI.button("", func(): request_hire_some(t, picker_count), 240)
-	show_cost(ok, "Hire %d" % n, cost, true)
+	_show_price(ok, "Hire %d" % n, Materials.times(Creatures.price(t), n), true)
 	ok.disabled = n <= 0
 	buttons.add_child(ok)
 	col.add_child(buttons)

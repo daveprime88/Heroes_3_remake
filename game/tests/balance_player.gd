@@ -34,11 +34,32 @@ const Tactics := preload("res://tests/balance_tactics.gd")
 ##   combat:     "auto" for quick combat, or "careful" for the hand-played tactics in
 ##               balance_tactics.gd.
 ##   max_attempts: losses in a row at one fight before the player gives up.
+##   sites:      ids of the sites to claim, or ["all"]. The player walks to a
+##               site once its region is open and fights its camp. After
+##               SITE_TRIES losses at one camp she leaves that site alone.
+##   finds:      "none", "near" or "all": take each loose find within
+##               FIND_REACH[finds] moves of the hero, again and again. "all"
+##               walks to every find that no guard blocks.
+##   market:     "never", or "missing" to buy the materials that the next
+##               building by hand lacks, once the market is open and the
+##               gold above the reserve covers the materials and the building.
+##   aim:        "", or "warden": a "manual" player who builds the Briar Range,
+##               the Hill Stables and the Bell Tower first, keeps bell bronze
+##               for a Bell Warden as the Defence plan does, and fetches the
+##               first Bell Warden at once.
 var profile := {
 	"chest": "xp", "reinforce": "before_lantern", "pickups": "none", "level": "first",
 	"plan": "growth", "combat": "auto", "max_attempts": 8, "town": "assisted",
-	"build": "none",
+	"build": "none", "sites": [], "finds": "none", "market": "never", "aim": "",
 }
+
+## Losses at one camp after which a player leaves its site alone.
+const SITE_TRIES := 2
+## The moves a find may cost from where the hero stands. Grass costs 3 a tile
+## and road 2, so "near" is about four tiles off the way.
+const FIND_REACH := {"near": 12, "all": 99}
+## The buildings that a player who aims for a Bell Warden builds first.
+const WARDEN_ROUTE := ["briar", "stables", "belltower"]
 
 var game: Node
 var companion := "bram"
@@ -58,6 +79,15 @@ var pickups_taken: Array = []
 var lost_to := {}             # Fight id -> losses in a row.
 var gave_up := ""             # Fight id at which the player gave up, if any.
 var fetched_since_loss := true # "after_defeat" fetches troops once after each loss.
+var claims: Array = []         # {"site", "day"} for each site claimed.
+var abandoned: Array = []      # Sites left alone after SITE_TRIES losses at the camp.
+var trades: Array = []         # {"key", "day"} for each market trade.
+var level_days: Array = []     # The day of each level-up, in order.
+var first_join := {}           # Troop kind -> first day that town troops of it joined the army.
+var start_kinds: Array = []    # Kinds in the army when the adventure starts.
+var steward_stuck_days := 0    # Mornings when Auto-build was on and no plan building had its materials.
+var steward_skip_days := 0     # Mornings when the steward skipped a building for its materials.
+var bought_by_hand: Array = [] # Buildings the player built herself.
 
 func _init(g: Node, companion_choice: String, p: Dictionary) -> void:
 	game = g
@@ -71,6 +101,8 @@ func say(line: String) -> void:
 ## Plays from the current state to the ending. Returns true on the ending.
 func play() -> bool:
 	rng.seed = int(game.state["seed"]) * 7919 + 17
+	for a in game.state["army"]:
+		start_kinds.append(a["type"])
 	game.state["town"]["plan"] = profile["plan"]
 	if profile["town"] == "assisted":
 		for task in ["auto_build", "auto_recruit", "auto_send"]:
@@ -112,13 +144,25 @@ func _level_up() -> void:
 				pick = o[rng.randi_range(0, 1)]
 		Progression.choose(game.state, pick)
 		picked.append(pick)
+		level_days.append(int(game.state["day"]))
 		say("level %d: %s (offered %s)" % [lvl, pick, str(o)])
 
 ## Optional objects, in the order a player meets them on the map. A pickup is
-## taken only once its region is open, which `find_path` decides.
+## taken only once its region is open, which `find_path` decides. The loose
+## finds count as pickups too.
 const OPTIONAL := ["gold_west", "gold_north", "scholar_road", "chest_crossroads", "gold_market",
 	"gold_mill", "mine_salt", "shrine_star", "relic_cloak", "candle_pell", "candle_morrow",
-	"candle_quill", "scholar_harbour", "relic_lamp", "gold_harbour"]
+	"candle_quill", "scholar_harbour", "relic_lamp", "gold_harbour",
+	"timber_road", "page_glade", "timber_glade", "stone_cross", "bronze_bridge", "stone_market",
+	"bronze_market", "page_mill", "page_harbour"]
+
+## The loose finds on the map.
+static func finds() -> Array:
+	var out := []
+	for o in World.OBJECTS:
+		if o["type"] == "find":
+			out.append(o["id"])
+	return out
 
 func _next_target() -> Vector2i:
 	var obj: Dictionary = game.objective()
@@ -128,6 +172,12 @@ func _next_target() -> Vector2i:
 	if profile["chest"] != "skip" and not game.state["done"].has("chest_crossroads") and game.flag("moth"):
 		return World.object_by_id("chest_crossroads")["pos"]
 	var p := _pickup_target()
+	if p.x >= 0:
+		return p
+	p = _find_target()
+	if p.x >= 0:
+		return p
+	p = _site_target()
 	if p.x >= 0:
 		return p
 	if _wants_reinforcements(text):
@@ -158,6 +208,86 @@ func _pickup_target() -> Vector2i:
 			best = o["pos"]
 	return best
 
+## The nearest loose find within FIND_REACH moves, for a player who takes finds.
+func _find_target() -> Vector2i:
+	if profile["finds"] == "none":
+		return Vector2i(-1, -1)
+	var best := Vector2i(-1, -1)
+	var best_cost := int(FIND_REACH[profile["finds"]]) + 1
+	for id in finds():
+		var o := World.object_by_id(id)
+		if not game.object_visible(o) or not game.is_explored(o["pos"]):
+			continue
+		var cost := _walk_cost(o["pos"])
+		if cost >= 0 and cost < best_cost:
+			best_cost = cost
+			best = o["pos"]
+	return best
+
+## The nearest wanted site whose region is open and whose camp still has a
+## chance, or (-1, -1).
+func _site_target() -> Vector2i:
+	var wanted: Array = profile["sites"]
+	if wanted.is_empty():
+		return Vector2i(-1, -1)
+	var best := Vector2i(-1, -1)
+	var best_cost := 99999
+	for o in Materials.sites():
+		if not ("all" in wanted or o["id"] in wanted) or Materials.claimed(game.state, o["id"]) or o["id"] in abandoned:
+			continue
+		var cost := _walk_cost(o["pos"])
+		if cost >= 0 and cost < best_cost:
+			best_cost = cost
+			best = o["pos"]
+	return best
+
+## The moves from the hero to `pos`, or -1 if no way leads there.
+func _walk_cost(pos: Vector2i) -> int:
+	if _adjacent(game.hero_pos(), pos):
+		return 0
+	var p: Dictionary = game.find_path(game.hero_pos(), pos)
+	if p["path"].is_empty():
+		return -1
+	return int(p["costs"].back())
+
+## The building that a player who builds by hand wants next: the Warden
+## route first for a player who aims for a Bell Warden, nothing more until her
+## first Warden is hired, then the plan's next
+## building whose materials are in stock, or with "market": "missing" the
+## plan's next building whatever its materials.
+func _hand_building() -> String:
+	var town: Dictionary = game.state["town"]
+	if profile["aim"] == "warden":
+		for k in WARDEN_ROUTE:
+			if Town.can_build(town, k):
+				return k
+		# The gold and bronze wait for the first Bell Warden.
+		if not Town.kept_for(game.state, "").is_empty():
+			return ""
+	if profile["market"] == "missing":
+		var nb := Town.next_building(town)
+		return String(nb.get("key", ""))
+	return String(Town.steward_next(game.state).get("key", ""))
+
+## Buys at the market what `key` lacks, when the gold above the reserve pays
+## for the materials and the building.
+func _buy_missing(key: String) -> void:
+	if profile["market"] != "missing" or not Materials.market_open(game.state):
+		return
+	var lack := Materials.materials_of(Materials.shortfall(game.state, Town.price(key), false))
+	if lack.is_empty():
+		return
+	var cost := 0
+	for k in lack:
+		cost += int(Materials.MARKET[k]) * int(lack[k])
+	if cost + int(Town.price(key)["gold"]) > Town.spendable(game.state):
+		return
+	for k in lack:
+		for i in int(lack[k]):
+			if Town.trade(game.state, k):
+				trades.append({"key": k, "day": int(game.state["day"])})
+	say("bought %s at the market" % str(lack))
+
 func _wants_reinforcements(objective_text: String) -> bool:
 	if not game.flag("moth"):
 		return false
@@ -165,12 +295,18 @@ func _wants_reinforcements(objective_text: String) -> bool:
 		# Town is accessible anywhere. The player must still travel to
 		# Saltmere or a signal post to collect the new recruits.
 		if profile["reinforce"] != "after_defeat" or not fetched_since_loss:
-			if profile["build"] == "plan":
-				var nb := Town.next_building(game.state["town"])
-				if not nb.is_empty() and Town.build(game.state, nb["key"], true):
-					say("built %s" % nb["key"])
-			Town.recruit_all(game.state, true)
+			if profile["build"] == "plan" or profile["aim"] == "warden":
+				var key := _hand_building()
+				if key != "":
+					_buy_missing(key)
+					if Town.build(game.state, key, true):
+						bought_by_hand.append(key)
+						say("built %s" % key)
+			Town.recruit_all(game.state, true, profile["aim"] == "warden")
 	var waiting := _troops_waiting()
+	# A Bell Warden that waits in town is worth a trip at once.
+	if profile["aim"] == "warden" and int(Town.reinforcements(game.state["town"]).get("bell_warden", 0)) > 0:
+		return true
 	match profile["reinforce"]:
 		"before_lantern":
 			var lantern_next: bool = objective_text.contains("lantern") or objective_text.contains("Defend")
@@ -233,7 +369,7 @@ func _travel_and_interact(target: Vector2i) -> bool:
 			var cost: int = game.step_cost(prev, step)
 			var r: String = game.step_to(step, cost)
 			if r == "tired":
-				game.end_day()
+				_end_day()
 				# The map sends the troops at a station beside the camp at dawn.
 				_collect_in_passing()
 				break
@@ -252,6 +388,30 @@ func _travel_and_interact(target: Vector2i) -> bool:
 	stuck_reason = "could not reach %s in 60 legs" % target
 	return false
 
+## Ends the day and records what the steward could not build and which
+## troops have joined the army.
+func _end_day() -> void:
+	var town: Dictionary = game.state["town"]
+	if town["auto_build"] and not Town.next_building(town).is_empty():
+		if Town.steward_next(game.state).is_empty():
+			steward_stuck_days += 1
+		elif not Town.steward_skipped(game.state).is_empty():
+			steward_skip_days += 1
+	game.end_day()
+	_note_army()
+
+## Records the first day on which troops of each kind joined the army from
+## the town: the kinds in `moved`, and any kind in the army that the hero did
+## not start with. The start army holds Hillrunners, so a Hillrunner counts
+## only when town troops of that kind join.
+func _note_army(moved: Dictionary = {}) -> void:
+	for t in moved:
+		if int(moved[t]) > 0 and not first_join.has(t):
+			first_join[t] = int(game.state["day"])
+	for a in game.state["army"]:
+		if not first_join.has(a["type"]) and not a["type"] in start_kinds:
+			first_join[a["type"]] = int(game.state["day"])
+
 ## The walk on the screen collects the spare troops at each station it passes
 ## while Auto-send is on, so this walk does the same.
 func _collect_in_passing() -> void:
@@ -260,6 +420,7 @@ func _collect_in_passing() -> void:
 		return
 	passing_calls += 1
 	fetched_since_loss = true
+	_note_army(moved)
 	for t in moved:
 		troops_called += int(moved[t])
 		troops_passing += int(moved[t])
@@ -288,6 +449,7 @@ func _interact(target: Vector2i) -> bool:
 		reinforce_calls += 1
 		fetched_since_loss = true
 		troops_called += n
+		_note_army(moved)
 		say("reinforcements %s" % str(moved))
 		# The old bot refilled mana in town. The town screen does the same.
 		if r == "@town":
@@ -297,7 +459,7 @@ func _interact(target: Vector2i) -> bool:
 		pickups_taken.append("chest_" + String(profile["chest"]))
 	elif r == companion:
 		game.apply_effect("recruit_" + companion)
-	elif o["type"] in ["gold", "artifact", "shrine", "mine"]:
+	elif o["type"] in ["gold", "artifact", "shrine", "mine", "find"]:
 		pickups_taken.append(o["id"])
 	return true
 
@@ -320,6 +482,8 @@ func _fight(object_id: String) -> bool:
 		Tactics.play(b)
 	var res: Dictionary = game.finish_battle(b)
 	var won: bool = res["outcome"] == "win"
+	if res.has("claimed"):
+		claims.append({"site": res["claimed"], "day": int(game.state["day"])})
 	var attempt: int = int(lost_to.get(object_id, 0)) + 1
 	_record(object_id, b, won, attempt, army_before, level, mana)
 	say("battle %s attempt %d: %s, lost %s" % [object_id, attempt, res["outcome"], str(res["lost"])])
@@ -330,11 +494,19 @@ func _fight(object_id: String) -> bool:
 		return true
 	lost_to[object_id] = attempt
 	fetched_since_loss = false
+	# A camp is optional. After SITE_TRIES losses the player leaves its site.
+	var site := Materials.guarded_site(World.object_by_id(object_id))
+	if not site.is_empty() and attempt >= SITE_TRIES:
+		abandoned.append(site["id"])
+		lost_to.erase(object_id)
+		say("left the %s alone" % site["id"])
+		return false
 	if profile["town"] == "help":
 		var offer := Town.help_offer(game.state)
 		var moved := Town.accept_help(game.state, offer)
 		if not moved.is_empty():
 			reinforce_calls += 1
+			_note_army(moved)
 			for count in moved.values():
 				troops_called += int(count)
 			say("Get help for %d gold. %s" % [offer["cost"], moved])

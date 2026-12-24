@@ -2336,17 +2336,19 @@ func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:
 		eq(ts._scroll.scroll_vertical, top, "the list did not jump")
 	_close()
 
-## The look of a building that waits for two buildings says it needs both.
+## The look of a building that waits for one building says it needs it, in
+## the singular. The Bell Tower waits only for the Hill Stables.
 func test_a_locked_look_counts_the_buildings_it_needs() -> void:
 	_fresh(1500)
 	var ts := _screen(true)
 	ts.open_building("belltower")
 	var text := _all_text(ts._dialog)
-	check(text.contains("Build the buildings it needs first."), text)
-	game.state["town"]["built"]["hall"] = true
+	check(text.contains("Build the building it needs first."), text)
+	check(not text.contains("Build the buildings it needs first."), "the Bell Tower needs only the Hill Stables: " + text)
+	game.state["town"]["built"]["stables"] = true
 	ts.open_building("belltower")
 	text = _all_text(ts._dialog)
-	check(text.contains("Build the building it needs first."), text)
+	check(not text.contains("it needs first."), "with the Hill Stables the Bell Tower is not locked: " + text)
 	_close()
 
 ## The count band on a unit picture always fits: a long count in the small
@@ -2469,7 +2471,7 @@ func _named(root: Node, spoken: String) -> Button:
 	return null
 
 ## The steward states a player meets, for the checks that run in each.
-const STEWARD_STATES := ["day one", "little gold", "all jobs", "all built", "hire and homes"]
+const STEWARD_STATES := ["day one", "little gold", "all jobs", "all built", "hire and homes", "materials"]
 
 ## Sets up the save for one of STEWARD_STATES.
 func _steward_state(s: String) -> void:
@@ -2505,6 +2507,14 @@ func _steward_state(s: String) -> void:
 			game.set_flag("ferryman")
 			game.state["homes"] = {"candle_steps": true}
 			game.state["town"]["auto_recruit"] = true
+		"materials":
+			# Hester on the Defence plan, short of stone, keeping bell bronze.
+			_fresh(3000)
+			game.state["town"]["plan"] = "defence"
+			game.state["town"]["built"]["briar"] = true
+			game.state["town"]["built"]["stables"] = true
+			game.state["stock"] = {"timber": 5, "stone": 0, "bronze": 3}
+			_opt_in()
 
 ## The steward page shows no paragraph: every label is one line of at most
 ## STEWARD_TEXT_MAX characters, and so is every tag on a picture. The longer
@@ -2668,6 +2678,8 @@ func test_steward_next_purchase_follows_the_jobs() -> void:
 	_fresh(5000)
 	game.state["town"]["auto_recruit"] = true
 	game.state["town"]["pool"] = {"quay_guard": 2, "briar_scout": 2, "hillrunner": 2, "bell_warden": 2}
+	# Hillrunners and Bell Wardens cost bell bronze too.
+	game.state["stock"] = {"timber": 9, "stone": 9, "bronze": 9}
 	ts = _screen()
 	var hire: Control = ts._panel.find_child("NextHire", true, false)
 	eq(_tiles(hire).size(), 3, "at most three kinds as pictures")
@@ -2751,7 +2763,7 @@ func test_steward_controls_fit_and_never_overlap() -> void:
 					continue
 				check(b.size.y >= UI.TOUCH, "%d %s: '%s' is %d tall" % [w, s, b.accessibility_name, int(b.size.y)])
 				rects.append(b.get_global_rect())
-			for name in ["NextBuilding", "NextHire", "PlanComplete", "Reserve", "Homes"]:
+			for name in ["NextBuilding", "NextHire", "PlanComplete", "Reserve", "Homes", "StewardMaterials"]:
 				var c: Control = ts._panel.find_child(name, true, false)
 				if c != null:
 					check(ts._panel.get_global_rect().encloses(c.get_global_rect()), "%d %s: %s inside the panel" % [w, s, name])
@@ -3727,13 +3739,15 @@ func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
 			seen += 1
 			eq(b.text, "%s · %d" % [b.get_meta("verb"), int(b.get_meta("cost"))], "%s: the price on '%s'" % [pg, b.text])
 			check(b.icon != null, "%s: '%s' has a coin" % [pg, b.text])
-			# The room beside the text and the coin, whatever width the card
-			# gives the button.
+			# The room beside the text, the coin and the materials it shows
+			# already, whatever width the card gives the button. A material
+			# that the button shows takes one pair of that room.
 			var spare: float = b.size.x - b.get_minimum_size().x
+			var shown: int = b.icon.shows.size() if b.icon is PriceIcon else 0
 			if b.text.begins_with("Build"):
-				check(spare >= 3 * ts.COST_PAIR, "%s: '%s' keeps %d px, room for three more costs" % [pg, b.text, int(spare)])
+				check(spare >= (3 - shown) * ts.COST_PAIR, "%s: '%s' keeps %d px, room for three materials in all" % [pg, b.text, int(spare)])
 			elif b.name.begins_with("Hire_"):
-				check(spare >= 80.0, "%s: '%s' keeps %d px, room for two short costs" % [pg, b.text, int(spare)])
+				check(spare >= 80.0 - shown * ts.COST_PAIR, "%s: '%s' keeps %d px, room for two short costs in all" % [pg, b.text, int(spare)])
 		check(seen >= 3, "%s: %d priced buttons" % [pg, seen])
 	ts.show_page("buildings")
 	await game.get_tree().process_frame
@@ -3745,6 +3759,85 @@ func test_each_price_comes_from_one_place_with_room_to_spare() -> void:
 	ts.open_hire_picker("quay_guard", 4)
 	check(_exact(ts._dialog, "Hire 4 for 240 gold") != null, "the picker's long form")
 	_close()
+
+## At 1280 units a purchase button with materials fits its card, in the plain
+## and the armed state: a Build button with gold and three materials, a troop
+## card's Hire button with gold and bell bronze, and the Hire all button with
+## bell bronze. The words and the price are not cut, the button stays inside
+## its card, and the card and the page keep their width.
+func test_prices_with_materials_fit_their_cards_at_1280() -> void:
+	_fresh(9000)
+	for k in ["hall", "briar", "stables", "belltower"]:
+		Town.restore(game.state["town"], k)
+	game.state["town"]["pool"] = {"quay_guard": 12, "hillrunner": 6, "bell_warden": 2}
+	game.state["stock"] = {"timber": 4, "stone": 1, "bronze": 3}
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("buildings")
+	for i in range(4):
+		await game.get_tree().process_frame
+	var seen := 0
+	for k in ts._cards:
+		var b := _priced(ts._cards[k], "Build")
+		if b == null:
+			continue
+		seen += 1
+		var widths := [ts._cards[k].size.x, ts._panel.size.x]
+		# No building uses three materials yet. This is the widest price that
+		# one could have: four digits of gold and all three, one of them short.
+		TownScreen.show_cost(b, "Build", 2400, false, {"timber": 2, "stone": 3, "bronze": 1}, {"stone": 2})
+		await _fits_plain_and_armed(ts, ts._cards[k], b, widths, "%s Build" % k)
+	check(seen >= 3, "%d Build buttons on cards" % seen)
+	ts.show_page("troops")
+	for i in range(4):
+		await game.get_tree().process_frame
+	for t in ["hillrunner", "bell_warden"]:
+		var card: Control = ts._troop_card_node(t)
+		var b: Button = null if card == null else card.find_child("Hire_" + t, true, false)
+		check(b != null and b.icon is PriceIcon and b.icon.shows.has("bronze"), "%s: Hire shows its bell bronze" % t)
+		if b == null:
+			continue
+		var widths := [card.size.x, ts._panel.size.x]
+		await _fits_plain_and_armed(ts, card, b, widths, "%s %s" % [t, b.text])
+		# The count follows the bronze in stock, so two digits of bronze is
+		# already a rich town. Such a price still fits. This button opens the
+		# picker and never arms, so only its plain state counts here.
+		var n := 12 if t == "hillrunner" else 6
+		var p := Materials.times(Creatures.price(t), n)
+		TownScreen.show_cost(b, "Hire %d" % n, int(p["gold"]), false, Materials.materials_of(p), {"bronze": 9})
+		await _fits_plain_and_armed(ts, card, b, widths, "%s Hire %d" % [t, n], false)
+	var all := _priced(ts._scroll, "Hire all")
+	check(all != null and all.icon is PriceIcon and all.icon.shows.has("bronze"), "Hire all shows its bell bronze")
+	if all != null:
+		var card: Control = ts._scroll.find_child("HireAll", true, false)
+		await _fits_plain_and_armed(ts, card, all, [card.size.x, ts._panel.size.x], all.text)
+	_close()
+
+## The visible button on `root` with a price whose verb starts with `verb`.
+func _priced(root: Node, verb: String) -> Button:
+	for n in root.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.is_visible_in_tree() and b.has_meta("cost") and String(b.get_meta("verb", "")).begins_with(verb):
+			return b
+	return null
+
+## Checks that `b` shows its whole price inside `card`, then, if `arms`,
+## arms it and checks again. `widths` holds the card's and the page's width
+## from before the price was written, which both must keep.
+func _fits_plain_and_armed(ts: Control, card: Control, b: Button, widths: Array, what: String, arms := true) -> void:
+	for state in (["plain", "armed"] if arms else ["plain"]):
+		if state == "armed":
+			ts._arm(b)
+			eq(b.text, "Tap again · %d" % int(b.get_meta("cost")), "%s: the armed price" % what)
+		for i in range(3):
+			await game.get_tree().process_frame
+		check(b.get_minimum_size().x <= b.size.x + 0.5, "%s, %s: the words and the price fit: %d of %d px" % [what, state, int(b.get_minimum_size().x), int(b.size.x)])
+		check(card.get_global_rect().grow(0.5).encloses(b.get_global_rect()), "%s, %s: the button is inside its card" % [what, state])
+		check(absf(card.size.x - float(widths[0])) < 0.5, "%s, %s: the card keeps its width: %d, was %d" % [what, state, int(card.size.x), int(widths[0])])
+		check(absf(ts._panel.size.x - float(widths[1])) < 0.5, "%s, %s: the page keeps its width" % [what, state])
+		check(b.size.y >= UI.TOUCH, "%s, %s: a touch target" % [what, state])
+	ts._disarm()
+	for i in range(2):
+		await game.get_tree().process_frame
 
 ## A purchase button that goes back from "Tap again" gets its price again
 ## through `show_cost`, so its verb, its cost and its text agree, as they did
@@ -3820,3 +3913,379 @@ func test_the_town_painting_keeps_its_pace_when_frame_times_jitter() -> void:
 	check(steps >= 19 and steps <= 21, "60 frames of about 1/60 s: %d steps of the painting" % steps)
 	sound.reduced_motion = before
 	_close()
+
+# --- Materials ------------------------------------------------------------------
+
+## A building that lacks a material shows how many more it needs, with the
+## material's picture and the picture of the site that sends it. Its Build
+## button shows the materials with the lacking count in red. Before the
+## market opens the card names the site. Once it opens, the card sells what
+## is missing in two taps, and the card can then be built at once.
+func test_a_building_that_lacks_a_material_shows_where_it_comes_from() -> void:
+	_fresh(3000)
+	var Info: Script = load("res://ui/town_buildings.gd")
+	game.state["town"]["built"]["briar"] = true
+	game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+	eq(Info.state(game.state, "stables"), "short", "the Hill Stables lack timber")
+	eq(Info.state(game.state, "study"), "ready", "the Lamp Study has its stone")
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var card: Control = ts._cards["stables"]
+	var build := _button(card, "Build · 1400")
+	check(build != null and build.disabled, "the Build button is off")
+	check(build.icon is PriceIcon and build.icon.shows == {"timber": 2, "stone": 1}, "the button shows the materials")
+	eq(build.icon.lacks, ["timber"] as Array[String], "the timber count is red")
+	var miss: Control = card.find_child("Missing_timber", true, false)
+	check(miss != null, "the card says timber is missing")
+	if miss == null:
+		_close()
+		return
+	check(_all_text(miss).contains("1 more timber needed"), _all_text(miss))
+	check(_all_text(miss).contains("From the sawmill"), "it names the sawmill: " + _all_text(miss))
+	eq((miss.find_child("Site", true, false) as TextureRect).texture, ResourceArt.texture("sawmill"), "it shows the sawmill")
+	check(card.find_child("Trade_timber", true, false) == null, "no purchase before the market opens")
+	check(card.find_child("Missing_stone", true, false) == null, "the stone is there")
+	_close()
+	game.state["town"]["built"]["market"] = true
+	ts = _screen(true)
+	ts.show_page("buildings")
+	card = ts._cards["stables"]
+	var trade: Button = card.find_child("Trade_timber", true, false)
+	check(trade != null and trade.text == "Buy 1 · 200", "the card sells the missing timber")
+	trade.pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "the first tap buys nothing")
+	eq(ts.armed(), trade, "the first tap arms the purchase")
+	trade.pressed.emit()
+	eq(Materials.have(game.state, "timber"), 1, "a bounce right after the first tap buys nothing")
+	await _wait_ms(TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"] + 50)
+	trade.pressed.emit()
+	eq(Materials.have(game.state, "timber"), 2, "the second tap buys")
+	eq(int(game.state["gold"]), 2800, "for 200 gold")
+	await game.get_tree().process_frame
+	card = ts._cards["stables"]
+	build = _button(card, "Build · 1400")
+	check(build != null and not build.disabled, "the card updates at once: the Stables can be built")
+	check(card.find_child("Missing_timber", true, false) == null, "nothing is missing now")
+	await _two_taps(build)
+	check(game.state["town"]["built"].has("stables"), "the Stables are built")
+	eq(game.state["stock"], {"timber": 0, "stone": 2, "bronze": 1}, "the Stables used 2 timber and 1 stone")
+	eq(int(game.state["gold"]), 1400, "and 1400 gold")
+	_close()
+
+## A troop that costs bell bronze says so on its card. The card, Hire all
+## and the picker stop at what the stock pays for, and show the whole price
+## before the second tap.
+func test_troops_that_cost_bell_bronze_stop_at_the_stock() -> void:
+	_fresh(5000)
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["stables"] = true
+	game.state["town"]["pool"] = {"quay_guard": 8, "hillrunner": 4}
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 2}
+	var ts := _screen(true)
+	ts.show_page("troops")
+	var card := _troop_card_of(ts, "hillrunner")
+	var needs: Control = card.find_child("Needs_bronze", true, false)
+	check(needs != null and _all_text(needs).contains("1 each"), "the card says each costs 1 bell bronze")
+	check(_troop_card_of(ts, "quay_guard").find_child("Needs_bronze", true, false) == null, "a Quay Guard costs gold only")
+	var hire := _hire_button(ts, "hillrunner")
+	eq(hire.text, "Hire 2 · 320", "the card hires what the bell bronze pays for")
+	eq(hire.icon.shows, {"bronze": 2}, "the button shows the bell bronze")
+	var all: Control = ts._scroll.find_child("HireAll", true, false)
+	var row_btn: Button = null
+	for b in all.find_children("*", "Button", true, false):
+		if (b as Button).text.begins_with("Hire") and b.is_visible_in_tree():
+			row_btn = b
+	check(row_btn != null and row_btn.icon is PriceIcon and row_btn.icon.shows == {"bronze": 2}, "Hire all shows the bell bronze it uses")
+	ts.open_hire_picker("hillrunner")
+	_exact(ts._dialog, "Max").pressed.emit()
+	eq(ts.picker_count, 2, "the picker stops at the bell bronze")
+	check(_exact(ts._dialog, "+").disabled, "plus stops at the stock")
+	var body := _all_text(ts._dialog)
+	check(body.contains("Your bell bronze pays for 2 of the 4."), body)
+	check(body.contains("1 each · you have 2"), body)
+	check(body.contains("2 bell bronze"), "the price names the bell bronze: " + body)
+	var ok := _exact(ts._dialog, "Hire 2 for 320 gold")
+	check(ok != null and ok.icon is PriceIcon and ok.icon.shows == {"bronze": 2}, "the picker's Hire shows the bell bronze")
+	_exact(ts._dialog, "Cancel").pressed.emit()
+	ts.open_hire_picker("quay_guard")
+	_exact(ts._dialog, "Max").pressed.emit()
+	var plain := _exact(ts._dialog, "Hire 8 for 480 gold")
+	check(plain != null and plain.icon == null, "a troop for gold only has no picture on Hire")
+	_exact(ts._dialog, "Cancel").pressed.emit()
+	_hire_button(ts, "hillrunner").pressed.emit()
+	_exact(ts._dialog, "Max").pressed.emit()
+	_exact(ts._dialog, "Hire 2 for 320 gold").pressed.emit()
+	eq(int(game.state["town"]["garrison"].get("hillrunner", 0)), 2, "two Hillrunners hired")
+	eq(Materials.have(game.state, "bronze"), 0, "they used the bell bronze")
+	eq(int(game.state["town"]["pool"]["hillrunner"]), 2, "two wait for more bell bronze")
+	_close()
+
+## The top bar shows gold and the three materials as counters made by
+## `add_counter`, each with what arrives in the morning. A tap on the chip
+## opens the panel with the market.
+func test_the_town_top_bar_shows_the_materials() -> void:
+	_fresh(2000)
+	game.state["stock"] = {"timber": 7, "stone": 2, "bronze": 1}
+	game.state["done"]["sawmill"] = true
+	game.state["town"]["built"]["market"] = true
+	for w in [1600, 1560, 1280]:
+		var ts := _screen(true, false, w)
+		for i in range(2):
+			await game.get_tree().process_frame
+		var chip: Control = ts.find_child("MoneyChip", true, false)
+		var seen := []
+		for k in ["timber", "stone", "bronze"]:
+			var c: Control = ts._purse.get_node("Counter_" + k)
+			var inc: Label = c.get_node("Income")
+			seen.append([k, (c.get_node("Value") as Label).text, inc.text if inc.visible else ""])
+			eq((c.get_child(0) as TextureRect).texture, ResourceArt.texture(k), "%d: %s has its picture" % [w, k])
+			check(chip.get_global_rect().encloses(c.get_global_rect()), "%d: %s fits the chip" % [w, k])
+		eq(seen, [["timber", "7", "+2"], ["stone", "2", ""], ["bronze", "1", ""]], "%d: stock and income" % w)
+		eq(ts._purse.get_children().map(func(c): return String(c.name)), ["Counter_gold", "Counter_timber", "Counter_stone", "Counter_bronze"],
+			"%d: the gold first, then the three materials" % w)
+		var back := _button(ts, "Back to the map")
+		check(not chip.get_global_rect().intersects(back.get_global_rect()), "%d: the chip clears Back" % w)
+		check(chip.get_global_rect().end.x <= w, "%d: the chip is on screen" % w)
+		check(chip.size.y >= UI.TOUCH - 0.5, "%d: the chip is a full touch target" % w)
+		await _tap_on(chip)
+		var panel: Node = ts.get_node_or_null("StockPanel")
+		check(panel != null and panel.find_child("Buy_stone", true, false) != null, "%d: a tap on the chip opens the panel, which sells stone" % w)
+		_close()
+
+## The Steward page says in one line which building Hester skips for a
+## lacking material and how much bell bronze the Defence plan keeps.
+## When every building left lacks a material, the plan waits for them.
+func test_the_steward_says_what_it_skips_and_keeps() -> void:
+	_fresh(3000)
+	game.state["town"]["plan"] = "defence"
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["stables"] = true
+	game.state["stock"] = {"timber": 5, "stone": 0, "bronze": 3}
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	var mats: Control = ts.find_child("StewardMaterials", true, false)
+	check(mats != null, "the steward page has a line on materials")
+	if mats != null:
+		check(_all_text(mats.find_child("Skips", true, false)).contains("Skips the Bell Tower"), _all_text(mats))
+		check(_all_text(mats.find_child("Keeps", true, false)) == "Keeps 3", "beside a skip the keep is short: " + _all_text(mats))
+	var next: Control = ts.find_child("NextBuilding", true, false)
+	var chip: Control = next.find_child("Materials", true, false) if next != null else null
+	check(chip != null, "the next building shows its materials on its picture")
+	if chip != null:
+		var icon: PriceIcon = (chip.get_child(0) as TextureRect).texture
+		eq(icon.shows, Materials.materials_of(Town.price(next.get_meta("building"))), "the chip shows the building's materials")
+	_named(ts, "Steward help").pressed.emit()
+	var help: Control = ts._dialog.find_child("MaterialsHelp", true, false)
+	check(help != null and _all_text(help).contains("She never buys them.") and _all_text(help).contains("Once the Hill Stables stand, she keeps 3"),
+		"the help says Hester never buys materials and keeps bell bronze once the Stables stand")
+	_close()
+	game.state["stock"] = {"timber": 5, "stone": 3, "bronze": 3}
+	ts = _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	mats = ts.find_child("StewardMaterials", true, false)
+	check(mats != null and mats.find_child("Skips", true, false) == null, "nothing is skipped")
+	if mats != null:
+		eq(_all_text(mats), "Keeps 3 for the Bell Tower", "alone, the keep says what it is for")
+	_close()
+	# Hester chooses after the morning's materials arrive, so timber that the
+	# sawmill sends tonight is no reason to skip.
+	game.state["town"]["built"].erase("stables")
+	game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 3}
+	game.state["done"]["sawmill"] = true
+	var out: Dictionary = Forecast.outlook(game.state)
+	eq(out["next"].get("key", ""), "stables", "the morning's timber pays for the Stables")
+	eq(out["skipped"], [], "nothing is skipped")
+	eq(out["tomorrow"]["built"], ["stables"], "the forecast builds them tomorrow")
+	ts = _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	check(ts.find_child("Skips", true, false) == null, "the page skips nothing")
+	_close()
+	game.state["done"].erase("sawmill")
+	game.state["town"]["built"]["stables"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	eq(Town.steward_next(game.state), {}, "every building left lacks a material")
+	ts = _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	eq(ts.find_child("Picture_belltower", true, false).tag, "Needs materials", "the plan's next building waits for materials")
+	check(_all_text(ts).contains("3 more stone needed"), "it says what it lacks")
+	check(ts.find_child("Skips", true, false) == null, "no building is skipped when none is built")
+	_close()
+
+## Before the Hill Stables stand, the Defence plan keeps no bell bronze, and
+## Hester may build the Anchor Forge with it. The help says when the keep
+## starts, so it never promises bronze that she then spends.
+func test_the_defence_keep_says_when_it_starts() -> void:
+	_fresh(3000)
+	game.state["town"]["plan"] = "defence"
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["built"]["briar"] = true
+	game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+	eq(Town.kept_for(game.state, "forge"), {}, "no keep before the Stables")
+	eq(Town.steward_next(game.state).get("key", ""), "forge", "Hester builds the Forge with the only bronze")
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	check(ts.find_child("Keeps", true, false) == null, "the page shows no keep before the Stables")
+	_named(ts, "Steward help").pressed.emit()
+	var help := _all_text(ts._dialog.find_child("MaterialsHelp", true, false))
+	check(help.contains("Once the Hill Stables stand"), "the help says when the keep starts: " + help)
+	_close()
+
+## With Auto-build on, the pin over the painting and the "Next" tag on the
+## Buildings page name the building that Hester builds next, as the Steward
+## page does. When she skips the plan's next building for its materials, they
+## follow her, not the plan. With Auto-build off they show the plan's choice.
+func test_the_next_pin_follows_the_building_hester_builds() -> void:
+	_fresh(3000)
+	game.state["town"]["plan"] = "defence"
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["stables"] = true
+	game.state["stock"] = {"timber": 5, "stone": 0, "bronze": 3}
+	eq(Town.next_building(game.state["town"])["key"], "belltower", "the plan wants the Bell Tower")
+	eq(Forecast.outlook(game.state)["tomorrow"]["built"], ["inn"], "Hester builds the Seaside Inn tomorrow")
+	eq(Forecast.marked_next(game.state), "inn", "the town marks the Seaside Inn")
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	eq(ts.find_child("NextBuilding", true, false).get_meta("building"), "inn", "the Steward page names the Seaside Inn")
+	eq(ts._pin.text, "Next: Seaside Inn", "the pin names the same building")
+	ts.show_page("buildings")
+	await game.get_tree().process_frame
+	var top := ""
+	var best := INF
+	for k in ts._cards:
+		var y: float = ts._cards[k].get_global_rect().position.y
+		if y < best:
+			best = y
+			top = k
+	eq(top, "inn", "the first card is the building Hester builds next")
+	eq(ts._cards["inn"].find_child("Picture_inn", true, false).tag, "Next", "it carries the Next tag")
+	eq(ts._cards["belltower"].find_child("Picture_belltower", true, false).tag, "", "the skipped Bell Tower has no tag")
+	ts.open_building("inn")
+	eq(ts._dialog.find_child("Picture_inn", true, false).tag, "Next", "the closer look says Next too")
+	_close()
+	game.state["town"]["auto_build"] = false
+	eq(Forecast.marked_next(game.state), "belltower", "without Auto-build the plan's choice is marked")
+	ts = _screen(true)
+	await game.get_tree().process_frame
+	eq(ts._pin.text, "Plan suggests: Bell Tower", "pin: " + ts._pin.text)
+	_close()
+	game.state["town"]["auto_build"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	eq(Town.steward_next(game.state), {}, "Hester has nothing to build")
+	eq(Forecast.marked_next(game.state), "", "when every building lacks a material, no building is marked")
+	ts = _screen(true)
+	await game.get_tree().process_frame
+	check(not ts._pin.visible, "the pin hides rather than name a building that she skips")
+	_close()
+
+## The materials line on the Steward page never says that Hester skips the
+## building that the card above names as hers to build, because a site can
+## send the material before that day. It still names another skipped
+## building, and it is empty when the card names no building of hers.
+func test_the_skip_line_never_names_the_building_she_builds() -> void:
+	_fresh(3000)
+	game.state["town"]["auto_build"] = true
+	var ts := _screen(true)
+	var out := {"next": {"key": "inn"}, "skipped": [{"key": "belltower", "missing": {"bronze": 2}}]}
+	check(ts._steward_materials(out, "belltower") == null, "no skip line when the skipped building is the one shown")
+	var row: Control = ts._steward_materials(out, "inn")
+	var skips: Node = null if row == null else row.find_child("Skips", true, false)
+	check(skips != null, "the line names a skipped building that is not the one shown")
+	if skips != null:
+		eq(TownScreen._label_of(skips).text, "Skips the Bell Tower", "the line names the Bell Tower")
+	if row != null:
+		row.free()
+	check(ts._steward_materials(out, "") == null, "no skip line when the card names no building of hers")
+	_close()
+
+## The closer look of a building that lacks two materials fits a 720 px
+## screen. A purchase at the market in the look opens it again with the new
+## stock, so the look never offers to buy a material that is already there.
+func test_the_closer_look_fits_and_updates_after_a_purchase() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(5000)
+		game.state["town"]["built"]["briar"] = true
+		game.state["town"]["built"]["stables"] = true
+		game.state["town"]["built"]["market"] = true
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		ts.open_building("belltower")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var screen := Rect2(Vector2.ZERO, Vector2(w, 720))
+		check(ts._dialog.find_child("Missing_stone", true, false) != null and ts._dialog.find_child("Missing_bronze", true, false) != null,
+			"%d: the look names both materials" % w)
+		for n in ts._dialog.find_children("*", "Button", true, false):
+			var b := n as Button
+			if b.is_visible_in_tree():
+				check(screen.encloses(b.get_global_rect()), "%d: %s fits the screen: %s" % [w, b.text, str(b.get_global_rect())])
+				check(b.get_global_rect().size.y >= UI.TOUCH, "%d: %s is %d px high" % [w, b.text, int(b.get_global_rect().size.y)])
+		var trade: Button = ts._dialog.find_child("Trade_stone", true, false)
+		eq(trade.text, "Buy 3 · 600", "%d: the look sells the missing stone" % w)
+		await _two_taps(trade)
+		eq(Materials.have(game.state, "stone"), 3, "%d: the look bought 3 stone" % w)
+		for i in range(2):
+			await game.get_tree().process_frame
+		eq(_look(ts), "CloserLook", "%d: the look stays open" % w)
+		check(ts._dialog.find_child("Missing_stone", true, false) == null, "%d: the look no longer asks for stone" % w)
+		check(not is_instance_valid(trade), "%d: the old purchase button is gone" % w)
+		var bronze: Button = ts._dialog.find_child("Trade_bronze", true, false)
+		check(bronze != null, "%d: the look still sells the missing bell bronze" % w)
+		if bronze != null:
+			await _two_taps(bronze)
+			for i in range(2):
+				await game.get_tree().process_frame
+		eq(game.state["stock"], {"timber": 0, "stone": 3, "bronze": 1}, "%d: each material bought once" % w)
+		eq(int(game.state["gold"]), 4050, "%d: for 600 and 350 gold" % w)
+		check(ts._dialog.find_child("Missing_bronze", true, false) == null, "%d: nothing is missing now" % w)
+		var build := _button(ts._dialog, "Build")
+		check(build != null and build.disabled, "%d: the look's Build button waits before it takes a tap" % w)
+		await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 100)
+		check(build != null and not build.disabled, "%d: then the Bell Tower can be built from the look" % w)
+		_close()
+
+## Arming a purchase of a material, or a Build button with materials, keeps
+## the page as wide as it was, so the second tap lands where the first did.
+func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(3000)
+		game.state["town"]["built"]["briar"] = true
+		game.state["town"]["built"]["market"] = true
+		game.state["stock"] = {"timber": 1, "stone": 3, "bronze": 1}
+		var ts := _screen(true, false, w, 720)
+		ts.show_page("buildings")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var wide: float = ts._panel.size.x
+		var trade: Button = ts._cards["stables"].find_child("Trade_timber", true, false)
+		trade.pressed.emit()
+		for i in range(3):
+			await game.get_tree().process_frame
+		eq(ts._panel.size.x, wide, "%d: arming the purchase keeps the width" % w)
+		check(ts.armed() == trade, "%d: the purchase is still armed" % w)
+		await _wait_ms(TownScreen.get_script_constant_map()["ARM_BOUNCE_MS"] + 50)
+		trade.pressed.emit()
+		eq(Materials.have(game.state, "timber"), 2, "%d: the second tap buys" % w)
+		for i in range(3):
+			await game.get_tree().process_frame
+		var build := _button(ts._cards["stables"], "Build · 1400")
+		check(build != null and not build.disabled and build.icon is PriceIcon and build.icon.shows == {"timber": 2, "stone": 1}
+			and build.icon_alignment == HORIZONTAL_ALIGNMENT_RIGHT,
+			"%d: the Build button shows its materials after the coin" % w)
+		wide = ts._panel.size.x
+		build.pressed.emit()
+		for i in range(3):
+			await game.get_tree().process_frame
+		eq(ts._panel.size.x, wide, "%d: arming Build keeps the width" % w)
+		check(build.get_combined_minimum_size().x <= build.size.x + 1, "%d: the armed words fit the button" % w)
+		ts.open_stock()
+		check(ts.armed() == null, "%d: opening the materials panel disarms Build" % w)
+		_close()

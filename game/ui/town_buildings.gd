@@ -67,15 +67,17 @@ static func benefit(key: String) -> Dictionary:
 		out.merge({"kind": "icon", "icon": ic["icon"], "value": ic["value"], "number": ic["number"]})
 	return out
 
-## The look of a building's picture for this town and purse.
-static func state(town: Dictionary, key: String, gold: int) -> String:
+## The look of a building's picture for this game: "built", "story",
+## "locked", "short" when the gold or a material falls short, or "ready".
+static func state(st: Dictionary, key: String) -> String:
+	var town: Dictionary = st["town"]
 	if town["built"].has(key):
 		return "built"
 	if Town.BUILDINGS[key].get("story", false):
 		return "story"
 	if not Town.can_build(town, key):
 		return "locked"
-	if gold < int(Town.BUILDINGS[key]["cost"]):
+	if not Materials.can_pay(st, Town.price(key), false):
 		return "short"
 	return "ready"
 

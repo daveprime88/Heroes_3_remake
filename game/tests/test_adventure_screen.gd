@@ -3394,6 +3394,31 @@ func test_the_market_in_the_panel_asks_before_it_uses_the_reserve() -> void:
 	check("Bell bronze  1" in _labels(panel), "the panel shows the new stock")
 	adv.get_node("StockPanel").free()
 
+## Android Back on the map closes the market's reserve question as Keep my
+## reserve does, and buys nothing. The next Back closes the panel. Neither
+## opens the game menu over the panel.
+func test_back_closes_the_market_question_then_the_panel_on_the_map() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["built"]["market"] = true
+		game.state["gold"] = 700
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0})
+	adv.open_stock()
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	var panel: Node = adv.get_node("StockPanel")
+	(panel.find_child("Buy_bronze", true, false) as Button).pressed.emit()
+	await _frames(1)
+	check(panel.find_child("ReserveQuestion", true, false) != null, "the purchase into the reserve asks")
+	check(adv.handle_back(), "Back answers the question")
+	await _frames(1)
+	check(panel.find_child("ReserveQuestion", true, false) == null, "Back closes the question")
+	check(is_instance_valid(panel) and not panel.is_queued_for_deletion(), "the panel stays open")
+	eq(int(game.state["gold"]), 700, "Back keeps the gold")
+	eq(Materials.have(game.state, "bronze"), 0, "and buys nothing")
+	check(adv.handle_back(), "Back closes the panel")
+	await _frames(1)
+	check(adv.get_node_or_null("StockPanel") == null, "the panel is closed")
+	check(not adv.handle_back(), "with nothing open, Back is left to the menu")
+
 ## A gain of a material rises with its picture. Words alone have none.
 func test_a_material_toast_shows_its_picture() -> void:
 	await _make("guardian", World.START)

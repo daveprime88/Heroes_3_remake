@@ -1300,10 +1300,13 @@ func day_changing() -> bool:
 
 ## Android Back ends the change of day, as a tap does. It opens no menu
 ## during the change or the short pause after it, so a Back that Android
-## delivers twice cannot open the menu either.
+## delivers twice cannot open the menu either. Over the panel of gold and
+## materials, it closes the panel's reserve question, then the panel.
 func handle_back() -> bool:
 	if day_changing():
 		_day_change.finish()
+		return true
+	if StockPanel.back(self):
 		return true
 	return _tap_shield != null and is_instance_valid(_tap_shield) and not _tap_shield.is_queued_for_deletion()
 

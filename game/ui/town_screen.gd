@@ -184,9 +184,13 @@ func _ready() -> void:
 		tw.tween_property(_panel, "modulate:a", 1.0, 0.35).set_delay(0.15)
 		tw.tween_property(_strip, "modulate:a", 1.0, 0.35).set_delay(0.15)
 
-## Android Back. Closes a question or a page before it leaves the town.
+## Android Back. Closes a question or a page before it leaves the town. The
+## panel of gold and materials covers the page, so its reserve question, and
+## then the panel, close first.
 ## Returns false when the caller should leave the town.
 func handle_back() -> bool:
+	if StockPanel.back(self):
+		return true
 	if _dialog != null:
 		_dismiss()
 		return true

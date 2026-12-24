@@ -168,6 +168,20 @@ static func _ask(h: Dictionary, key: String) -> void:
 	h["ov"].add_child(q["ov"])
 	_hold(q["ov"])
 
+## Android Back over `parent`, the map or the town. An open reserve question
+## closes as Keep my reserve closes it, and buys nothing. Without a question,
+## the panel closes. Returns false when no panel is open.
+static func back(parent: Node) -> bool:
+	var ov := parent.get_node_or_null("StockPanel")
+	if ov == null or ov.is_queued_for_deletion():
+		return false
+	var q := ov.get_node_or_null("ReserveQuestion")
+	if q != null and not q.is_queued_for_deletion():
+		q.queue_free()
+	else:
+		ov.queue_free()
+	return true
+
 ## The three materials in a row: each picture, its stock and, with `income`,
 ## the green "+n" that arrives each morning. Its width follows its numbers.
 class Strip extends Control:

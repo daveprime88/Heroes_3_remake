@@ -4376,6 +4376,34 @@ func test_a_market_purchase_into_the_reserve_asks_first() -> void:
 	eq(int(game.state["gold"]), 400, "panel: for 200 gold")
 	_close()
 
+## Android Back in the town closes the market's reserve question in the panel
+## of gold and materials as Keep my reserve does, then the panel, and the
+## player stays in the town on the same page.
+func test_back_closes_the_market_question_then_the_panel_in_the_town() -> void:
+	_fresh(600)
+	game.state["town"]["built"]["market"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	ts.open_stock()
+	var panel: Node = ts.get_node("StockPanel")
+	await _wait_ms(StockPanel.CHOICE_DELAY_MS + 100)
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	check(panel.find_child("ReserveQuestion", true, false) != null, "the purchase into the reserve asks")
+	check(ts.handle_back(), "Back answers the question")
+	await game.get_tree().process_frame
+	check(panel.find_child("ReserveQuestion", true, false) == null, "Back closes the question")
+	check(is_instance_valid(panel) and not panel.is_queued_for_deletion(), "the panel stays open")
+	eq(int(game.state["gold"]), 600, "Back keeps the gold")
+	eq(Materials.have(game.state, "timber"), 0, "and buys nothing")
+	check(ts.handle_back(), "Back closes the panel")
+	await game.get_tree().process_frame
+	check(ts.get_node_or_null("StockPanel") == null, "the panel is closed")
+	eq(ts.page, "buildings", "the page stays")
+	check(ts.handle_back(), "the next Back goes to the Steward page")
+	check(not ts.handle_back(), "and the one after leaves the town")
+	_close()
+
 func _cards_trade(ts: Control, building: String, m: String) -> Button:
 	return ts._cards[building].find_child("Trade_" + m, true, false)
 

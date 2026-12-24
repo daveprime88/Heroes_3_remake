@@ -3218,7 +3218,8 @@ func _open_spellbook(at := "", back := Callable()) -> void:
 	_dialog = book.guide(_dismiss)
 	_dialog_back = back
 	add_child(_dialog)
-	var row := _scroll.find_child("Spells", true, false)
+	# The Steward page has no list, and a closer look can open the book there.
+	var row := _scroll.find_child("Spells", true, false) if _scroll != null else null
 	if row != null:
 		for mark in row.find_children("NewMark", "", true, false):
 			mark.queue_free()

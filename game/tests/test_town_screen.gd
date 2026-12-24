@@ -3316,6 +3316,24 @@ func test_a_spell_picture_in_a_building_opens_the_book() -> void:
 		check(ts._dialog == null, "%d: Close closes the book" % w)
 		_close()
 
+## The Steward page has no scrolling list. A building's closer look opened
+## from it still opens the book at the spell that the player tapped.
+func test_a_spell_picture_in_a_look_from_the_steward_page_opens_the_book() -> void:
+	_fresh(1500)
+	var ts := _screen(true, false, 1280, 720)
+	ts.show_page("steward")
+	check(ts._scroll == null, "the Steward page has no list")
+	ts.open_building("library")
+	for i in range(2):
+		await game.get_tree().process_frame
+	await _tap_on(ts._dialog.find_child("SpellCell_haste", true, false))
+	var book: Control = ts._dialog.find_child("Spellbook", true, false) if ts._dialog != null else null
+	check(book != null and book.cards["haste"].get_meta("shown", false), "the book shows Tailwind first")
+	check(ts.handle_back(), "Back closes the book")
+	eq(_look(ts), "CloserLook", "Back returns to the closer look")
+	ts._dismiss()
+	_close()
+
 ## In town, the spellbook's hint says what a tap does: the picture plays.
 ## Before the first level-up, the level-up line has no frame, so it does not
 ## look like a card to tap, and a tap on it opens nothing.

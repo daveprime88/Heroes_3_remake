@@ -218,6 +218,9 @@ var _gold_flash := 0.0
 var _night := false
 ## The last night's news as one line for the hint line, or "".
 var _night_news := ""
+## The hint line's words for the route that the map shows, or "". When the
+## route goes and the line still says them, the line goes back to HINT.
+var _route_hint := ""
 ## The last `_say()`: its news, its text and the words it showed, so that a
 ## new width of the hint line can fit the news again. [] when none shows.
 var _said: Array = []
@@ -1049,6 +1052,7 @@ func look_at_goal() -> void:
 	look_at_world(focus)
 	_goal_cam = map.clamp_cam(focus - map.size / 2.0)
 	_info.text = "Goal: %s %s" % [ob["text"], hint]
+	_route_hint = _info.text if not map.preview.is_empty() else ""
 	_goal_use = String(_goal_neighbour(p).get("id", ""))
 	_goal_armed = _goal_use != "" or (map.preview_goal == p and not map.preview.is_empty())
 
@@ -1209,10 +1213,17 @@ func _on_hero_tapped() -> void:
 func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> void:
 	_end_day_armed = false
 	_info.text = _preview_text(what)
+	_route_hint = _info.text
 	_refresh()
 
 func _on_preview_changed() -> void:
 	_goal_armed = false
+	# A tap on an object, a walk or a new plan clears the route. Words about
+	# the old route would then ask for a tap that does nothing.
+	if map.preview.is_empty():
+		if _route_hint != "" and _info.text == _route_hint:
+			_info.text = HINT
+		_route_hint = ""
 	_update_action()
 	if minimap:
 		minimap.queue_redraw()

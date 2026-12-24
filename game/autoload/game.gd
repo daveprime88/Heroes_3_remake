@@ -514,15 +514,21 @@ func out_of_moves() -> bool:
 			return false
 	return open
 
-## The station next to the hero: "town" for Saltmere, "waypoint" for a signal
-## post, or "". A station sends troops to any tile next to it.
+## How many tiles from Saltmere's own tile the town sends troops. The hero
+## starts two tiles from it, so troops hired on day 1 can join at once.
+const TOWN_REACH := 2
+
+## The station near the hero: "town" for Saltmere, "waypoint" for a signal
+## post, or "". A signal post sends troops to any tile next to it, and
+## Saltmere to any tile within TOWN_REACH.
 func station_near() -> String:
 	var here := hero_pos()
 	for o in visible_objects():
 		if o["type"] != "waypoint" and o["type"] != "town":
 			continue
 		var p: Vector2i = o["pos"]
-		if absi(p.x - here.x) <= 1 and absi(p.y - here.y) <= 1:
+		var reach := TOWN_REACH if o["type"] == "town" else 1
+		if absi(p.x - here.x) <= reach and absi(p.y - here.y) <= reach:
 			return o["type"]
 	return ""
 

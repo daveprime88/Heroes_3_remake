@@ -5,6 +5,7 @@ extends "res://tests/test_case.gd"
 
 const MapView := preload("res://ui/map_view.gd")
 const MapPaint := preload("res://ui/map/paint.gd")
+const MapArt := preload("res://ui/map/sprites.gd")
 const EndingRecap := preload("res://ui/ending_recap.gd")
 
 func _view() -> Control:
@@ -328,6 +329,71 @@ func test_the_harbour_shows_the_chosen_ending() -> void:
 		var at: Vector2 = l["at"]
 		check(at.distance_to(lamp) < lamp.distance_to(boat) + 40.0 and at.distance_to(boat) < lamp.distance_to(boat) + 40.0,
 			"a moth light %s is on the short way from the lamp to the boat" % at)
+	_done(mv)
+
+## A player who walks the shortest way to the breakwater never sees the sea
+## north of the lighthouse. Once she chooses an ending, that sea shows, so the
+## returning boats and both ends of the flotilla's arc are in view. Nothing
+## else in the fog shows, and the map stops pointing at a goal.
+func test_the_homecoming_shows_its_sea_on_the_shortest_route() -> void:
+	var mv := _view()
+	game.state["lanterns"] = 3
+	game.state["ending"] = ""
+	game.state["hero"]["pos"] = [34, 6]
+	game._reveal_around(Vector2i(34, 6))
+	var boat_cell := Vector2i((mv.HOMECOMING[mv.FLOTILLA_BOAT] as Vector2).floor())
+	check(not game.is_explored(boat_cell), "the save never explored the boat's water at %s" % boat_cell)
+	check(not mv.seen(boat_cell), "the boat's water is dark before the choice")
+	check(mv.objective_shown(), "the map points at the goal before the choice")
+	game.state["ending"] = "flotilla"
+	mv._sync_layers()
+	check(mv.seen(boat_cell), "the boat's water shows after the choice")
+	check(mv._fog_img.get_pixel(boat_cell.x + mv.FOG_PAD, boat_cell.y + mv.FOG_PAD).r > 0.5, "the fog clears over the boat")
+	var lamp_cell := Vector2i((mv._prop_point(MapPaint.building("lighthouse"), 0.4, 0.15) + mv.cam) / mv.TILE)
+	check(mv.seen(lamp_cell), "the lamp end of the arc shows at %s" % lamp_cell)
+	for l in mv.flotilla_lights():
+		var cell := Vector2i(((l["at"] as Vector2) / mv.TILE).floor())
+		check(mv.seen(cell), "a moth light at %s is out of the fog" % cell)
+	for spot in mv.HOMECOMING.slice(0, 1) + [mv.HOMECOMING[mv.FLOTILLA_BOAT]]:
+		check(mv.seen(Vector2i((spot as Vector2).floor())), "a homecoming boat at %s shows" % spot)
+	# Only the sea clears. The land north of the harbour stays in the fog.
+	for cell in [Vector2i(28, 1), Vector2i(31, 2), Vector2i(35, 20)]:
+		check(not mv.seen(cell), "%s stays in the fog" % cell)
+	check(not mv.objective_shown(), "the homecoming shows no goal marker or arrow")
+	game.state["ending"] = "beacon"
+	mv._sync_layers()
+	check(mv.seen(boat_cell), "the beacon's homecoming shows the same sea")
+	_done(mv)
+
+## The market stalls are painted. They stand closed while the market lantern
+## is dark and open once it burns, three designs over four stalls, all one
+## width. The lantern moment opens them when it lights the district.
+func test_the_market_stalls_are_painted_and_open_with_the_lantern() -> void:
+	var mv := _view()
+	game.set_flag("moth")
+	game.state["lanterns"] = 0
+	game._reveal_around(Vector2i(10, 19))
+	var stalls: Array = mv.market_stalls()
+	eq(stalls.size(), mv.STALLS.size(), "every stall shows once explored")
+	for i in stalls.size():
+		eq(stalls[i]["tex"], MapArt.stall(i, false), "stall %d is painted and closed" % i)
+	var designs := {}
+	for i in stalls.size():
+		designs[(stalls[i]["tex"] as AtlasTexture).region] = true
+	eq(designs.size(), 3, "three closed designs")
+	game.state["lanterns"] = 1
+	for i in mv.market_stalls().size():
+		eq(mv.market_stalls()[i]["tex"], MapArt.stall(i, true), "stall %d opens with the lantern" % i)
+	mv.begin_lantern_moment(Vector2i(10, 19), 0)
+	check(mv.market_stalls().all(func(st): return st["tex"] in [MapArt.stall(0, false), MapArt.stall(1, false), MapArt.stall(2, false)]), "the moment shows the stalls closed")
+	mv.set_lantern_moment(1.0, true, 1.0)
+	check(mv.market_stalls().all(func(st): return st["tex"] in [MapArt.stall(0, true), MapArt.stall(1, true), MapArt.stall(2, true)]), "the moment opens the stalls as the district lights")
+	mv.end_lantern_moment()
+	for open in [false, true]:
+		var a: Vector2 = MapArt.stall(0, open).get_size()
+		var b: Vector2 = MapArt.stall(2, open).get_size()
+		check(absf(a.x - b.x) <= 1.0, "the designs share a footprint when open is %s" % open)
+		check(absf(mv.STALL_W * a.y / a.x - mv.STALL_W) < 6.0, "a stall is about as tall as it is wide")
 	_done(mv)
 
 ## The smoke over a paid hearth rises from its chimney as a thin thread. With

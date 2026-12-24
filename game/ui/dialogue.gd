@@ -38,6 +38,12 @@ var _rows: Control
 var _shown_at := 0
 var _choices_live := false
 var _closed := false
+## Where the player's finger pressed or lifted while the dialogue was open,
+## in canvas coordinates, oldest first. Points closer than SPOT_GAP to a
+## later one count once, and the list keeps the last MAX_SPOTS.
+var tap_spots: Array = []
+const SPOT_GAP := 24.0
+const MAX_SPOTS := 4
 
 func setup(story_pages: Array) -> void:
 	pages = story_pages
@@ -181,10 +187,6 @@ func _process(_delta: float) -> void:
 	for b in _choices.get_children():
 		b.mouse_filter = Control.MOUSE_FILTER_STOP
 
-## Where the story box is on the canvas.
-func box_rect() -> Rect2:
-	return _box.get_global_rect()
-
 func _fill(s: String) -> String:
 	return s.replace("{hero}", Game.state.get("hero", {}).get("name", "Captain"))
 
@@ -197,6 +199,23 @@ func _close(effect: String) -> void:
 	_closed = true
 	finished.emit(effect)
 	queue_free()
+
+var _pressed_here := false
+
+## Records each touch before the story box or a choice button takes it. The
+## lift of a finger that pressed before the dialogue opened, such as the tap
+## on a candle that opened it, does not count.
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	if not event.pressed and not _pressed_here:
+		return
+	_pressed_here = event.pressed
+	var at: Vector2 = event.position
+	tap_spots = tap_spots.filter(func(q): return (q as Vector2).distance_to(at) > SPOT_GAP)
+	tap_spots.append(at)
+	if tap_spots.size() > MAX_SPOTS:
+		tap_spots.pop_front()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:

@@ -1900,7 +1900,7 @@ func _troops_tiles(counts: Dictionary, px: float, badges := {}, keeps := {}) -> 
 ## The wide card that sends troops to the hero: the troops in Saltmere on
 ## the left, where a house and a number mark the troops that would stay, and
 ## the hero's army on the right, where a green "+6" marks the troops that
-## would join. Under them sit the Keep in town share, the Send
+## would join when a send can happen now. Under them sit the Keep in town share, the Send
 ## button with Auto-send, and one short line that says why nobody can leave,
 ## who was just hired, or what Auto-send does.
 func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow: bool) -> PanelContainer:
@@ -1909,7 +1909,9 @@ func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow
 	var waiting := _troops_present(town["garrison"])
 	var preview := _send_preview()
 	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, preview["stays"])
-	var army: Array = preview["army"]
+	# The army as the send would leave it, only where a send can happen. Away
+	# from the town and the posts it is the army as it is, with no "+N".
+	var army: Array = preview["army"] if can_send else Game.state["army"]
 	var before: Array = Game.state["army"]
 	if not _last_sent.is_empty():
 		# Just sent: the army as it is now, with the troops that joined.

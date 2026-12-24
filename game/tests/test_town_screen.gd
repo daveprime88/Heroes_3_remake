@@ -3372,3 +3372,38 @@ func test_the_new_next_building_glows_in_place() -> void:
 		eq(glowing, [nb["key"]], "%d: one card glows" % w)
 		check(not ts._cards[first].get_meta("next", false), "%d: the built card no longer glows" % w)
 		_close()
+
+# --- Version 0.6.0: the town fills the screen --------------------------------
+
+## The green "+N" on the hero's row promises troops that a send gives now.
+## Away from Saltmere and the signal posts the send cannot happen, so the row
+## shows the army as it is, with no "+N" and no new picture. At the town the
+## same troops carry their "+N".
+func test_the_army_row_shows_gains_only_when_a_send_can_happen() -> void:
+	for at in [[false, false], [true, false], [false, true]]:
+		_fresh(1500)
+		game.state["town"]["garrison"] = {"quay_guard": 8, "bell_warden": 2}
+		var ts := _screen(at[0], at[1], 1280, 720)
+		ts.show_page("troops")
+		for i in range(3):
+			await game.get_tree().process_frame
+		var card: Control = ts._scroll.find_child("SendCard", true, false)
+		var army: Control = card.find_child("Army", true, false)
+		var badges := []
+		var news := 0
+		for tile in _tiles(army):
+			if tile.badge != "":
+				badges.append(tile.badge)
+			if tile.band_text == "new":
+				news += 1
+		var can_send: bool = at[0] or at[1]
+		var where := "town" if at[0] else ("post" if at[1] else "away")
+		eq(_exact(card, "Send troops to the hero").disabled, not can_send, "%s: Send is %s" % [where, "on" if can_send else "off"])
+		if can_send:
+			check(not badges.is_empty(), "%s: the joining troops carry their +N" % where)
+			eq(news, 1, "%s: the Bell Wardens would start a new group" % where)
+		else:
+			eq(badges, [], "%s: no +N while the send cannot happen" % where)
+			eq(news, 0, "%s: no new picture while the send cannot happen" % where)
+			eq(_tiles(army).size(), game.state["army"].size(), "%s: the army as it is" % where)
+		_close()

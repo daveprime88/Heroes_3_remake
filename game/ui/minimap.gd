@@ -96,18 +96,24 @@ func _gui_input(event: InputEvent) -> void:
 		look_requested.emit(to_world(event.position))
 		accept_event()
 
-## Rebuilds the fog image when the explored tiles change. Returns true if it did.
+## Rebuilds the fog image when the explored tiles change, or when the
+## homecoming reveals its sea. Returns true if it did.
 func sync_fog() -> bool:
-	var src: String = Game.state.get("explored", "")
+	var home: bool = map != null and map.homecoming_shown()
+	var src: String = Game.state.get("explored", "") + ("|home" if home else "")
 	if src == _fog_src:
 		return false
 	_fog_src = src
 	for y in range(World.HEIGHT):
 		for x in range(World.WIDTH):
-			var seen: bool = Game.is_explored(Vector2i(x, y))
-			_fog_img.set_pixel(x, y, Color(INK, 0.0 if seen else 1.0))
+			_fog_img.set_pixel(x, y, Color(INK, 0.0 if _seen(Vector2i(x, y)) else 1.0))
 	_fog_tex.update(_fog_img)
 	return true
+
+## True if `cell` shows clear of fog: it is explored, or the big map shows it
+## as seen, such as the sea of the homecoming (`MapView.seen()`).
+func _seen(cell: Vector2i) -> bool:
+	return map.seen(cell) if map != null else Game.is_explored(cell)
 
 static func _paint_terrain() -> Image:
 	var n := TEX_PER_TILE
@@ -137,7 +143,7 @@ func _draw() -> void:
 	for s in _stars:
 		var p := r.position + s * r.size
 		var cell := Vector2i(int(s.x * World.WIDTH), int(s.y * World.HEIGHT))
-		if not Game.is_explored(cell):
+		if not _seen(cell):
 			draw_circle(p, 0.9, Color(0.85, 0.88, 1.0, 0.55))
 	_draw_landmarks()
 	_draw_route()

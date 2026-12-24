@@ -610,6 +610,32 @@ func test_look_glides_to_the_target() -> void:
 	check(adv.map.cam.distance_to(want) < 1.0, "the glide ends on the target")
 	Sound.reduced_motion = was
 
+## At the homecoming the big map shows the sea from the breakwater to the
+## top of the map as seen. The minimap shows the same water clear of fog.
+func test_the_minimap_shows_the_homecoming_sea() -> void:
+	await _make("guardian", World.START)
+	var water := []
+	var r: Rect2i = adv.map.HOMECOMING_WATER
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var cell := Vector2i(x, y)
+			if World.tile(cell) == "~" and not game.is_explored(cell):
+				water.append(cell)
+	check(not water.is_empty(), "some homecoming water starts in the fog")
+	adv.minimap.queue_redraw()
+	await _frames(2)
+	for cell in water:
+		check(adv.minimap._fog_img.get_pixelv(cell).a > 0.99, "%s is under fog before the ending" % cell)
+	game.state["lanterns"] = 3
+	game.state["ending"] = "beacon"
+	game.changed.emit()
+	adv.minimap.queue_redraw()
+	await _frames(2)
+	for cell in water:
+		check(adv.map.seen(cell), "the big map shows %s" % cell)
+		check(adv.minimap._fog_img.get_pixelv(cell).a < 0.01, "the minimap shows %s clear of fog" % cell)
+	game.state["ending"] = ""
+
 ## When nothing changes, the minimap does not redraw. A pan redraws it.
 func test_minimap_redraws_only_on_change() -> void:
 	await _make("spellcaster", World.START)

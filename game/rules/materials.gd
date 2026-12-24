@@ -57,6 +57,11 @@ static func amount_text(key: String, n: int) -> String:
 	var row: Dictionary = TABLE[key]
 	return "%d %s" % [n, row["one"] if n == 1 else row["many"]]
 
+## A lack as the building cards word it, such as "1 more timber needed".
+static func more_needed_text(key: String, n: int) -> String:
+	var row: Dictionary = TABLE[key]
+	return "%d more %s needed" % [n, row["one"] if n == 1 else row["many"]]
+
 ## A price as words, such as "1,400 gold, 3 stone and 1 bell bronze".
 static func price_text(price: Dictionary) -> String:
 	var parts: Array[String] = []

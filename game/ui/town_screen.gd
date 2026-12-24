@@ -1852,7 +1852,7 @@ func _missing_material(m: String, n: int, building: String, after := Callable(),
 
 ## "1 more timber needed".
 static func _more_needed(m: String, n: int) -> String:
-	return "%d more %s needed" % [n, Materials.TABLE[m]["one" if n == 1 else "many"]]
+	return Materials.more_needed_text(m, n)
 
 ## A picture from ResourceArt at `px` square.
 static func _material_pic(key: String, px: float) -> TextureRect:

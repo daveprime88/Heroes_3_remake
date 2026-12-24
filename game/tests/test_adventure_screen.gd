@@ -3377,15 +3377,15 @@ func test_the_materials_hint_names_the_lack_once() -> void:
 		game.state["town"]["built"]["briar"] = true
 		game.state["gold"] = 5000
 		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
-	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill north of Saltmere.", "the hint")
+	eq(adv.materials_hint(), "Hill Stables: 1 more timber needed. Win the sawmill north of Saltmere.", "the hint")
 	game.state["town"]["built"]["market"] = true
-	eq(adv.materials_hint(), "The Hill Stables needs 1 timber more. Win the sawmill north of Saltmere or buy it at the market.", "the hint with the market")
+	eq(adv.materials_hint(), "Hill Stables: 1 more timber needed. Win the sawmill north of Saltmere or buy it at the market.", "the hint with the market")
 	adv._offer_hint("")
-	check(adv._info.text.contains("needs 1 timber more"), "the hint shows: " + adv._info.text)
+	check(adv._info.text.contains("1 more timber needed"), "the hint shows: " + adv._info.text)
 	check(game.hint_shown("materials"), "the hint is marked")
 	adv._info.text = ""
 	adv._offer_hint("")
-	check(not adv._info.text.contains("needs"), "the hint shows once")
+	check(not adv._info.text.contains("needed"), "the hint shows once")
 	game.state["gold"] = 100
 	eq(adv.materials_hint(), "", "no materials hint while gold is short")
 
@@ -3406,7 +3406,7 @@ func test_the_materials_hint_skips_a_site_already_won() -> void:
 	check(not game.hint_shown("materials"), "the hint waits for a moment when it helps")
 	game.state["town"]["built"]["stables"] = true
 	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 1}
-	eq(adv.materials_hint(), "The Bell Tower needs 3 stone more. Win the quarry south of the fog.", "a lack whose site is still to win")
+	eq(adv.materials_hint(), "Bell Tower: 3 more stone needed. Win the quarry south of the fog.", "a lack whose site is still to win")
 
 ## A site's name says whose it is. A find's name says what it gives. The
 ## minimap marks a claimed site apart from one still to claim.

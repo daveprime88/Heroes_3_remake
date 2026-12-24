@@ -408,12 +408,13 @@ func test_a_page_that_reaches_a_level_says_so_before_the_level_up() -> void:
 	check(adv._toast_t > Main.CLUE_SECONDS - 0.5, "the clue stays as long as a clue without a level-up: %.1f s" % adv._toast_t)
 	_kill()
 
-## A tap in the pause before a log page's level-up can open the menu, the
-## hero sheet or the change of day, or leave for the title. The level-up
-## then waits until the map is clear, and it never opens over the title.
+## A tap in the pause before a log page's level-up can open the town, the
+## menu, the hero sheet or the change of day, or leave for the title. The
+## level-up then waits until the map is clear, and it never opens over the
+## title.
 func test_the_level_up_after_a_page_waits_until_the_map_is_clear() -> void:
 	var page := World.object_by_id("page_glade")
-	for way in ["menu", "sheet", "end day", "title"]:
+	for way in ["town", "menu", "sheet", "end day", "title"]:
 		_new_save("guardian", 97)
 		game.state["hero"]["xp"] = 45
 		game.state["hero"]["mp"] = 0
@@ -423,6 +424,9 @@ func test_the_level_up_after_a_page_waits_until_the_map_is_clear() -> void:
 		main._on_reached(game.interact(page), page)
 		var cover: Control = null
 		match way:
+			"town":
+				main.show_town(false)
+				cover = main.get_child(-1)
 			"menu":
 				main._on_back()
 				cover = main.get_child(-1)

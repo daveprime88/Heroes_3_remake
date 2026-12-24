@@ -1219,10 +1219,13 @@ func _on_route_planned(_found: Dictionary, _goal: Vector2i, what: String) -> voi
 func _on_preview_changed() -> void:
 	_goal_armed = false
 	# A tap on an object, a walk or a new plan clears the route. Words about
-	# the old route would then ask for a tap that does nothing.
+	# the old route would then ask for a tap that does nothing. After a rest
+	# the words share the line with the day's news, which stays.
 	if map.preview.is_empty():
 		if _route_hint != "" and _info.text == _route_hint:
 			_info.text = HINT
+		elif _route_hint != "" and _said.size() == 3 and _info.text == _said[2] and _said[1] == _route_hint:
+			_say(_said[0], HINT)
 		_route_hint = ""
 	_update_action()
 	if minimap:
@@ -1266,6 +1269,7 @@ func _end_day() -> void:
 		tail = "Walk on to %s when you are ready." % journey["label"]
 	elif not map.preview.is_empty():
 		tail = _preview_text(_what_at(map.preview_goal))
+		_route_hint = tail
 	_say(summary, tail)
 	# Without a change of day on screen, the morning is now.
 	if not day_changing():

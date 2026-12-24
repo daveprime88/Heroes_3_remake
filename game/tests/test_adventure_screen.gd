@@ -266,6 +266,34 @@ func test_a_cleared_route_takes_its_hint_with_it() -> void:
 	adv.map.clear_preview()
 	eq(adv._info.text, "Something else.", "other words stay")
 
+## After a rest with a route planned, the hint line gives the route's words
+## and the day's news below them. When a tap on the candle next to the hero
+## clears the route, the route's words go and the news stays.
+func test_a_cleared_route_takes_its_hint_with_it_after_a_rest() -> void:
+	await _make("guardian", Vector2i(28, 11), func(): game.state["hero"]["mp"] = 20)
+	var candle: Vector2i = World.object_by_id("candle_quill")["pos"]
+	var goal := Vector2i(-1, -1)
+	for c in [Vector2i(26, 11), Vector2i(26, 10), Vector2i(26, 12), Vector2i(28, 9), Vector2i(27, 13)]:
+		if game.is_explored(c) and game.object_at(c).is_empty() and adv.map.preview_to(c)["ok"]:
+			goal = c
+			break
+	adv.map.clear_preview()
+	check(goal.x >= 0, "a free place two steps away")
+	_tap_cell(goal)
+	game.state["hero"]["mp"] = 0
+	adv._end_day()
+	await _frames(2)
+	var lines: PackedStringArray = adv._info.text.split("\n")
+	check(lines[0].contains("moves, arrival today") and lines.size() == 2, "the route's words and the news: " + adv._info.text)
+	var news: String = lines[lines.size() - 1]
+	check(news.begins_with("Day "), "the news: " + news)
+	_tap_cell(candle)
+	eq(reached_log.size(), 1, "the tap uses the candle")
+	check(adv.map.preview.is_empty(), "the route is gone")
+	check(not adv._info.text.contains(lines[0]), "the route's words go: " + adv._info.text)
+	check(adv._info.text.begins_with(Adventure.HINT), "the hint line gives its idle words: " + adv._info.text)
+	check(adv._info.text.ends_with(news), "the news stays: " + adv._info.text)
+
 ## While a story or a level-up covers the map, Walk on does nothing, so a
 ## story event is never skipped.
 func test_walk_on_waits_while_a_story_is_open() -> void:

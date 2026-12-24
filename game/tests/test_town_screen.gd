@@ -4302,6 +4302,40 @@ func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
 
 # --- Round 2: the full-screen town -------------------------------------------
 
+## The first row of recruit cards is whole in every frame that draws: when
+## the Troops tab opens, and after a hire, a change to Keep in town and a
+## send. The page builds its cards again after each of these, and the cards
+## must not show at their full height, cut off at the bottom of the list,
+## for a frame or two before they fit.
+func test_the_recruits_never_show_cut_off_for_a_frame() -> void:
+	for w in [1280, 1560, 1600]:
+		_fresh(4200)
+		for k in Town.BUILDINGS:
+			Town.restore(game.state["town"], k)
+		game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
+		game.state["town"]["garrison"] = {"quay_guard": 4}
+		var ts := _screen(true, false, w, 720)
+		for step in ["open", "hire", "keep", "send"]:
+			match step:
+				"open":
+					ts.show_page("troops")
+				"hire":
+					ts._hire_some("quay_guard", 2, true)
+				"keep":
+					ts._troops_change("keep", "half")
+				"send":
+					ts._troops_at = -100000
+					ts.call_troops()
+			for f in range(4):
+				await game.get_tree().process_frame
+				var view: Rect2 = ts._scroll.get_global_rect()
+				var grid: GridContainer = ts._scroll.find_child("Recruits", true, false)
+				for card in grid.get_children():
+					check(view.encloses(card.get_global_rect()), "%d %s, frame %d: the %s card shows whole: %s in %s" % [
+						w, step, f, card.get_meta("troop"), str(card.get_global_rect()), str(view)])
+		eq(int(game.state["town"]["garrison"]["quay_guard"]), 3, "%d: the send happened" % w)
+		_close()
+
 ## A beginner at 1560x720 hires guards, keeps a quarter in town and sends the
 ## rest, all from the Troops tab and without a scroll. Every tap is a real
 ## press and release on the screen: the Hire button on the guards' card, the

@@ -383,6 +383,12 @@ func _layout() -> void:
 		if page in ["buildings", "hero"] and absf(_card_width() - _cards_width) > 0.5:
 			_rebuild_cards.call_deferred()
 		if page == "troops":
+			# Fit the recruits before the first frame draws, so the cards
+			# never show cut off for a frame. Wrapped labels can settle a
+			# frame later, so the fit runs again then.
+			for i in range(3):
+				_sort_now(_panel)
+			_fit_recruits()
 			_fit_recruits_soon()
 	_place_pin()
 	_in_layout = false

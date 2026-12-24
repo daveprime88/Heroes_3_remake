@@ -126,7 +126,7 @@ static func stall(index: int, open: bool) -> Texture2D:
 
 static func battlefield(terrain: String) -> Texture2D:
 	if terrain == "mill":
-		return _region("field/mill", MILL, Rect2(0, 1, 1254, 414))
+		return _region("field/mill", MILL, Rect2(0, 0, 1254, 414))
 	# Omit the two transition pixels along each painted horizon.
 	var y := 419 if terrain == "market" else (837 if terrain == "shore" else 1)
 	return _region("field/" + str(y), FIELDS, Rect2(0, y, 1254, 414))

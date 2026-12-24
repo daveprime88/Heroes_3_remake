@@ -1938,7 +1938,9 @@ const MATERIAL_SOURCE := {"timber": "the sawmill by Saltmere", "stone": "the qua
 	"bronze": "the bell foundry east of the river"}
 
 ## The hint for the first time the plan's next building has its gold but
-## lacks a material: what it lacks and where that comes from. "" otherwise.
+## lacks a material whose site Saltmere does not own yet: what it lacks and
+## where that comes from. "" otherwise, because a site that Saltmere owns
+## sends its material each morning.
 static func materials_hint() -> String:
 	var nb := Town.next_building(Game.state["town"])
 	if nb.is_empty():
@@ -1948,6 +1950,8 @@ static func materials_hint() -> String:
 	if short.has("gold"):
 		return ""
 	for k in Materials.materials_of(short):
+		if Materials.claimed(Game.state, String(Materials.TABLE[k]["site"])):
+			continue
 		var market := " or buy it at the market" if Materials.market_open(Game.state) else ""
 		return "The %s needs %s more. Win %s%s." % [Town.BUILDINGS[key]["name"],
 			Materials.amount_text(k, int(short[k])), MATERIAL_SOURCE[k], market]

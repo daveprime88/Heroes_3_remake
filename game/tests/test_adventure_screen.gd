@@ -3000,6 +3000,25 @@ func test_the_materials_hint_names_the_lack_once() -> void:
 	game.state["gold"] = 100
 	eq(adv.materials_hint(), "", "no materials hint while gold is short")
 
+## The materials hint never tells the player to win a site that Saltmere
+## already owns, because that site's material arrives each morning.
+func test_the_materials_hint_skips_a_site_already_won() -> void:
+	await _make("guardian", World.START, func():
+		for k in ["move", "end_day", "town"]:
+			game.mark_hint(k)
+		game.state["town"]["plan"] = "defence"
+		game.state["town"]["built"]["briar"] = true
+		game.state["gold"] = 5000
+		game.state["done"]["sawmill_camp"] = true
+		game.state["done"]["sawmill"] = true
+		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
+	eq(adv.materials_hint(), "", "no hint to win the sawmill that Saltmere owns")
+	adv._offer_hint("")
+	check(not game.hint_shown("materials"), "the hint waits for a moment when it helps")
+	game.state["town"]["built"]["stables"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 1}
+	eq(adv.materials_hint(), "The Bell Tower needs 3 stone more. Win the quarry south of the fog.", "a lack whose site is still to win")
+
 ## A site's name says whose it is. A find's name says what it gives. The
 ## minimap marks a claimed site apart from one still to claim.
 func test_sites_and_finds_are_named_and_marked() -> void:

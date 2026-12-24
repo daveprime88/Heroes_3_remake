@@ -118,7 +118,7 @@ He also set the order of work. More resource types came first and power use came
 | Scroll frames where the houses lagged behind the ground | 178 of 234 | 0 of 239 |
 | Time to the first frame when the map opens again | 152 ms | 10 ms |
 
-The first two rows are the most likely explanation for the heat, but this is a judgement. Nobody measured the temperature of a phone. The third row explains the "framey" scroll: the ground followed the finger on every frame, and the objects moved only 30 times a second.
+After the change, David ran the game for about 15 to 20 minutes and said: "No, it didn't get warm this time." The first two rows are the most likely reason, but this is a judgement. Nobody measured the temperature of a phone. The third row explains the "framey" scroll: the ground followed the finger on every frame, and the objects moved only 30 times a second.
 
 **Lesson.** Play the first version on the real phone. Here the first run on a phone was version 0.5.0. A turn-based game has no reason to draw when nothing moves.
 

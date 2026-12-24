@@ -229,6 +229,57 @@ func test_the_compass_toast_waits_for_the_level_up() -> void:
 	check(main.adventure._toast_t > 3.0, "the toast has its full time")
 	_kill()
 
+## After a camp battle, the claim toast shows for 6 seconds of map time. Its
+## time waits for the new map's first frames, and for a level-up page or a
+## story page that the battle opened, so it never runs out behind them.
+func test_the_claim_toast_waits_for_the_map_and_its_pages() -> void:
+	_new_save("guardian", 94)
+	game.save()
+	await _continue_game()
+	var want := "+2 bell bronze. Bell Foundry works for Saltmere: +1 each morning."
+	# A plain win: the toast has its 6 seconds when the map first shows it.
+	game.state["done"]["foundry"] = true
+	main._after_battle({"outcome": "win", "claimed": "foundry"})
+	var adv: Control = main.adventure
+	await _frames(1)
+	eq(adv._toast.text, want, "the claim's toast")
+	eq(adv._toast_t, 6.0, "its time has not started before the map shows it")
+	await _wait(1.0)
+	check(adv._toast_t > 4.5 and adv._toast_t < 5.6, "a second later about 5 seconds are left: %.2f" % adv._toast_t)
+	# A level-up opens after the battle. The toast shows after the choice.
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	main._after_battle({"outcome": "win", "claimed": "quarry"})
+	adv = main.adventure
+	await _frames(3)
+	var ov := _levelup()
+	check(ov != null, "the level-up opens")
+	check(not adv._toast.text.begins_with("+2 stone"), "no claim toast under the level-up")
+	if ov != null:
+		await _wait(0.5)
+		_button_in(ov, "Choose").pressed.emit()
+		await _frames(1)
+		eq(adv._toast.text, "+2 stone. Quarry works for Saltmere: +2 each morning.", "the toast after the choice")
+		check(adv._toast_t > 5.9, "it has its full time: %.2f" % adv._toast_t)
+	# A story page opens after the battle. The toast waits behind it.
+	main._after_battle({"outcome": "win", "claimed": "sawmill", "story": "intro"})
+	adv = main.adventure
+	await _frames(2)
+	var d := _dialogue()
+	check(d != null, "the story page opens")
+	await _wait(0.8)
+	if adv._toast.text.begins_with("+2 timber"):
+		eq(adv._toast_t, 6.0, "the toast's time waits while the page shows")
+	if d != null:
+		d.index = d.pages.size()
+		d._show()
+	await _frames(3)
+	eq(adv._toast.text, "+2 timber. Sawmill works for Saltmere: +2 each morning.", "the toast after the page")
+	check(adv._toast_t > 5.8, "it starts once the page has closed: %.2f" % adv._toast_t)
+	await _wait(1.0)
+	check(adv._toast_t < 5.5, "then its time runs: %.2f" % adv._toast_t)
+	adv.toast("")
+	_kill()
+
 ## After a return from the background, the game draws every frame for 3
 ## seconds and counts the return as a touch. Then the low-processor mode
 ## that was set before comes back, so a screen at rest settles as before. A

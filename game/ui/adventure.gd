@@ -107,6 +107,11 @@ var _toast_icon: TextureRect
 ## The size of the picture in a toast.
 const TOAST_ICON := 34.0
 var _toast_at := Vector2(-1, -1)
+## `Engine.get_process_frames()` when the toast could last be seen, or -1
+## while a page covers the map. The toast's time runs from the second frame
+## after that. The first frame draws the map and the toast, and on a slow
+## phone a new map's first frame is long, so its time does not count.
+var _toast_seen := -1
 ## How far above its point a toast's plate ends, so it clears the hero.
 const TOAST_ABOVE := 58.0
 var _route_marks: Control
@@ -716,10 +721,19 @@ func _process(delta: float) -> void:
 		_hide_bars_in_scenes()
 		_mark_new_crossing()
 	if _toast_t > 0.0:
-		_toast_t -= delta
-		_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
-		_toast_plate.visible = _toast_t > 0.0
-		_place_toast()
+		# While a story page, a level-up page or the town covers the map, the
+		# toast waits, and its time starts again once the map shows.
+		var frames := Engine.get_process_frames()
+		if _overlay_open() or not map.is_visible_in_tree():
+			_toast_seen = -1
+		elif _toast_seen < 0:
+			_toast_seen = frames
+			_place_toast()
+		elif frames >= _toast_seen + 2:
+			_toast_t -= delta
+			_toast_plate.modulate.a = clampf(_toast_t, 0.0, 1.0)
+			_toast_plate.visible = _toast_t > 0.0
+			_place_toast()
 	_advance_coins(delta)
 	_advance_candle_mark(delta)
 	# A story choice can pay gold without a change signal, so the counter
@@ -755,8 +769,10 @@ func _process(delta: float) -> void:
 ## Shows `text` on a small plate for `seconds`. With `at`, a point on the
 ## big map such as the hero, the plate floats just above that point and
 ## follows it as the view moves. Without it, the plate sits at the top of
-## the map.
+## the map. The time counts only while the map shows and has drawn the
+## toast, so a page over the map or a slow first frame takes none of it.
 func toast(text: String, at := Vector2(-1, -1), icon: Texture2D = null, seconds := 3.2) -> void:
+	_toast_seen = -1
 	_toast.text = text
 	_toast_icon.texture = icon
 	_toast_icon.visible = icon != null

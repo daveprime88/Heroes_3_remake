@@ -811,6 +811,10 @@ static func gain_text(gives: Dictionary) -> String:
 			parts.append("+" + Materials.amount_text(k, int(gives[k])))
 	return ", ".join(parts)
 
+## How long the toast of a claimed site stays, in seconds. Its time starts
+## once the map has drawn it, after any page that the battle opened.
+const CLAIM_SECONDS := 6.0
+
 ## Prepares the toast for a site that Saltmere now owns: its first store
 ## and its daily gift, with the material's picture, at the hero. It shows
 ## after any level-up the battle brought.
@@ -821,6 +825,7 @@ func _claimed(site_id: String) -> void:
 		Materials.TABLE[key]["site_name"], int(o["daily"])]
 	_find_icon = ResourceArt.texture(key)
 	_find_at_hero = true
+	_find_seconds = CLAIM_SECONDS
 
 ## How dark the backdrop of the level-up page is, so that nothing behind it
 ## competes with its text. The screen blends in linear light, so a dim lets

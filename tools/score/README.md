@@ -1,8 +1,10 @@
 # The Three Lanterns score
 
-This folder holds the source for every music track and sound effect in `game/assets/audio/`. The music is written as text notation in Python, rendered with FluidSynth and the MIT-licensed MuseScore_General SoundFont, then mixed and mastered in Python. The foley effects are synthesised. All melodies and harmonies are original to this project. No reference soundtrack, melody, recording or game asset was sampled or copied.
+This folder holds the source for every music track and sound effect in `game/assets/audio/`. The score uses text notation in Python. sfizz plays the recorded instruments. FluidSynth supplies a level reference, the remaining parts and the stings. The foley effects are synthesised. All melodies and harmonies are original to this project. No reference soundtrack, melody, recording or game asset was sampled or copied.
 
 ## Assets
+
+The table describes the written parts. The [recorded ensemble](#recorded-ensemble) uses different instruments for some lines. For example, the flute plays the first violin melody in `map`.
 
 | File | Length | Character |
 | --- | --- | --- |
@@ -88,21 +90,26 @@ The `E/D`, `A/G` and `G/F` chords (a major chord one step above the bass) carry 
 
 | Source | Licence | Use |
 | --- | --- | --- |
-| [MuseScore_General.sf2](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) version 0.2.0, SHA-256 `ee51d2c4b1525e70f19a45909c4fd7a2e26d91d115fa89dbf5a6bc413d8b9bf3` | MIT (FluidR3 and contributors) | All orchestral instruments. Its licence asks derivative works to keep the notices, so `game/assets/audio/CREDITS.md` repeats them for the game's credits. |
+| [MuseScore_General.sf2](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) version 0.2.0, SHA-256 `ee51d2c4b1525e70f19a45909c4fd7a2e26d91d115fa89dbf5a6bc413d8b9bf3` | MIT (FluidR3 and contributors) | Stings, percussion, bells, choir, piccolo and reference levels. See `game/assets/audio/CREDITS.md` for the notices. |
+| [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE/tree/6dd651d55dde97fd4028699be9d4481f26917891) by Versilian Studios | [CC0 1.0](https://github.com/sgossner/VSCO-2-CE/blob/6dd651d55dde97fd4028699be9d4481f26917891/LICENSE) | Bowed and plucked strings, orchestral harp, woodwinds and brass. |
+| [Versilian Community Sample Library](https://github.com/sgossner/VCSL/tree/dfcf4a4918771eee884b96ad4493de82ef84daf6) | [CC0 1.0](https://github.com/sgossner/VCSL/blob/dfcf4a4918771eee884b96ad4493de82ef84daf6/README.md) | Folk harp and Kawai grand piano. |
+| [sfizz 1.2.3](https://github.com/sfztools/sfizz/releases/tag/1.2.3) | BSD-2-Clause | Offline SFZ player. |
 | FluidSynth 2.6.4 (conda-forge) | LGPL-2.1 | A rendering tool only. It is not distributed with the game. |
 | Python libraries: NumPy, SciPy, python-soundfile with libsndfile 1.2.2, mido, pyloudnorm 0.2.0 | BSD, MIT, LGPL | Tools only. |
 
-The soundfont and the toolchain stay outside the repository.
-
-The music uses no other soundfont. The larger MuseScore_General_HQ has its own samples for each string section, but the official download folder above does not offer it. The Sonatina Symphonic Orchestra SF2 on the same MuseScore mirror uses the retired Creative Commons Sampling Plus 1.0 licence, which does not clearly allow rendered audio in a game, and it has no expressive presets.
+The libraries and tools stay outside the repository. The game ships only the mixed recordings and the credits.
 
 ## Reproduce the audio
+
+On macOS the setup script downloads the Intel build of `sfizz_render` 1.2.3. Apple Silicon needs Rosetta for that executable. On other systems, put `sfizz_render` 1.2.3 on `PATH`. On any system, export `SFIZZ_RENDER` with an absolute executable path to use another installation.
 
 1. Build the private toolchain. It installs nothing system-wide.
 
    ```sh
    tools/score/setup_toolchain.sh
    ```
+
+   Setup checks the macOS archive and the Git blob IDs of the 23 SFZ patches and 937 WAV files. It keeps them in `$LANTERN_AUDIO_TOOLCHAIN/chamber` alongside the two licence sources. The first run needs about 1.4 GB for these libraries. The paths default to `~/.local/share/three-lanterns-toolchain/audio`.
 
 2. Render every asset into the game.
 
@@ -132,7 +139,7 @@ The music uses no other soundfont. The larger MuseScore_General_HQ has its own s
    (cd tools/score && $PY -B analyse.py ../../game/assets/audio)
    ```
 
-Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`. A render gives the same samples every time. The Ogg files still differ byte for byte between renders, because the encoder picks a random stream serial number.
+Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`. The renderer requires two matching WAV files from sfizz for each part. If three attempts give three different files, it stops and names the part. The Ogg files still differ byte for byte between renders, because the encoder picks a random stream serial number.
 
 ## How the code fits together
 
@@ -140,6 +147,8 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | --- | --- |
 | `notation.py` | Melody text such as `D4:1.5 A4:.5 B4:2`, chord symbols and voice leading. It checks bar lengths. |
 | `engine.py` | One MIDI file per part, rendered dry by FluidSynth, with optional extra presets layered on the same notes and an optional detune in cents. Then panning, filters, a synthetic hall reverb, loop folding, loudness normalisation and a look-ahead limiter. |
+| `fetch_samples.py` | Pinned library revisions, downloads, integrity checks and alternating takes. |
+| `chamber.py` | Instrument assignments, sfizz playback and level matching against the original dry parts. |
 | `acoustic.py` | Music faders, solo and section balance, attack and release envelopes and room decay. |
 | `pieces/common.py` | The theme, orchestra seating, the string section layers and accompaniment patterns. |
 | `pieces/title.py`, `map.py`, `town.py`, `battle.py` | The first track of each scene. Each docstring gives the form bar by bar. |
@@ -151,32 +160,46 @@ Use `python -B`, because this folder has no `.gitignore` entry for `__pycache__`
 | `analyse.py`, `harmony_report.py`, `test_audio.py` | Measurements, a list of non-chord tones for review, and the tests. |
 | `godot/` | The isolated import and the headless playback check. |
 
-## The orchestra
+## Recorded ensemble
 
-Each track is written for a symphony orchestra in sections, not for a soloist over an accompaniment. Each one follows the same arc: a quiet statement, a build, a tutti statement of its theme and a release that leads into the loop point. The melody passes between sections, woodwinds double the strings, and the horns carry the warm middle. Trumpets, trombones and tuba join the title, the battle and the dawn of the endings. Timpani rolls, suspended-cymbal swells and harp sweeps mark the turns into each climax. The map and the town keep their arcs gentle and use percussion only at those turns.
+Each SFZ instrument plays the existing part with its original pitches, velocities and tempo changes. The names in `pieces/` identify the written parts. `chamber.DEFAULTS` selects the usual instrument and `chamber.INSTRUMENTS` overrides it for each track.
 
-The mixer uses the existing MuseScore_General recordings. `pieces/common.py` supplies the parts and `acoustic.balance()` applies the music settings to copies. The stings share some instruments with the score and bypass these settings.
+| Track | What plays |
+| --- | --- |
+| `map` | Flute on the tune, solo violin on the high replies, piano, folk harp and plucked cello and bass. |
+| `map_2` | Solo violin over rolling folk harp, piano and plucked bass. |
+| `map_3` | Folk harp on the waves, with viola, piano and flute. |
+| `town` | Solo violin and folk harp over plucked viola and bass. |
+| `town_2` | Flute and solo violin over plucked viola and orchestral harp. |
+| `town_3` | Cello over piano and folk harp. |
+| `battle` | Short cello and viola strokes, horn, bassoon and a larger string section at the climax. |
+| `battle_2` | Flute over quick viola strokes and plucked violins. |
+| `battle_3` | Short cello strokes on the gallop, with bowed viola, reeds and brass. |
+| `title` | Piano, folk harp and orchestral harp behind the flute, with brass at the climax. |
+| `beacon`, `flotilla` | Folk harp and piano under the winds and strings. The openings retain their bells and celesta. |
 
-The first violin and viola faders sit 11 dB above their ensemble layers. The cello and bass use only their solo recordings. A low-pass filter at 3.15 kHz softens the upper strings. The cello, bass and second violin cutoffs stay at or below 4.4 kHz. The fast, slow and tremolo sections share samples, so the score keeps their detuning on the remaining layers.
+`engine.render_part()` measures the original dry part, including its string layers. `chamber.substitute()` matches the standard deviation of the replacement recording to that reference and applies the instrument trim in dB. Only the replacement reaches the mix. Parts without an assignment retain the original audio. The stings bypass the entire substitution.
 
-`TRIMS` sets each track's offsets in dB. `RIDES` sets gain at specific bars and interpolates the amplitude between them. Bar numbers start at 1. The maps and waltzes use three quarter notes per bar. All other tracks use four. The ending faders use the full score, so bar 7 starts the repeat.
+The bass, viola and violin pizzicato patches each have two takes. Setup keeps the downloaded files intact and writes sibling `.alternate.sfz` patches that play the takes in sequence. This keeps repeated attacks distinct without choosing a different performance at random on each build.
+
+`acoustic.TRIMS` sets each track's offsets in dB. `RIDES` sets gain at specific bars and interpolates the amplitude between them. Bar numbers start at 1. The maps and waltzes use three quarter notes per bar. All other tracks use four. The ending faders use the full score, so bar 7 starts the repeat.
 
 `acoustic.phrase()` tapers the recorded sound before the next bow stroke or breath. Simultaneous notes share a gain curve. Short strokes on the low and middle strings decay faster. The room decay lasts 56% of the score's hall time, about 1.0 to 1.5 seconds. Loop folding carries the tail across the join.
 
-The sustained instruments use the soundfont's expressive presets (bank 17), where controller 2 shapes loudness and timbre while a note sounds. Phrase dynamics and a small swell on each long note drive that controller. Timing and velocity vary slightly, and the calm tracks slow a little at phrase ends.
+The folk harp keeps its recorded decay. `LOOP_BALANCE` adjusts the level over the bars around the repeat, before the last releases fold onto the first downbeat.
 
 ## Levels
 
-The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). The beacon opening measures -20.6 LUFS and its loop measures -17.9 LUFS. The flotilla opening measures -22.4 LUFS and its loop measures -17.8 LUFS. Every true peak is at or below -1 dBTP.
+The music is normalised to -18 LUFS (title), -18.5 (map), -19 (town), -17 (battle) and -18.5 (both endings). The beacon opening measures -21.0 LUFS and its loop measures -17.8 LUFS. The flotilla opening measures -22.8 LUFS and its loop measures -17.7 LUFS. Every true peak is at or below -1 dBTP.
 
 The map tracks for the mill and marsh and for the tide road are also normalised to -18.5 LUFS. Their integrated loudness is within 0.1 LUFS of `map.ogg`, and a test keeps it within 0.5 LUFS.
 
 Effects are set by role. The foley that repeats is soft filtered noise with no pitched body and a rounded attack of a few milliseconds: tap -36.3 LUFS, step -36.5, build -32.5 and defend -29.5. Turn is -27.5 LUFS and pickup -20.5. The occasional effects are louder: melee -25.3 LUFS with a -3.7 dBFS peak, and victory -15 LUFS. `finish()` in `effects.py` measures a file shorter than 0.45 s with a gating block of 90% of its length, as `analyse.py` does. In the game, `game/autoload/sound.gd` plays each effect 4.9 dB under its file and each sting 3.9 to 6.4 dB under. It plays step and turn at most four times a second and tap at most eight, and it varies the pitch and level of each repeat. Victory and defeat are WAV stings. The game must lower or stop the battle music while they play, because they are not mixed against it.
 
-The scene tracks use Vorbis quality 0.6. The endings use quality 0.5 to keep the pair under 3 MiB. Together the two endings take about 2.39 MiB.
+The scene tracks use Vorbis quality 0.6. The endings use quality 0.5 to keep the pair under 3 MiB. Together the two endings take about 2.94 MiB.
 
 ## Verification and gaps
 
 The tests check length, loop length against the score, clipping, true peak, loudness, the loop seam, dynamic range, effect start and end, import settings and instrument ranges. For the endings, they also check the seam at the loop start, the first pass into bar 7, each `loop_offset` against the score, and that each opening ends on the loop's last chord. The Godot script checks that each file imports, that music plays across its loop point with sound, that each ending wraps to its loop start, and that effects stop by themselves.
 
-For a phone check, listen for the harp under the first violin on the road and the rolling cello under the clarinet in the marsh. Check the short bow strokes in the glade and the first few seconds of each town visit. In the endings, compare the entry into bar 7 with the next repeat. `analyse.py` uses the Godot loop offset when available and the score for an ending before import.
+For a phone check, listen for the harp under the flute on the road and the rolling harp under the clarinet in the marsh. Check the short bow strokes in the glade and the first few seconds of each town visit. In the endings, compare the entry into bar 7 with the next repeat. `analyse.py` uses the Godot loop offset when available and the score for an ending before import.

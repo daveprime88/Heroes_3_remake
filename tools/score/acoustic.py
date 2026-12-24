@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+import chamber
+
 if TYPE_CHECKING:
     from engine import Part, Piece
 
 # Fader offsets in dB after the score's own balance. The two later maps
-# have a single harp sweep, so they need much less lift than the road.
+# have a single sweep in the written harp part, so they need less lift.
 TRIMS = {
     "map": dict(harp=12, pizz=2, clarinet=3, oboe=1, bassoon=-2, horns=-9, violins2=-5,
                 violas=-3, cellos=-3, flute=-3),
@@ -58,6 +60,17 @@ RIDES = {
     "flotilla": REPRISE | {"clarinet": [(6, -2), (7, 0)], "harp": [(5, -2), (7, -4), (8, 0)]},
 }
 
+# A piano or harp decays before the repeat, while the next downbeat
+# has several simultaneous attacks. Ease into the join over whole bars.
+LOOP_BALANCE = {
+    "map": [(1, -5), (2, -2), (3, 0), (46, 0), (48, 4)],
+    "map_2": [(1, -2), (3, 0), (43, 0), (44, 1)],
+    "map_3": [(1, -2), (2, 0)],
+    "town_3": [(1, -3), (2, 0), (43, 0), (44, 4)],
+    "title": [(1, -1), (2, 0), (31, 0), (32, 1)],
+    "flotilla": [(21, 0), (22, 1.5)],
+}
+
 BACK_ROW = dict(tremolo=-12, basses=-4, glock=-6, celesta=-5, choir=-11,
                 trumpets=-6, trombones=-8, tuba=-7, piccolo=-8)
 BOWS = {"violins", "violins2", "violas", "cellos", "basses", "low_strings", "waltz", "spiccato"}
@@ -76,8 +89,8 @@ def balance(piece: "Piece") -> "Piece":
         lp = p.lp
         if p.name in BOWS:
             lp = min(lp or 5000, 3150 if p.name in ("violins", "violas") else 4400)
-            # Solo violin and viola sit under an ensemble recording. Put
-            # the soloist in front and keep the section 11 dB behind.
+            # The SFZ gain reference puts the soloist 11 dB above
+            # the string section in the original layered part.
             if p.layers and p.program in (48, 49):
                 gain -= 11
                 layers = [(program, 11, *detune) for program, _, *detune in p.layers]
@@ -87,13 +100,21 @@ def balance(piece: "Piece") -> "Piece":
     return replace(piece, parts=parts, rt60=piece.rt60 * 0.56, wet=0.46)
 
 
+def ride(x: np.ndarray, piece: "Piece", points: list, sr: int) -> None:
+    """Interpolate gain between one-based bar positions on the score's tempo map."""
+    if points:
+        beats = 3 if piece.name.startswith(("map", "town")) else 4
+        frames = [piece.seconds((bar - 1) * beats) * sr for bar, _ in points]
+        x *= np.interp(np.arange(len(x)), frames, [10 ** (db / 20) for _, db in points])[:, None]
+
+
 def phrase(x: np.ndarray, piece: "Piece", part: "Part", sr: int) -> None:
     """Shape a stereo stem in place without moving attacks or the loop point."""
-    ride = RIDES.get(piece.name, {}).get(part.name)
-    if ride:
-        beats = 3 if piece.name.startswith(("map", "town")) else 4
-        frames = [piece.seconds((bar - 1) * beats) * sr for bar, _ in ride]
-        x *= np.interp(np.arange(len(x)), frames, [10 ** (db / 20) for _, db in ride])[:, None]
+    ride(x, piece, RIDES.get(piece.name, {}).get(part.name, []), sr)
+    # The rolling harp figures share the cello's written line. Let the
+    # strings ring between plucks instead of applying a change of bow.
+    if chamber.instrument(piece.name, part.name) == chamber.FOLK:
+        return
     if piece.name not in TRIMS or part.name not in BOWS | WINDS or not part.notes:
         return
     # A chord has one attack. Separate fades per pitch would cut the

@@ -9,6 +9,10 @@ extends PanelContainer
 ## so the page above it never jumps. A tap on a picture emits `unit_tapped`
 ## and a tap on the word "Garrison" emits `label_tapped`. Neither spends gold
 ## or moves troops.
+##
+## On the Troops tab the town screen puts its send controls at the right end
+## of the strip (`set_controls`): Keep in town, the Send button and the
+## Auto-send switch. The pictures then share the rest of the width.
 
 signal unit_tapped(type_key: String, count: int)
 signal label_tapped
@@ -36,6 +40,9 @@ var _label: VBoxContainer
 var _total: Label
 var _tiles: HBoxContainer
 var _empty: Label
+var _row: HBoxContainer
+## The controls at the right end of the strip, or null.
+var controls: Control = null
 var _tap := Tap.new()
 
 func _init() -> void:
@@ -51,6 +58,7 @@ func _init() -> void:
 	var row := UI.hbox(int(TILE_GAP) * 2)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(row)
+	_row = row
 
 	_label = UI.vbox(2)
 	_label.name = "Label"
@@ -121,13 +129,28 @@ func show_troops(troops: Dictionary, badges := {}) -> void:
 		_tiles.add_child(tile)
 	_fit()
 
-## The picture size that fits every kind into the strip's width and height.
+## Puts `c` at the right end of the strip in place of the controls there
+## before, or takes them away when `c` is null. The old controls are freed.
+func set_controls(c: Control) -> void:
+	if controls != null:
+		_row.remove_child(controls)
+		controls.queue_free()
+	controls = c
+	if c != null:
+		c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_row.add_child(c)
+	_fit()
+
+## The picture size that fits every kind into the strip's width and height,
+## beside the controls when the strip has them.
 func tile_size() -> float:
 	var n := counts.size()
 	var inner_h := (size.y if size.y > 0.0 else HEIGHT) - 2.0 * PAD_Y
 	var px := minf(TILE_MAX, inner_h)
 	if n > 0 and size.x > 0.0:
 		var room := size.x - 2.0 * PAD_X - LABEL_W - 2.0 * TILE_GAP
+		if controls != null:
+			room -= controls.get_combined_minimum_size().x + 2.0 * TILE_GAP
 		px = minf(px, floorf((room - (n - 1) * TILE_GAP) / n))
 	return maxf(px, TILE_MIN)
 

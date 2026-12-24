@@ -11,6 +11,10 @@ extends Control
 ## at their average brightness. Otherwise the animated layers redraw at most
 ## FPS times a second, and not at all while the app is in the background or
 ## once `Calm` says that ambient motion has settled.
+##
+## While a full page of the town screen covers the painting (`covered`), the
+## painting does not redraw at all: its motion stops, and a change to the town
+## waits until the painting is in view again.
 
 signal place_tapped(key: String)
 
@@ -82,10 +86,21 @@ var built: Dictionary = {}
 var homes: Array = []
 ## A place to pulse, such as the building the player is reading about.
 var focus_key := ""
+## True while a full page covers the painting. Then nothing redraws.
+var covered := false:
+	set(v):
+		if v == covered:
+			return
+		covered = v
+		set_process(_moving())
+		if not v and _stale:
+			_redraw_all()
 
 var _t := 0.0
 var _acc := 0.0
 var _paused := false
+## A change to the town arrived while the painting was covered.
+var _stale := false
 var _bloom := {}
 var _glints: Array = []
 var _stars: Array = []
@@ -111,7 +126,7 @@ func _ready() -> void:
 	_add_layer(CanvasItemMaterial.BLEND_MODE_ADD, _draw_light)
 	_add_layer(CanvasItemMaterial.BLEND_MODE_MIX, _draw_life)
 	resized.connect(_redraw_all)
-	set_process(animating())
+	set_process(_moving())
 	# A new screen is something new to look at, so its ambient motion starts.
 	Calm.touched()
 
@@ -152,10 +167,27 @@ func configure(state: Dictionary) -> void:
 		for k in built:
 			if not was.has(k):
 				_bloom[k] = _t
-	_redraw_all()
+	if covered:
+		_stale = true
+	else:
+		_redraw_all()
+
+## Pulses a ring round the place `key`, or takes the ring away for "".
+func set_focus(key: String) -> void:
+	if key == focus_key:
+		return
+	focus_key = key
+	if covered:
+		_stale = true
+	else:
+		_redraw_all()
 
 func animating() -> bool:
 	return not _reduced() and not _paused
+
+## True when the painting moves now: it is animating, in view and not covered.
+func _moving() -> bool:
+	return animating() and not covered and is_visible_in_tree()
 
 func _reduced() -> bool:
 	var s := get_node_or_null("/root/Sound")
@@ -168,9 +200,9 @@ func _notification(what: int) -> void:
 			set_process(false)
 		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
 			_paused = false
-			set_process(animating())
+			set_process(_moving())
 		NOTIFICATION_VISIBILITY_CHANGED:
-			set_process(animating() and is_visible_in_tree())
+			set_process(_moving())
 
 func _process(delta: float) -> void:
 	if _reduced():
@@ -191,6 +223,7 @@ func _process(delta: float) -> void:
 		_layers[i].queue_redraw()
 
 func _redraw_all() -> void:
+	_stale = false
 	queue_redraw()
 	for c in _layers:
 		c.queue_redraw()

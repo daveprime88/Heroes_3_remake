@@ -128,7 +128,7 @@ func _run() -> void:
 		game.state["town"]["garrison"] = {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2})
 	ts.show_page("troops")
 	await get_tree().create_timer(1.0).timeout
-	var send := _button_starting("Send troops")
+	var send := _button_starting("Send ")
 	await tap_at(_center(send))
 	await get_tree().create_timer(0.1).timeout
 	print("D note: ", (ts._scroll.find_child("Note", true, false) as Label).text, " lines=", (ts._scroll.find_child("Note", true, false) as Label).get_line_count())

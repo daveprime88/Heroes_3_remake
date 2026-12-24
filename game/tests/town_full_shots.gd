@@ -1,7 +1,9 @@
 extends Node
 ## Renders each tab of the town with an empty garrison, two kinds and four
 ## kinds in the garrison strip, the Buildings tab scrolled and with an armed
-## Build button, and saves screenshots. It needs a window. From a copy of the
+## Build button, the Troops tab before and after a hire and a send, with Keep
+## in town at a quarter, with the hero away and with an army of seven groups,
+## and saves screenshots. It needs a window. From a copy of the
 ## game folder, for example:
 ##   Godot --path . --resolution 1600x720 --audio-driver Dummy \
 ##     --rendering-method gl_compatibility \
@@ -62,17 +64,21 @@ func _setup(garrison: Dictionary) -> void:
 		{"level": 3, "offers": ["spell:haste", "fortune"], "pick": "fortune"}]
 	game.state["hero"]["artifacts"] = ["compass"]
 
-func _open(garrison: Dictionary) -> void:
+func _open(garrison: Dictionary, at_town := true) -> void:
 	if ts:
 		ts.queue_free()
 		await get_tree().process_frame
 	_setup(garrison)
 	ts = TownScreen.new()
-	ts.at_town = true
+	ts.at_town = at_town
 	holder.add_child(ts)
 
+## Waits `wait` seconds and some frames, so the layout is final, and saves
+## the picture.
 func shot(name: String, wait: float = 0.8) -> void:
 	await get_tree().create_timer(wait).timeout
+	for i in range(6):
+		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var img := get_tree().root.get_texture().get_image()
 	var path := "%s/%s_%s.png" % [out, tag, name]
@@ -114,8 +120,38 @@ func _run() -> void:
 			break
 	await shot("buildings_armed", 0.4)
 	ts.show_page("troops")
-	ts._hire_some("hillrunner", 4, true)
+	await shot("troops_before_hire", 0.6)
+	ts._hire_some("quay_guard", 4, true)
 	await shot("troops_after_hire", 0.6)
+	ts._troops_change("keep", "quarter")
+	await shot("troops_keep_quarter", 0.8)
+	ts._troops_at = -100000
+	ts.call_troops()
+	await shot("troops_after_send", 0.8)
+	# The hero away from Saltmere and the signal posts, with four kinds waiting.
+	await _open(GARRISONS["four"], false)
+	ts.show_page("troops")
+	await shot("troops_away", 0.6)
+	ts._scroll.scroll_vertical = 100000
+	await shot("troops_away_end", 0.6)
+	# An army of seven groups, so the Bell Wardens cannot join.
+	await _open(GARRISONS["four"])
+	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
+		{"type": "hillrunner", "count": 3}, {"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4},
+		{"type": "briar_scout", "count": 2}, {"type": "hillrunner", "count": 1}]
+	ts.show_page("troops")
+	await shot("troops_army_full", 0.6)
+	ts._scroll.scroll_vertical = 100000
+	await shot("troops_army_full_end", 0.6)
+	ts._troops_at = -100000
+	ts.call_troops()
+	ts._scroll.scroll_vertical = 100000
+	await shot("troops_army_full_sent", 0.8)
+	# The Anchor Forge card, scrolled into view on the Buildings tab.
+	ts.show_page("buildings")
+	await get_tree().process_frame
+	ts._reveal(ts._cards["forge"])
+	await shot("buildings_forge", 0.6)
 	ts.show_page("hero")
 	ts._scroll.scroll_vertical = 100000
 	await shot("hero_end", 0.6)

@@ -11,7 +11,12 @@ extends Control
 ##
 ## The garrison strip (town_garrison.gd) shows the troops that wait in
 ## Saltmere on every page: under a full page, and beside the steward panel
-## along the bottom of the painting.
+## along the bottom of the painting. On the Troops page it also holds Keep in
+## town, the Send button and the Auto-send switch, so the list above it
+## starts with the recruits.
+##
+## While a full page covers the painting, the painting holds still and draws
+## nothing (`Vista.covered`).
 ##
 ## Each job requires its own switch on the steward page. The troops page
 ## shares the same Auto-send switch. Choosing a plan assigns no jobs.
@@ -377,6 +382,14 @@ func _layout() -> void:
 		# new screen width builds them again.
 		if page in ["buildings", "hero"] and absf(_card_width() - _cards_width) > 0.5:
 			_rebuild_cards.call_deferred()
+		if page == "troops":
+			# Fit the recruits before the first frame draws, so the cards
+			# never show cut off for a frame. Wrapped labels can settle a
+			# frame later, so the fit runs again then.
+			for i in range(3):
+				_sort_now(_panel)
+			_fit_recruits()
+			_fit_recruits_soon()
 	_place_pin()
 	_in_layout = false
 
@@ -416,8 +429,7 @@ func show_page(key: String) -> void:
 	_last_sent = {}
 	_building_groups = {}
 	_refresh()
-	if key != "buildings":
-		_set_focus("")
+	_set_focus(_focus if key == "buildings" else "")
 	if not Sound.reduced_motion and is_inside_tree():
 		_content.modulate.a = 0.0
 		create_tween().tween_property(_content, "modulate:a", 1.0, 0.15)
@@ -433,6 +445,8 @@ func _refresh() -> void:
 	_day.text = "Day %d" % int(st["day"])
 	_show_counters(st)
 	_marked = Forecast.marked_next(st)
+	# A full page covers the painting, so the painting holds still under it.
+	vista.covered = page != "steward"
 	vista.configure(st)
 	_show_garrison()
 	_panel.add_theme_stylebox_override("panel", _page_box(page != "steward"))
@@ -475,11 +489,13 @@ func _refresh() -> void:
 	_queue_layout()
 
 ## Shows the troops that wait in Saltmere in the strip. The kinds just hired
-## on the Troops page carry a green "+N".
+## on the Troops page carry a green "+N". On the Troops page the strip also
+## holds the controls that send them (`_send_controls`).
 func _show_garrison() -> void:
 	if _strip == null or Game.state.is_empty():
 		return
 	_strip.show_troops(_troops_present(Game.state["town"]["garrison"]), _last_hire)
+	_strip.set_controls(_send_controls(Game.state["town"]) if page == "troops" else null)
 
 ## A tap on a picture in the strip opens that group's closer look, with its
 ## count. It spends nothing and moves nobody.
@@ -489,16 +505,14 @@ func _on_strip_unit(t: String, count: int) -> void:
 	open_unit(t, count)
 
 ## A tap on "Garrison" opens the Troops page, where the troops are sent. On
-## the Troops page it brings the send card into view.
+## the Troops page it scrolls the list back to the recruits at its top.
 func _on_strip_label() -> void:
 	if _dialog != null:
 		return
 	if page != "troops":
 		show_page("troops")
 	elif _scroll != null:
-		var card := _scroll.find_child("SendCard", true, false) as Control
-		if card != null:
-			_reveal(card)
+		_scroll.scroll_vertical = 0
 
 func _fill_nav(_town: Dictionary) -> void:
 	for c in _nav.get_children():
@@ -1468,7 +1482,7 @@ func _next_tag(town: Dictionary) -> String:
 
 ## A card: the building's own picture, its name, what it gives as a picture
 ## and a number, one short line, and its state. A tap on the picture or the
-## name opens the closer look. A tap elsewhere rings the building in Saltmere.
+## name opens the closer look. A tap elsewhere frames the card in gold.
 ## After a build the cards keep their places, so the new next building can be
 ## a card in a group. It glows there: `is_next`.
 func _building_card(key: String, town: Dictionary, w: float, is_next: bool) -> PanelContainer:
@@ -1721,7 +1735,7 @@ func _input(event: InputEvent) -> void:
 		_disarm()
 
 ## The card's frame. A tap on the card outside its pictures, names and
-## buttons rings the building in Saltmere and leaves the list where it is.
+## buttons frames the card in gold and leaves the list where it is.
 func _card_panel(key: String, child: Control, w: float, is_next: bool) -> PanelContainer:
 	var card := PanelContainer.new()
 	card.set_meta("building", key)
@@ -1878,7 +1892,7 @@ func _tappable(c: Control, cb: Callable) -> void:
 		if tap.feed(e) and (_dialog == null or _dialog.is_ancestor_of(c)):
 			cb.call())
 
-## Highlights a building in the painting and on its card, and scrolls its
+## Frames a building's card in gold on the Buildings page and scrolls the
 ## card into view.
 func focus_building(key: String) -> void:
 	_set_focus(key)
@@ -1895,12 +1909,13 @@ func _reveal(card: Control) -> void:
 	if is_instance_valid(card) and card.is_inside_tree() and _scroll != null and _scroll.is_ancestor_of(card):
 		_scroll.ensure_control_visible(card)
 
+## Frames the card of building `key` in gold, or no card for "". On the
+## steward page, where the painting is in view, a ring also pulses round the
+## building in the painting, such as behind its closer look. A full page
+## covers the painting, so there the painting gets no ring.
 func _set_focus(key: String) -> void:
 	_focus = key
-	vista.focus_key = key
-	vista.queue_redraw()
-	for c in vista.get_children():
-		c.queue_redraw()
+	vista.set_focus(key if page == "steward" else "")
 	for k in _cards:
 		_cards[k].add_theme_stylebox_override("panel", _card_box(k, k == key, _cards[k].get_meta("next", false)))
 
@@ -1913,7 +1928,8 @@ func _on_place_tapped(key: String) -> void:
 	focus_building(key)
 
 ## The closer look: the big picture, the full explanation, what it needs and
-## the Build button. The building is ringed in Saltmere behind it. Build is
+## the Build button. Over the steward page, the building is ringed in the
+## painting behind it (`_set_focus`). Build is
 ## greyed for a moment after the look opens, so the second tap of a double
 ## tap cannot build. `back` runs when Back or Close leaves the look.
 func open_building(key: String, back := Callable()) -> void:
@@ -2024,8 +2040,8 @@ func request_build(key: String, back := Callable()) -> void:
 			Town.BUILDINGS[key]["name"], cost, gold, int(Game.state["town"]["reserve"]), used, gold - cost],
 		"Build anyway", func(): _build(key), back)
 
-## Builds and rings the new building in the painting. The list stays where
-## it was, and the building's card says Built in its place.
+## Builds and frames the new building's card. The list stays where it was,
+## and the building's card says Built in its place.
 func _build(key: String) -> void:
 	if Town.build(Game.state, key, false):
 		_built_at = Time.get_ticks_msec()
@@ -2033,7 +2049,7 @@ func _build(key: String) -> void:
 		Game.save()
 		Game.changed.emit()
 	_refresh_in_place(func(): return _cards.get(key))
-	# Only the buildings page has a card that explains the ring.
+	# Only the Buildings page has the card to frame.
 	_set_focus(key if page == "buildings" else "")
 
 ## Builds the open page again and keeps the list where it was. When `find`
@@ -2077,50 +2093,91 @@ const TroopsInfo := preload("res://ui/town_troops_info.gd")
 var _troops_at := -BUILD_REPEAT_MS
 ## The card width the troops list was built for.
 var _troops_width := 0.0
-## The size of a troop picture on the send card: a touch target.
-const SEND_TILE := 56.0
-## The width of the send card's column of controls, and the space before it.
-const SEND_CONTROLS := 540.0
-const SEND_GAP := 16
+## The size of a troop picture on the army card: a touch target.
+const ARMY_TILE := 56.0
+## The width of the send controls at the right end of the garrison strip.
+const SEND_CONTROLS := 500.0
 ## The narrowest picture of a dwelling on a locked troop card.
 const NEEDS_PICTURE_MIN := 42.0
+## The lowest picture on a troop card. `_fit_recruits` keeps the pictures at
+## least this high when it makes the first row of cards fit the list.
+const TROOP_PICTURE_MIN := 60.0
 
-## The Troops tab, laid out like the Buildings tab. The action the player most
-## likely wants comes first, as a wide card that glows: sending the troops
-## that wait in Saltmere, or hiring every kind at once. A grid of picture
-## cards follows, one for each kind the town can raise, in the order of the
-## dwellings. The other wide card comes last. The send card holds the two rows
-## of troops: in Saltmere and with the hero.
+## The Troops tab. The recruits come first: one card for each kind the town
+## can raise, in the order of the dwellings, all in one row. When the tab
+## opens, each card of that row shows whole with its Hire button
+## (`_fit_recruits`). The card that hires every kind follows, and then the
+## hero's army. The troops in Saltmere and the controls that send them sit in
+## the garrison strip under the page (`_send_controls`).
 func _fill_troops(v: VBoxContainer, town: Dictionary) -> void:
 	if not resized.is_connected(_troops_resized):
 		resized.connect(_troops_resized)
 	_troops_width = _troop_card_width()
 	var st: Dictionary = Game.state
-	var can_send := at_town or at_post
-	var moved: Dictionary = _send_preview()["moved"]
 	var safe := Forecast.hire_preview(st, true)
 	var all := Forecast.hire_preview(st, false)
-	var can_hire: bool = not all["bought"].is_empty()
-	var send_ready := can_send and not moved.is_empty()
-	# The send card leads when troops can leave, just after a hire, and when
-	# troops wait but there is nothing to hire. With nothing to do on either
-	# card, the recruits lead.
-	var lead := "hire" if can_hire else ""
-	if send_ready or not _last_hire.is_empty() or not _last_sent.is_empty() \
-			or (lead == "" and not _troops_present(town["garrison"]).is_empty()):
-		lead = "send"
-	var send := _troops_send_card(town, moved, can_send, lead == "send" and send_ready)
-	var hire: PanelContainer = _troops_hire_card(safe, all, lead == "hire") if can_hire else null
-	if lead != "":
-		v.add_child(send if lead == "send" else hire)
 	v.add_child(_troops_recruits_head())
 	var kinds := TroopsInfo.kinds()
 	_card_rows(v, kinds, _troop_columns(), func(t: String, w: float, _wide: bool) -> Control:
 		return _troop_card(t, town, w), "Recruits")
-	if lead != "hire" and hire != null:
-		v.add_child(hire)
-	if lead != "send":
-		v.add_child(send)
+	if not all["bought"].is_empty():
+		v.add_child(_troops_hire_card(safe, all, false))
+	v.add_child(_troops_army_card(town))
+
+## Frames left before `_fit_recruits` runs, and the tree whose frames count.
+var _fit_frames := 0
+var _fit_tree: SceneTree
+
+## Fits the first row of troop cards to the list (`_fit_recruits`) two frames
+## from now, once wrapped labels know their height. A signal, not an await,
+## waits for the frames, so a screen freed in the meantime leaves nothing
+## behind.
+func _fit_recruits_soon() -> void:
+	if not is_inside_tree():
+		return
+	_fit_frames = 2
+	_fit_tree = get_tree()
+	if not _fit_tree.process_frame.is_connected(_fit_tick):
+		_fit_tree.process_frame.connect(_fit_tick)
+
+func _fit_tick() -> void:
+	_fit_frames -= 1
+	if _fit_frames > 0 and is_inside_tree():
+		return
+	_fit_tree.process_frame.disconnect(_fit_tick)
+	if is_inside_tree():
+		_fit_recruits()
+
+## Gives the pictures of the troop cards the height that lets the first row
+## of cards fit the list from its top to the bottom of the view, at most the
+## height the card was built with (`natural_h`). Each card then shows whole
+## with its Hire button before any scroll. The same room gives the same
+## height, so it can run after every layout.
+func _fit_recruits() -> void:
+	if page != "troops" or _scroll == null or _scroll.size.y <= 0.0:
+		return
+	var grid := _scroll.find_child("Recruits", true, false) as GridContainer
+	if grid == null or grid.get_child_count() == 0:
+		return
+	var top := grid.global_position.y - _scroll.global_position.y + _scroll.scroll_vertical
+	var room := floorf(_scroll.size.y - top)
+	# The row's height without its pictures: the words, the button, the gaps.
+	var rest := 0.0
+	var pics: Array[Control] = []
+	for i in range(grid.get_child_count()):
+		var card := grid.get_child(i) as Control
+		var pic := card.find_child("Troop_*", true, false) as Control
+		if pic == null:
+			continue
+		pics.append(pic)
+		if i < grid.columns:
+			rest = maxf(rest, card.size.y - pic.size.y)
+	for pic in pics:
+		var natural: float = pic.get_meta("natural_h", pic.custom_minimum_size.y)
+		pic.set_meta("natural_h", natural)
+		var h := clampf(room - rest, TROOP_PICTURE_MIN, natural)
+		if absf(pic.custom_minimum_size.y - h) > 0.5:
+			pic.custom_minimum_size.y = h
 
 ## The kinds with at least one troop. A garrison keeps a kind at zero after
 ## every troop of it left.
@@ -2171,11 +2228,11 @@ func _troops_recruits_head() -> Control:
 ## A card for one kind of troop: the creature in front of its dwelling, its
 ## name, the price and the weekly growth as icons with numbers, one short
 ## line, and its state. A kind that is waiting has a Hire button with the
-## total. A kind the gold cannot buy shows the gold still missing. An empty
+## total. A kind the gold cannot buy shows the gold still missing, and a kind
+## the stock cannot buy shows each material still missing. An empty
 ## dwelling shows when new recruits come. A kind whose dwelling is not built
 ## shows that dwelling's picture and name, and a tap there opens its look.
-## A tap on the picture or the name opens the creature's strengths. A tap
-## elsewhere on the card rings the dwelling in Saltmere.
+## A tap on the picture or the name opens the creature's strengths.
 func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	var st: Dictionary = Game.state
 	var info := Creatures.t(t)
@@ -2219,7 +2276,7 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 				if short.has("gold"):
 					col.add_child(_missing_gold(int(short["gold"])))
 				for m in Materials.materials_of(short):
-					col.add_child(_missing_material(m, int(short[m]), ""))
+					col.add_child(_troops_missing_material(m, int(short[m])))
 	if _last_hire.has(t):
 		var hired := _icon_fact("house", "%d hired, in Saltmere" % int(_last_hire[t]), UI.GREEN)
 		hired.name = "Hired"
@@ -2228,8 +2285,23 @@ func _troop_card(t: String, town: Dictionary, w: float) -> PanelContainer:
 	card.set_meta("troop", t)
 	if dw != "":
 		card.set_meta("building", dw)
-		_tappable(card, _troops_tap(func(): _set_focus(dw)))
 	return card
+
+## A material that a troop card lacks, as one row as tall as a button: its
+## picture and how many more are needed. A tap anywhere on it opens the panel
+## of gold and materials, which names the site that sends it and holds the
+## market. The row stays one line, so the card keeps its Hire button in view.
+func _troops_missing_material(m: String, n: int) -> Control:
+	var row := UI.hbox(8)
+	row.name = "Missing_" + m
+	row.custom_minimum_size.y = UI.TOUCH
+	row.add_child(_material_pic(m, 30))
+	var l := _text(_more_needed(m, n), 16, UI.DIM, 90)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	_tappable(row, _troops_tap(open_stock))
+	return row
 
 ## "Needs the" with the dwelling's small picture and name, as tall as a
 ## button and in the words of the Buildings tab. A tap anywhere on it opens
@@ -2411,10 +2483,9 @@ func _troops_reserve_badge() -> Control:
 	return chip
 
 ## Troops as pictures with counts. `badges` puts a green note such as "+3" on
-## a kind. A kind in `badges` but not in `counts` shows as a new picture.
-## `keeps` puts a house with the number that stays in the town on a kind. A
+## a kind. A kind in `badges` but not in `counts` shows as a new picture. A
 ## tap on a picture opens its strengths.
-func _troops_tiles(counts: Dictionary, px: float, badges := {}, keeps := {}) -> HFlowContainer:
+func _troops_tiles(counts: Dictionary, px: float, badges := {}) -> HFlowContainer:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
@@ -2430,112 +2501,102 @@ func _troops_tiles(counts: Dictionary, px: float, badges := {}, keeps := {}) -> 
 			tile.band_text = "new"
 		if badges.has(t):
 			tile.badge = "+%d" % int(badges[t])
-		tile.keep = int(keeps.get(t, 0))
 		var look_closer := _troops_tap(func(): open_unit(t, n if n > 0 else -1))
 		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	return flow
 
-## The wide card that sends troops to the hero: the troops in Saltmere on
-## the left, where a house and a number mark the troops that would stay, and
-## the hero's army on the right, where a green "+6" marks the troops that
-## would join when a send can happen now. Under them sit the Keep in town share, the Send
-## button with Auto-send, and one short line that says why nobody can leave,
-## who was just hired, or what Auto-send does.
-func _troops_send_card(town: Dictionary, moved: Dictionary, can_send: bool, glow: bool) -> PanelContainer:
-	var col := UI.vbox(10)
-	var rows := UI.hbox(8)
-	var waiting := _troops_present(town["garrison"])
-	var preview := _send_preview()
-	var here := _troops_row(_caption("In Saltmere"), waiting, "Garrison", _last_hire, preview["stays"])
-	# The army as the send would leave it, only where a send can happen. Away
-	# from the town and the posts it is the army as it is, with no "+N".
-	var army: Array = preview["army"] if can_send else Game.state["army"]
-	var before: Array = Game.state["army"]
-	if not _last_sent.is_empty():
-		# Just sent: the army as it is now, with the troops that joined.
-		army = Game.state["army"]
-		before = _last_sent["before"]
-	here.custom_minimum_size.x = _troops_split(waiting.size(), army.size(), here.get_combined_minimum_size().x)
-	rows.add_child(here)
-	var arrow := TownIcon.new("send", 30)
+## The send controls at the right end of the garrison strip on the Troops
+## tab: Keep in town and its three shares after a house on one row, then the
+## Send button and the Auto-send switch after an arrow. The Send button names what it sends, such as "Send 26
+## to Wren", and is the only place that shows a send before it happens. When
+## nobody can leave, it is off and says why in a few words. Just after a send,
+## a green chip in its place says how many joined, and the strip shows who
+## stayed.
+func _send_controls(town: Dictionary) -> Control:
+	var box := UI.vbox(4)
+	box.name = "SendControls"
+	box.custom_minimum_size.x = SEND_CONTROLS
+	box.add_child(_troops_keep_row(town))
+	var act := UI.hbox(8)
+	var arrow := TownIcon.new("send", 26)
 	arrow.name = "Arrow"
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	rows.add_child(arrow)
-	var there := _troops_army_row(before, army)
-	there.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_child(there)
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_child(rows)
-	var note := troops_note(town, moved, can_send)
+	act.add_child(arrow)
+	var send: Control
+	if _last_sent.is_empty():
+		send = _troops_send_button(_send_preview()["moved"])
+	else:
+		send = _joined_chip(_last_sent["moved"])
+	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act.add_child(send)
+	act.add_child(_troops_auto_switch())
+	box.add_child(act)
+	return box
+
+## The words on the Send button: what a send moves now, such as "Send 26 to
+## Wren", or in a few words why nobody can leave.
+func send_text(moved: Dictionary) -> String:
+	var town: Dictionary = Game.state["town"]
+	var hero: String = Game.state["hero"]["name"]
+	if _troops_present(town["garrison"]).is_empty():
+		return "No troops to send"
+	if not (at_town or at_post):
+		return "%s is away" % hero
+	if moved.is_empty():
+		return "Keep in town holds them" if Town.reinforcements(town).is_empty() else "The army is full"
+	return "Send %d to %s" % [_troops_total(moved), hero]
+
+## A green chip in the place of the Send button just after a send: a tick
+## and how many joined, such as "26 joined Wren".
+func _joined_chip(moved: Dictionary) -> Control:
+	var row := UI.hbox(8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var tick := TownIcon.new("done", 24)
+	tick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(tick)
+	var l := UI.label("%d joined %s" % [_troops_total(moved), Game.state["hero"]["name"]], 18, UI.GREEN)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	var chip := PanelContainer.new()
+	chip.name = "Joined"
+	chip.custom_minimum_size.y = UI.TOUCH
+	var box := UI.panel_box(Color(0.08, 0.16, 0.1, 0.95))
+	box.border_color = UI.GREEN
+	box.set_border_width_all(2)
+	box.content_margin_left = 12
+	box.content_margin_right = 12
+	box.content_margin_top = 4
+	box.content_margin_bottom = 4
+	chip.add_theme_stylebox_override("panel", box)
+	chip.add_child(row)
+	return chip
+
+## The hero's army on the Troops tab: her groups as pictures with their counts
+## now. Just after a send, each group that gained carries a green "+N". One
+## short line under the pictures names who joined, why nobody can leave, who
+## was just hired, or else what Auto-send does.
+func _troops_army_card(town: Dictionary) -> PanelContainer:
+	var col := UI.vbox(8)
+	var now: Array = Game.state["army"]
+	col.add_child(_troops_army_row(now if _last_sent.is_empty() else _last_sent["before"], now))
+	var note := troops_note(town, _send_preview()["moved"], at_town or at_post)
 	var tone := UI.DIM if note == auto_send_text(town.get("auto_send", false)) else UI.INK
 	if not _last_sent.is_empty():
 		tone = UI.GREEN
 	var line := _text(note, 16, tone, 100)
 	line.name = "Note"
 	col.add_child(line)
-	# The share, Send and Auto-send keep a steady column on the right.
-	var controls := UI.vbox(10)
-	controls.name = "SendControls"
-	controls.custom_minimum_size.x = SEND_CONTROLS
-	controls.add_child(_troops_keep_row(town))
-	var act := UI.hbox(10)
-	var send := _troops_send_button(moved)
-	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act.add_child(send)
-	act.add_child(_troops_auto_switch())
-	controls.add_child(act)
-	var body := UI.hbox(SEND_GAP)
-	body.add_child(col)
-	body.add_child(controls)
-	var card := _troops_card_panel(body, _list_width(), glow)
-	card.name = "SendCard"
+	var card := _troops_card_panel(col, _list_width(), false)
+	card.name = "ArmyCard"
 	return card
 
-## The width of the Saltmere column on the send card. The troops in Saltmere
-## and the hero's army share the card's width in whole pictures, split so that
-## the taller of the two takes the fewest rows. A short card leaves the recruit
-## pictures in view below it. `least` is the column's own narrowest width.
-func _troops_split(here: int, army: int, least: float) -> float:
-	var cell := SEND_TILE + 8.0
-	var inner := _list_width() - 20.0 - SEND_CONTROLS - SEND_GAP
-	# The arrow between the columns and the two gaps beside it.
-	var room := inner - 30.0 - 16.0
-	var best := least
-	var fewest := 1 << 20
-	for cols in range(1, 8):
-		var w := maxf(least, cols * cell - 8.0)
-		var army_cols := floori((room - w + 8.0) / cell)
-		if army_cols < 1:
-			break
-		var lines := maxi(ceili(maxi(here, 1) / float(cols)), ceili(maxi(army, 1) / float(army_cols)))
-		if lines < fewest:
-			fewest = lines
-			best = w
-	return best
-
-## A caption over troops as pictures with counts, or "Nobody".
-func _troops_row(caption: Control, counts: Dictionary, node_name: String, badges := {}, keeps := {}) -> Control:
-	var box := UI.vbox(4)
-	box.add_child(caption)
-	if counts.is_empty():
-		box.add_child(_text("Nobody", 17, UI.DIM))
-	else:
-		var given := {}
-		for t in badges:
-			if counts.has(t):
-				given[t] = badges[t]
-		var row := _troops_tiles(counts, SEND_TILE, given, keeps)
-		row.name = node_name
-		box.add_child(row)
-	return box
-
-## The hero's army as pictures with counts, in the order of its groups. Each
-## group that gains troops from `before` to `after` carries a green note with
-## the number. Before a send, `before` is the army now and `after` comes from
-## the rules, so a group that the troops would start is a new picture at the
-## end. Just after a send, `before` is the army before it and `after` the
-## army now, as the map's "Joined the army" card shows it.
+## The hero's army as pictures with counts, in the order of its groups, under
+## "With" and her name. Each group that gained troops from `before` to `after`
+## carries a green note with the number. Just after a send, `before` is the
+## army before it and `after` the army now, as the map's "Joined the army"
+## card shows it. Otherwise both are the army now, so no group has a note.
 func _troops_army_row(before: Array, after: Array) -> Control:
 	var box := UI.vbox(4)
 	box.add_child(_caption("With %s" % Game.state["hero"]["name"]))
@@ -2543,18 +2604,14 @@ func _troops_army_row(before: Array, after: Array) -> Control:
 	flow.name = "Army"
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
-	var now: Array = Game.state["army"]
-	for i in range(maxi(now.size(), after.size())):
-		var t: String = (now[i] if i < now.size() else after[i])["type"]
-		var n := int(now[i]["count"]) if i < now.size() else 0
+	for i in range(after.size()):
+		var t: String = after[i]["type"]
+		var n := int(after[i]["count"])
 		var was := int(before[i]["count"]) if i < before.size() else 0
-		var gain := (int(after[i]["count"]) if i < after.size() else was) - was
-		var tile := UnitTile.new(t, n, SEND_TILE)
-		if n == 0:
-			tile.band_text = "new"
-		if gain > 0:
-			tile.badge = "+%d" % gain
-		var look_closer := _troops_tap(func(): open_unit(t, n if n > 0 else -1))
+		var tile := UnitTile.new(t, n, ARMY_TILE)
+		if n - was > 0:
+			tile.badge = "+%d" % (n - was)
+		var look_closer := _troops_tap(func(): open_unit(t, n))
 		tile.tapped.connect(func(_k): look_closer.call())
 		flow.add_child(tile)
 	if flow.get_child_count() == 0:
@@ -2567,8 +2624,10 @@ func _troops_army_row(before: Array, after: Array) -> Control:
 ## "Keep in town" and its three shares, after a house.
 func _troops_keep_row(town: Dictionary) -> Control:
 	var row := UI.hbox(8)
-	row.add_child(TownIcon.new("house", 26))
-	var kl := UI.label("Keep in town", 17, UI.DIM)
+	var house := TownIcon.new("house", 26)
+	house.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(house)
+	var kl := UI.label("Keep in town", 18, UI.DIM)
 	kl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	kl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(kl)
@@ -2608,8 +2667,8 @@ func _troops_change(key: String, value) -> void:
 		if is_instance_valid(sc) and sc == _scroll:
 			sc.scroll_vertical = at
 
-## The one line under the send card. It names why troops cannot leave, or who
-## was just hired, or else what Auto-send does.
+## The one line on the army card. It names who joined just after a send, why
+## troops cannot leave, or who was just hired, or else what Auto-send does.
 func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 	if not _last_sent.is_empty():
 		return joined_text(_last_sent["moved"])
@@ -2627,9 +2686,9 @@ func troops_note(town: Dictionary, moved: Dictionary, can_send: bool) -> String:
 		return "%s wait here for you." % _cap_first(_troop_list(_last_hire))
 	return auto_send_text(town.get("auto_send", false))
 
-## The green line after a send. It names up to two kinds, in the order of the
-## army's pictures above it. More kinds get a head count, so the line stays
-## on one line, and the pictures carry each kind's "+N".
+## The green line on the army card after a send. It names up to two kinds, in
+## the order of the army's pictures above it. More kinds get a head count, so
+## the line stays on one line, and the pictures carry each kind's "+N".
 func joined_text(moved: Dictionary) -> String:
 	if moved.size() > 2:
 		return "Joined the army: %d troops." % _troops_total(moved)
@@ -2642,8 +2701,8 @@ func joined_text(moved: Dictionary) -> String:
 			ordered[t] = moved[t]
 	return "Joined the army: %s." % _troop_list(ordered)
 
-## The two lines under the send card when the hero is away: where she must
-## stand to send the troops, and that they wait. With Auto-send off, the
+## The two lines on the army card when the hero is away: where she must stand
+## to send the troops, and that they wait. With Auto-send off, the
 ## second line says that Auto-send can take them on the way.
 static func away_text(auto_send: bool) -> String:
 	var who: String = Game.state["hero"]["name"]
@@ -2673,11 +2732,13 @@ func _send_preview() -> Dictionary:
 			stays[t] = n
 	return {"moved": moved, "stays": stays, "army": sim["army"]}
 
-## Send troops to the hero. It waits a moment when it appears just after a
-## hire, so the second tap of a double tap cannot send.
+## Sends troops to the hero. Its words come from `send_text`. It waits a
+## moment when it appears just after a hire, so the second tap of a double
+## tap cannot send.
 func _troops_send_button(moved: Dictionary) -> Button:
-	var b := UI.button("Send troops to the hero", _troops_tap(call_troops))
+	var b := UI.button(send_text(moved), _troops_tap(call_troops))
 	b.name = "Send"
+	b.add_theme_font_size_override("font_size", 18)
 	b.disabled = moved.is_empty() or not (at_town or at_post)
 	var left := BUILD_REPEAT_MS - (Time.get_ticks_msec() - _troops_at)
 	if not b.disabled and left > 0 and is_inside_tree():
@@ -2786,9 +2847,9 @@ func _hire(respect_reserve: bool) -> void:
 	_after_hire(got)
 
 ## Saves after a manual hire and keeps the hired troops in the garrison. The
-## send card then comes first, with the hired troops marked in Saltmere, and
-## each hired kind's card says how many were hired. The list stays where it
-## was. After a hire of one kind, that kind's card stays under the finger.
+## garrison strip marks the hired troops with a green "+N", and each hired
+## kind's card says how many were hired. The list stays where it was. After a
+## hire of one kind, that kind's card stays under the finger.
 func _after_hire(got: Dictionary, kind := "") -> void:
 	if not got.is_empty():
 		Sound.sfx("build")
@@ -2808,8 +2869,9 @@ func _troop_card_node(t: String) -> Control:
 			return c
 	return null
 
-## Sends the troops to the hero. The send card stays where it was and shows
-## the army with the troops that joined, and one green line names them.
+## Sends the troops to the hero. A green chip in the strip says how many
+## joined, and the strip shows who stayed. The army card shows the army with
+## the troops that joined, and one green line names them.
 func call_troops() -> void:
 	if not (at_town or at_post):
 		return
@@ -2822,7 +2884,7 @@ func call_troops() -> void:
 	_last_hire = {}
 	Game.save()
 	Game.changed.emit()
-	_refresh_in_place(func(): return _scroll.find_child("SendCard", true, false) if _scroll != null else null)
+	_refresh_in_place()
 
 # --- Quantity picker -----------------------------------------------------
 
@@ -3437,7 +3499,7 @@ func _close_dialog() -> void:
 	if _dialog != null:
 		_dialog.queue_free()
 		_dialog = null
-	# A look opened from another page rings its building only while it is open.
+	# A look opened from another page marks its building only while it is open.
 	if page != "buildings" and _focus != "":
 		_set_focus("")
 

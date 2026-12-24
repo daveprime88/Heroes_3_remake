@@ -754,7 +754,7 @@ func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
 		s["town"]["garrison"] = {"quay_guard": 8}
 		s["town"]["keep"] = "quarter")
 	var before := _town(game.state)
-	var help: Button = _find(bs._result_panel, "Button", "Get help")
+	var help: Button = _find(bs._result_panel, "Button", "Review help · 6 Quay Guards")
 	check(help != null, "the defeat panel offers help")
 	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry stays")
 	check(_find(bs._result_panel, "Button", "Back to the map") != null, "the map stays")
@@ -784,7 +784,7 @@ func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
 	eq(_town(game.state), after, "a second acceptance does nothing")
 	check(bs._help_panel == null, "help is offered once per defeat")
 	check("6 Quay Guards joined your army." in _texts(bs._result_panel), "the panel says who joined")
-	check(_find(bs._result_panel, "Button", "Get help") == null, "the help button is gone")
+	check(bs._result_panel.find_child("Help", true, false) == null, "the help button is gone")
 	var emitted := []
 	bs.done.connect(func(r): emitted.append(r))
 	(_find(bs._result_panel, "Button", "Try again") as Button).pressed.emit()
@@ -825,12 +825,72 @@ func test_defeat_can_hire_help_above_the_reserve_and_saves() -> void:
 	eq(_town(game.state), after, "a second acceptance charges nothing")
 	_close(bs)
 
+## The help button says what the offer brings, from the offer itself: the
+## troops that would join, by name for one kind and as a number of troops for
+## several. The three buttons fit a 1280-wide screen.
+func test_the_help_button_names_what_the_offer_brings() -> void:
+	var cases := [
+		[{"garrison": {"quay_guard": 8}, "keep": "quarter"}, "Review help · 6 Quay Guards"],
+		[{"garrison": {}, "pool": {"quay_guard": 8}}, "Review help · 8 Quay Guards"],
+		[{"garrison": {"quay_guard": 8, "briar_scout": 4}, "keep": "none"}, "Review help · 12 troops"],
+	]
+	for c in cases:
+		var town: Dictionary = c[0]
+		var bs := _lost_screen(func(s):
+			for k in town:
+				s["town"][k] = town[k].duplicate() if town[k] is Dictionary else town[k])
+		var offer := Town.help_offer(game.state)
+		var help: Button = bs._result_panel.find_child("Help", true, false)
+		check(help != null, "%s: a help button" % c[1])
+		if help != null:
+			eq(help.text, c[1], "the help button")
+			var n := 0
+			for t in offer["join"]:
+				n += int(offer["join"][t])
+			check(help.text.contains(str(n)), "%s: the number comes from the offer, %d" % [help.text, n])
+			var panel := help.get_parent().get_parent().get_parent() as Control
+			panel.reset_size()
+			check(panel.get_combined_minimum_size().x <= 1280.0 - 40.0, "%s: the panel fits 1280 px: %.0f" % [help.text, panel.get_combined_minimum_size().x])
+			check(help.custom_minimum_size.y >= 56.0, "the help button is a full touch target")
+		_close(bs)
+
+## Android Back on a defeat takes no decision: it lights Try again and Back to
+## the map for a moment and leaves the panel, the game and the help as they
+## were. After a win Back lights nothing.
+func test_back_on_a_defeat_lights_both_ways_on() -> void:
+	var bs := _lost_screen(func(s): s["town"]["garrison"] = {"quay_guard": 8})
+	var before := _town(game.state)
+	var emitted := []
+	bs.done.connect(func(r): emitted.append(r))
+	var retry: Button = _find(bs._result_panel, "Button", "Try again")
+	var leave: Button = _find(bs._result_panel, "Button", "Back to the map")
+	var help: Button = bs._result_panel.find_child("Help", true, false)
+	eq(retry.modulate, Color.WHITE, "Try again is plain before Back")
+	check(bs.handle_back(), "Back on the defeat panel is handled")
+	check(retry.modulate.r > 1.2 and retry.modulate.g > 1.2, "Back lights Try again: %s" % retry.modulate)
+	check(leave.modulate.r > 1.2 and leave.modulate.g > 1.2, "Back lights Back to the map: %s" % leave.modulate)
+	check(help != null and help.modulate == Color.WHITE, "Back leaves the help button plain")
+	eq(emitted, [], "Back takes no decision")
+	check(bs._result_panel != null and bs._help_panel == null, "the defeat panel stays and the help stays closed")
+	check(not retry.disabled and not leave.disabled, "both ways on still take a tap")
+	eq(_town(game.state), before, "Back changes nothing in the game")
+	_close(bs)
+	# After a win there is one way on, and Back lights nothing.
+	bs = _lost_screen(func(_s): pass)
+	bs.battle.outcome = "win"
+	bs._res = {"outcome": "win", "lost": {}, "killed": {}, "xp": 0, "story": ""}
+	bs._build_result()
+	var go: Button = _find(bs._result_panel, "Button", "Continue")
+	bs.handle_back()
+	eq(go.modulate, Color.WHITE, "after a win Back lights nothing")
+	_close(bs)
+
 ## Without ready troops or spare gold the panel keeps its plain choices.
 func test_defeat_without_possible_help_has_no_help_button() -> void:
 	var bs := _lost_screen(func(s):
 		s["gold"] = 520
 		s["town"]["garrison"] = {})
-	check(_find(bs._result_panel, "Button", "Get help") == null, "no help button")
+	check(bs._result_panel.find_child("Help", true, false) == null, "no help button")
 	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry")
 	check(_find(bs._result_panel, "Button", "Back to the map") != null, "back to the map")
 	_close(bs)

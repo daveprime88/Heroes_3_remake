@@ -1399,13 +1399,15 @@ func _tap_spell(st: Dictionary) -> void:
 
 ## Android Back. Closes the spellbook or the log, or cancels a chosen target, a
 ## spell forecast or an armed Quick combat. After the battle it declines a help
-## offer and otherwise leaves the result open. It never gives an order. Returns
-## false when there is nothing to close.
+## offer and otherwise leaves the result open. On a defeat it lights Retry and
+## Back to the map. It never gives an order. Returns false when there is
+## nothing to close.
 func handle_back() -> bool:
 	if _help_panel:
 		_close_help()
 		return true
 	if _result_panel:
+		_light_result_choices()
 		return true
 	if _spell_popup:
 		_close_spells()
@@ -2222,18 +2224,58 @@ func _build_result() -> void:
 		if not _helped.is_empty():
 			col.add_child(UI.label(_losses_text(_helped) + " joined your army.", 19, UI.GREEN, true))
 	var row := UI.hbox(12)
+	_lit_buttons = []
 	if not win:
-		row.add_child(UI.button("Try again", func(): done.emit({"retry": object_id}), 200))
-		if _helped.is_empty() and not Town.help_offer(Game.state).is_empty():
-			row.add_child(UI.button("Get help", _open_help, 180))
+		var retry := UI.button("Try again", func(): done.emit({"retry": object_id}), 200)
+		retry.name = "Retry"
+		row.add_child(retry)
+		_lit_buttons.append(retry)
+		var offer := Town.help_offer(Game.state) if _helped.is_empty() else {}
+		if not offer.is_empty():
+			var help := UI.button(_help_button_text(offer), _open_help, 180)
+			help.name = "Help"
+			row.add_child(help)
 	# Lambdas capture a local by value when they are made, so the callback
 	# reads the button through this dictionary, which is filled in afterwards.
 	var h := {}
 	h["leave"] = UI.button("Continue" if win else "Back to the map", func(): _leave(h["leave"], res), 220)
+	h["leave"].name = "Leave"
 	row.add_child(h["leave"])
+	if not win:
+		_lit_buttons.append(h["leave"])
 	col.add_child(row)
 	_result_panel = UI.overlay(UI.panel(col), 0.55)
 	add_child(_result_panel)
+
+## The help button names what the offer brings, such as "Review help · 8 Quay
+## Guards", or the number of troops when several kinds would join.
+func _help_button_text(offer: Dictionary) -> String:
+	var join: Dictionary = offer["join"]
+	if join.size() == 1:
+		var t: String = join.keys()[0]
+		return "Review help · " + Creatures.group_text(t, int(join[t]))
+	var n := 0
+	for t in join:
+		n += int(join[t])
+	return "Review help · %d troops" % n
+
+## The colour that Retry and Back to the map light up in after Android Back on
+## a defeat, and how long they take to fade back.
+const LIT := Color(1.6, 1.4, 0.8)
+const LIT_TIME := 0.9
+## Retry and Back to the map on a defeat. Empty after a win.
+var _lit_buttons: Array = []
+
+## Android Back on a defeat takes no decision. It lights Retry and Back to the
+## map for a moment, so the player sees the two ways on.
+func _light_result_choices() -> void:
+	if _lit_buttons.is_empty():
+		return
+	var tw := create_tween().set_parallel(true)
+	for b: Button in _lit_buttons:
+		if is_instance_valid(b) and not b.disabled:
+			b.modulate = LIT
+			tw.tween_property(b, "modulate", Color.WHITE, LIT_TIME).set_delay(0.3)
 
 ## The advice after a lost battle with a stack to protect, beside its picture.
 ## Renewing the shield is advice only when the hero knows Lantern Ward and the

@@ -144,9 +144,11 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	# A lost GL context on resume would empty the baked ground. Baking again
 	# costs one frame, so it is cheaper than detecting the loss.
-	if what == NOTIFICATION_APPLICATION_RESUMED and _bake_vp:
+	if what == NOTIFICATION_APPLICATION_RESUMED and is_instance_valid(_bake_vp):
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_mask_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	elif what == NOTIFICATION_PREDELETE:
+		_park_bakes()
 	elif what == NOTIFICATION_VISIBILITY_CHANGED:
 		# Hidden, the map drew nothing, so it draws everything once it shows.
 		_dirty = true
@@ -461,8 +463,21 @@ func _build_layers() -> void:
 	var rect := MapPaint.bake_rect()
 	var textures := MapPaint.tile_textures()
 
-	_bake_vp = _make_bake(rect, _bake_scale, MapPaint.terrain_material(0, textures), false)
-	_mask_vp = _make_bake(rect, 0.25, MapPaint.terrain_material(1, textures), true)
+	# The bake outlives this screen, so the map that returns after a battle
+	# or the town shows at once and does not bake again.
+	if _bakes.get("scale", -1.0) == _bake_scale and is_instance_valid(_bakes.get("ground")) \
+			and is_instance_valid(_bakes.get("mask")):
+		_bake_vp = _bakes["ground"]
+		_mask_vp = _bakes["mask"]
+	else:
+		for k in ["ground", "mask"]:
+			if is_instance_valid(_bakes.get(k)):
+				(_bakes[k] as Node).queue_free()
+		_bake_vp = _make_bake(rect, _bake_scale, MapPaint.terrain_material(0, textures), false)
+		_mask_vp = _make_bake(rect, 0.25, MapPaint.terrain_material(1, textures), true)
+		add_child(_bake_vp)
+		add_child(_mask_vp)
+		_bakes = {"scale": _bake_scale, "ground": _bake_vp, "mask": _mask_vp}
 
 	_ground_mat = ShaderMaterial.new()
 	_ground_mat.shader = GROUND
@@ -507,9 +522,26 @@ func _build_layers() -> void:
 	_fog_mat.set_shader_parameter("anim_time", _anim)
 	_sync_layers()
 
+## The baked ground and water mask that map screens share: {"scale", "ground",
+## "mask"}. Between map screens the two SubViewports wait under the scene
+## root.
+static var _bakes := {}
+
+## Before this screen is freed, it moves the shared bake under the scene root,
+## so the next map screen can use it. While the game quits, the bake goes
+## with this screen.
+func _park_bakes() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null or not tree.root.is_inside_tree():
+		return
+	for vp in [_bake_vp, _mask_vp]:
+		if vp != null and vp.get_parent() == self:
+			remove_child(vp)
+			tree.root.add_child.call_deferred(vp)
+
 ## A SubViewport that renders the static map once. `silhouette` draws the
 ## sprites in black over the water mask, so water light never shows on them.
-func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhouette: bool) -> SubViewport:
+static func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhouette: bool) -> SubViewport:
 	var vp := SubViewport.new()
 	vp.size = Vector2i((rect.size * scale_v).ceil())
 	vp.disable_3d = true
@@ -527,7 +559,6 @@ func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhouette: bo
 	decor.draw.connect(func(): MapPaint.draw_decor(decor, silhouette))
 	root.add_child(decor)
 	vp.add_child(root)
-	add_child(vp)
 	return vp
 
 func _sync_layers() -> void:

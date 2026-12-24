@@ -2961,3 +2961,15 @@ func test_the_map_hides_under_the_town_screen() -> void:
 	town.queue_free()
 	await _frames(2)
 	check(adv.map.visible, "the map shows again after the town")
+
+## A map screen that replaces another uses the ground that the first one
+## baked, so the map after a battle shows without baking again. Between map
+## screens the bake waits under the scene root.
+func test_a_new_map_uses_the_ground_baked_before() -> void:
+	await _make("guardian", World.START)
+	var ground: SubViewport = adv.map._bake_vp
+	var mask: SubViewport = adv.map._mask_vp
+	await _make("spellcaster", World.START)
+	check(adv.map._bake_vp == ground and adv.map._mask_vp == mask, "the next map uses the same bake")
+	await _frames(2)
+	check(is_instance_valid(ground) and ground.get_parent() == tree.root, "the bake waits under the scene root")

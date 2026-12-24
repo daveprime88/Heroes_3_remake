@@ -54,6 +54,25 @@ Middle row left to right (1) an arch-shaped timber mine entrance in a string of 
 Bottom row left to right (1) a tall ornate bronze lantern suspended from an arched wrought iron post, gold glass, (2) a small fishing boat with tan sail and blue and brown hull, no water, (3) adult female guardian knight in gleaming teal cloak and steel breastplate with long copper-red hair flowing behind her riding an ivory horse in side profile, heading to the RIGHT, with tiny teal banner, both horse and rider fully visible, (4) adult woman sorceress in a deep indigo hooded cloak dotted with golden stars riding a chestnut horse in side profile toward the RIGHT, holding a blue luminous staff. Full riders in their own cells. Keep exactly these 12 separate icons.
 ```
 
+## [resources.png](../game/assets/art/resources.png)
+
+The built-in image generator painted all eight sprites in one pass. I cleared pixels with alpha below 12 out of 255 and centred each sprite in a 544 × 544 pixel cell without scaling it.
+
+```text
+Paint an original fantasy strategy game sprite atlas for The Three Lanterns. Wide 2:1 transparent PNG, exactly FOUR equal columns by TWO equal rows of square cells. Each of eight objects is a separate cutout centered in its cell with 12% clear padding on every side. No lines, frames, labels, text, people, backdrop, cast shadows or haze. High three-quarter view, warm upper left light, richly textured hand-painted gouache miniatures, fine broken brush marks, dark crisp contours, deep cool shadows and saturated jewel accents. Strong compact silhouettes, charming weathered materials.
+Upper row, left to right, each with a small irregular base of grass and rocks:
+1. Low timber sawmill shed with a huge wooden waterwheel facing us, saw frame and stacked logs.
+2. Quarry with a stepped pale limestone rock face and tall wooden lifting crane hoisting a square block.
+3. Brick bell foundry with a verdigris green copper roof, bright orange furnace arch, chimney and a suspended bell mould in side frame.
+4. Lamplighter's open wooden field desk on folding legs with a lit brass lantern and open ledger.
+Lower row, left to right, large simple inventory icons readable at 26 pixels. Absolutely no bases:
+1. Exactly three tied logs in a triangular bundle with thick rope and three pale round cut ends facing us.
+2. Exactly three blue-grey dressed stone blocks, two below and one above, chipped bevels.
+3. Two chunky reddish bronze ingots stacked at a slight angle, with a small dark bell impression stamped into the top face. Rich copper-red metal, no yellow gold or coins.
+4. A folded cream parchment log page with a large vivid cobalt blue wax seal.
+Keep all eight sprites entirely separate and fully visible on true transparent alpha.
+```
+
 ## [battlefields.png](../game/assets/art/battlefields.png)
 
 ```text

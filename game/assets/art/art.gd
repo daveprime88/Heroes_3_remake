@@ -5,6 +5,7 @@ const TROOPS := preload("res://assets/art/troops.png")
 const PORTRAITS := preload("res://assets/art/portraits.png")
 const LANDMARKS := preload("res://assets/art/landmarks.png")
 const JOURNEY := preload("res://assets/art/journey.png")
+const RESOURCES := preload("res://assets/art/resources.png")
 const FIELDS := preload("res://assets/art/battlefields.png")
 
 # Source pixels measured from the top left. The wings and spears extend past
@@ -48,6 +49,16 @@ const ITEMS := {
 	"boat": Rect2(365, 707, 328, 343),
 	"guardian": Rect2(703, 694, 366, 377),
 	"spellcaster": Rect2(1082, 694, 348, 378),
+}
+const FINDS := {
+	"sawmill": Rect2(60, 72, 424, 399),
+	"quarry": Rect2(606, 72, 419, 400),
+	"foundry": Rect2(1148, 67, 423, 409),
+	"log_desk": Rect2(1708, 78, 392, 387),
+	"timber": Rect2(71, 635, 401, 361),
+	"stone": Rect2(609, 642, 413, 347),
+	"bronze": Rect2(1154, 632, 412, 367),
+	"log_page": Rect2(1703, 646, 401, 340),
 }
 ## One picture for each town building, all 3:2. `sheet` names a painting in
 ## this folder. Two crops of one painting share at most a tenth of either.
@@ -95,6 +106,11 @@ static func scenery(key: String) -> Texture2D:
 	if ITEMS.has(key):
 		return _region("map/" + key, JOURNEY, ITEMS[key])
 	return null
+
+static func find(key: String) -> Texture2D:
+	if not FINDS.has(key):
+		return null
+	return _region("find/" + key, RESOURCES, FINDS[key])
 
 static func battlefield(terrain: String) -> Texture2D:
 	# Omit the two transition pixels along each painted horizon.

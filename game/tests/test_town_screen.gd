@@ -1090,7 +1090,7 @@ func test_hero_choice_cards_show_what_each_choice_gives() -> void:
 	sim["hero"]["picks"][2]["pick"] = ""
 	var fig: Control = ts._scroll.find_child("Pick_2", true, false).find_child("Figure", true, false)
 	eq(fig.find_child("Value", true, false).text, "%d → %d" % [int(Progression.stats(sim)["max_mana"]), int(game.stats()["max_mana"])], "the Knowledge figure")
-	check(_all_text(fig).contains("Mana"), "the figure counts mana")
+	eq(_all_text(fig).replace(fig.find_child("Value", true, false).text, "").strip_edges(), "Maximum mana", "the figure says Maximum mana, as the level-up card does")
 	# Starfall at level 5: its damage at Thea's Power, as the level-up card shows.
 	var star: Control = ts._scroll.find_child("Pick_3", true, false).find_child("Figure", true, false)
 	eq(star.find_child("Value", true, false).text, str(Creatures.spell_amount("starfall", int(game.stats()["power"]))), "the Starfall figure")

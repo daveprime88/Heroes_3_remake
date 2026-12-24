@@ -4208,6 +4208,39 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	check(ts.find_child("Skips", true, false) == null, "no building is skipped when none is built")
 	_close()
 
+## Thea plays with Auto-build on and the reserve at 0 and only ends days.
+## On the first morning that the report says Hester waits for a material,
+## the Steward card names the same building and the same material.
+func test_the_steward_card_names_what_the_report_waits_for() -> void:
+	game.new_game("spellcaster", 5)
+	game.state["pending_story"] = ""
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["reserve"] = 0
+	var wait := {}
+	for i in range(20):
+		for line in game.end_day():
+			if wait.is_empty():
+				wait = Town.parse_waits_news(String(line))
+		if not wait.is_empty():
+			break
+	check(not wait.is_empty(), "Hester waits for a material within 20 days")
+	if wait.is_empty():
+		return
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	var card: Control = ts.find_child("NextBuilding", true, false)
+	check(card != null, "the Steward page shows a building card")
+	if card != null:
+		eq(card.get_meta("building"), wait["key"], "day %d: the card names the building of the report" % int(game.state["day"]))
+		var pic: Control = card.find_child("Picture_" + String(wait["key"]), true, false)
+		eq(pic.tag if pic != null else "", "Needs materials", "the card says that it needs materials")
+		var m: String = wait["missing"].keys()[0]
+		var text := _all_text(card)
+		check(text.contains(Materials.more_needed_text(m, int(wait["missing"][m]))), "the card names the material of the report: " + text)
+		check(not text.contains("gold needed"), "the card gives no other reason: " + text)
+	_close()
+
 ## Before the Hill Stables stand, the Defence plan keeps no bell bronze, and
 ## Hester may build the Anchor Forge with it. The help says when the keep
 ## starts, so it never promises bronze that she then spends.

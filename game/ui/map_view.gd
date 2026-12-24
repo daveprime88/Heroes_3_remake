@@ -71,11 +71,16 @@ var walking := false
 var taps_ignored_until := 0
 ## After a dialogue, taps within TAP_GUARD_RADIUS of a spot where the player
 ## tapped it do nothing, so a late tap meant for the story never plans or
-## starts a walk. The first press anywhere else on the screen ends the guard,
-## and a tap on the map there works as usual. The spots are in this
-## control's coordinates.
+## starts a walk. The guard ends TAP_GUARD_MS after the last tap on a guarded
+## spot, at the first press anywhere else on the screen, when a drag of the
+## map starts and when a walk starts. A tap on the map then works as usual.
+## The spots are in this control's coordinates.
 var guarded_spots: Array = []
 const TAP_GUARD_RADIUS := 56.0
+const TAP_GUARD_MS := 3000
+## The time, in milliseconds since start, when the guard ends. A press on a
+## guarded spot moves it on, and `_guards()` reads it only on a tap.
+var _guard_until := 0
 var _press_pos := Vector2.ZERO
 var _press_cam := Vector2.ZERO
 var _pressed := false
@@ -245,9 +250,13 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey:
 		Calm.touched()
 	# A press anywhere else on the screen, also on the sidebar, ends the guard.
+	# A press on a guarded spot keeps it for TAP_GUARD_MS more.
 	if not guarded_spots.is_empty() and event is InputEventMouseButton and event.pressed \
-			and event.button_index == MOUSE_BUTTON_LEFT and not _guards(get_global_transform().affine_inverse() * event.position):
-		guarded_spots = []
+			and event.button_index == MOUSE_BUTTON_LEFT:
+		if _guards(get_global_transform().affine_inverse() * event.position):
+			_guard_until = Time.get_ticks_msec() + TAP_GUARD_MS
+		else:
+			guarded_spots = []
 
 ## True once the view has moved far enough from `drawn_cam` that the edge of
 ## a layer drawn there with `margin` could come into view.
@@ -411,20 +420,28 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _pressed:
 		if not _dragging and event.position.distance_to(_press_pos) > DRAG_START:
 			_dragging = true
+			guarded_spots = []
 		if _dragging:
 			cam = _clamp_cam(_press_cam - (event.position - _press_pos))
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		cam = _clamp_cam(cam + Vector2(0, -60 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 60))
 
-## Guards the canvas points `spots` until the next tap elsewhere.
+## Guards the canvas points `spots` for TAP_GUARD_MS, or until the next tap
+## elsewhere.
 func guard_taps_at(spots: Array) -> void:
 	var to_local := get_global_transform().affine_inverse()
 	guarded_spots = spots.map(func(q): return to_local * (q as Vector2))
+	_guard_until = Time.get_ticks_msec() + TAP_GUARD_MS
 
 ## True if a tap at `pos`, in this control's coordinates, falls on a guarded
-## spot.
+## spot while the guard lasts. A guard that has run out ends here.
 func _guards(pos: Vector2) -> bool:
+	if guarded_spots.is_empty():
+		return false
+	if Time.get_ticks_msec() >= _guard_until:
+		guarded_spots = []
+		return false
 	for q in guarded_spots:
 		if (q as Vector2).distance_to(pos) <= TAP_GUARD_RADIUS:
 			return true

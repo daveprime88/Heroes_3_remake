@@ -270,4 +270,4 @@ An Opus agent played for about 21 minutes on the same Pixel 6a emulator. In the 
 
 **Verdict of the retest.** "Yes, I would give this package to a beginner tomorrow, because each fix that the emulator can show works, nothing crashed or lost progress, and the black screen after a return lasts about 2 seconds and then the game shows correctly."
 
-No real phone has run version 0.6.0.
+**David's phone, 24 December.** After he received the 0.6.0 install files, David wrote: "It's been running on my phone for about 15-20 minutes with no problems." He is happy with the music. He did not name the version or the phone, and he did not say whether the phone got warm, whether the scroll was smooth, or whether a black screen showed after Home. Those three checks stay open.

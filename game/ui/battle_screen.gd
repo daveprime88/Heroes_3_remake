@@ -1860,7 +1860,8 @@ func _draw_count(s: Dictionary, d: Dictionary, c: Vector2) -> void:
 	var k: float = 1.0 + 0.3 * d["bump"]
 	var w := maxf(30.0, tw + 14.0) * k
 	var h := 24.0 * k
-	var centre := c + Vector2(R * 0.4 * _rest_face(s), R * 0.5)
+	var side := _plate_side(s)
+	var centre := c + Vector2(R * 0.4 * side, R * 0.5)
 	var rect := Rect2(centre - Vector2(w / 2.0, h / 2.0), Vector2(w, h))
 	var bcol := Color(0.13, 0.27, 0.52, 0.96 * a) if s["side"] == "player" else Color(0.52, 0.14, 0.13, 0.96 * a)
 	draw_rect(Rect2(rect.position + Vector2(1, 2), rect.size), Color(0, 0, 0, 0.45 * a))
@@ -1874,8 +1875,34 @@ func _draw_count(s: Dictionary, d: Dictionary, c: Vector2) -> void:
 	if _protected(s):
 		# The same gold shield as the top bar, with the rounds of ward left on it.
 		var ward: int = d["ward"]
-		var at := Vector2(rect.position.x - 14.0, centre.y) if _rest_face(s) > 0 else Vector2(rect.end.x + 14.0, centre.y)
+		var at := Vector2(rect.position.x - 14.0, centre.y) if side > 0 else Vector2(rect.end.x + 14.0, centre.y)
 		FX.shield(self, at, 30.0, ward > 0, a, font, str(ward) if ward > 0 else "")
+
+## The side of its hex where a stack's count plate goes: 1 for the right,
+## -1 for the left. It goes at the stack's front corner, unless a stack
+## stands beside it on that side in the same row and the other side is free.
+## Two stacks that stand face to face then keep their plates apart.
+func _plate_side(s: Dictionary) -> float:
+	var front := _rest_face(s)
+	var c: Vector2 = disp[s["id"]]["pos"]
+	if _stack_beside(s, c, front) and not _stack_beside(s, c, -front):
+		return -front
+	return front
+
+## True if a shown stack other than `s` stands next to `c` in the same row,
+## on `side`: 1 for the right, -1 for the left.
+func _stack_beside(s: Dictionary, c: Vector2, side: float) -> bool:
+	var step := R * sqrt(3.0)
+	for o in battle.stacks:
+		if o["id"] == s["id"]:
+			continue
+		var d: Dictionary = disp[o["id"]]
+		if d["alpha"] <= 0.01 or d["count"] <= 0:
+			continue
+		var dx: float = (d["pos"].x - c.x) * side
+		if absf(d["pos"].y - c.y) < R * 0.5 and dx > 0.0 and dx < step * 1.3:
+			return true
+	return false
 
 ## Expected results on the field, stacked over the target so the kills and the
 ## counter-strike read together. Near the top bar they move under its feet.
@@ -1925,7 +1952,7 @@ func _pill_layout(font: Font, id: int, lines: Array, clamp_top := false) -> Arra
 		_pills_at(font, feet.x - half, side, 32.0, lines, -1.0), _pills_at(font, feet.x + half, side, 32.0, lines, 1.0),
 		_pills_at(font, feet.x, head + maxf(0.0, 84.0 - top), -32.0, lines)]
 	var figures := _figure_rects(id)
-	figures.append(_plate_rect(disp[id]["pos"], _rest_face(t)))
+	figures.append(_plate_rect(disp[id]["pos"], _plate_side(t)))
 	var best: Array = []
 	var best_cover := INF
 	for place in places:
@@ -1962,7 +1989,7 @@ func _figure_rects(id: int) -> Array:
 	var out := []
 	for s in battle.stacks:
 		if s["id"] != id and battle.alive(s):
-			out.append(_figure_rect(s["type"], disp[s["id"]]["pos"], _rest_face(s)))
+			out.append(_figure_rect(s["type"], disp[s["id"]]["pos"], _plate_side(s)))
 	var act := battle.active()
 	var ghost := _ghost_cell(act) if not act.is_empty() else Vector2i(-1, -1)
 	if ghost.x >= 0:

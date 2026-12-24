@@ -1895,7 +1895,8 @@ func test_begin_says_setting_out_while_the_map_is_built() -> void:
 
 
 ## Taps that go on after the last page of a scene do not plan or start a
-## walk. A tap on the map a moment later plans the walk as usual.
+## walk. A tap elsewhere plans its walk at once and ends the guard, so the
+## next tap on the old spot plans the walk as usual.
 func test_taps_after_a_scene_do_not_walk() -> void:
 	_new_save("guardian", 41)
 	game.state["hero"]["mp"] = 60
@@ -1928,10 +1929,20 @@ func test_taps_after_a_scene_do_not_walk() -> void:
 	check(adv.map.preview.is_empty(), "the taps after the scene plan no walk")
 	eq(game.hero_pos(), hero, "the hero stays put")
 	check(adv.journey.is_empty(), "no journey is set")
-	await _wait(0.5)
+	var other := Vector2(-1, -1)
+	for step in [Vector2i(-3, 0), Vector2i(0, -3), Vector2i(3, 0), Vector2i(0, 3), Vector2i(-3, -3)]:
+		var cell: Vector2i = hero + step
+		var at: Vector2 = adv.map.get_global_transform_with_canvas() * (adv.map._center(cell) - adv.map.cam)
+		if other.x < 0 and cell != goal and at.distance_to(spot) > 2.0 * adv.map.TAP_GUARD_RADIUS \
+				and not game.find_path(hero, cell, true)["path"].is_empty() and game.object_at(cell).is_empty():
+			other = at
+	check(other.x >= 0, "another free cell near the hero")
+	_tap(other)
+	await _frames()
+	check(not adv.map.preview.is_empty() and adv.map.preview_goal != goal, "a tap elsewhere plans its walk at once")
 	_tap(spot)
 	await _frames()
-	check(not adv.map.preview.is_empty(), "a tap a moment later plans the walk")
+	check(adv.map.preview_goal == goal and not adv.map.preview.is_empty(), "then a tap on the old spot plans the walk")
 	eq(game.hero_pos(), hero, "one tap only plans it")
 	_kill()
 
@@ -2065,7 +2076,7 @@ func test_a_late_tap_after_a_scene_picks_no_level_up() -> void:
 ## The playtest tapped five times, 2.5 s apart, on a three-page scene. The
 ## last two taps fell on the map where the story box had been: the first
 ## planned a walk and the second started it. Those taps now leave the hero
-## in place. The sidebar takes a tap at once.
+## in place and plan nothing. The sidebar takes a tap at once.
 func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
 	_new_save("guardian", 41)
 	game.state["hero"]["mp"] = 60
@@ -2104,15 +2115,9 @@ func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
 		await _wait(0.3)
 		_tap(spot)
 		await _frames()
-	# Whatever holds the taps stays inside the map, clear of every sidebar button.
-	var held: Array = adv.map.get_children().filter(func(c): return c is Control and String(c.name).begins_with("HeldTaps"))
-	check(not held.is_empty(), "the map holds taps under the box")
-	for c in held:
-		var r: Rect2 = (c as Control).get_global_rect()
-		check(adv.map.get_global_rect().encloses(r), "the held part %s is inside the map" % r)
-		for b in adv.find_children("*", "Button", true, false):
-			if (b as Control).is_visible_in_tree():
-				check(not r.intersects((b as Control).get_global_rect()), "the held part is clear of %s" % b.text)
+	# The map guards the spot of the last taps. Nothing covers the sidebar.
+	check(not adv.map.guarded_spots.is_empty(), "the map guards the spot of the last taps")
+	check(adv.map.get_children().filter(func(c): return c is Control).is_empty(), "nothing covers the map or the sidebar")
 	for i in 2:
 		await _wait(2.5)
 		_tap(spot)
@@ -2121,8 +2126,129 @@ func test_taps_at_the_playtest_pace_after_a_scene_do_not_walk() -> void:
 	eq(game.hero_pos(), hero, "two late taps leave the hero in place")
 	check(adv.journey.is_empty(), "two late taps set no journey")
 	check(not adv.map.walking, "the hero does not walk")
-	check(not adv.map.preview.is_empty(), "the last tap shows the way, as a first tap does")
+	check(adv.map.preview.is_empty(), "the late taps on the guarded spot plan no way")
 	_kill()
+
+## The map ignores taps on the spots where the player tapped a scene, but
+## nowhere else. After Mote's last page, two quick taps on a gold pile walk
+## there at once: the first shows the way and the second sets off.
+func test_two_quick_taps_on_gold_after_the_last_page_walk_there() -> void:
+	for width in [1600, 1560, 1280]:
+		_new_save("spellcaster", 42)
+		game.state["done"]["glade_wisps"] = true
+		game.state["hero"]["pos"] = [9, 2]
+		game._reveal_around(Vector2i(9, 2))
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		main.show_adventure()
+		await _frames(3)
+		var adv: Control = main.adventure
+		var gold := World.object_by_id("gold_north")
+		var before := int(game.state["gold"])
+		main.story("moth")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null, "width=%d: Mote speaks" % width)
+		if d == null:
+			return
+		var box: Rect2 = d._box.get_global_rect()
+		var spot: Vector2 = d._hint.get_global_rect().get_center()
+		while _dialogue() != null:
+			await _wait(0.3)
+			_tap(spot)
+			await _frames()
+		var mv: Control = adv.map
+		var at: Vector2 = mv.get_global_transform() * (mv.cell_center(gold["pos"]) - mv.cam)
+		check(not box.has_point(at) and at.distance_to(spot) > 120.0, "width=%d: the gold at %s is clear of the box" % [width, at])
+		_tap(at)
+		await _frames()
+		check(not mv.preview.is_empty() and mv.preview_goal == gold["pos"], "width=%d: the first tap shows the way to the gold" % width)
+		await _wait(0.15)
+		_tap(at)
+		await _frames()
+		for i in 60:
+			if not mv.walking and game.state["done"].has("gold_north"):
+				break
+			await _wait(0.1)
+		check(game.state["done"].has("gold_north"), "width=%d: the second tap walks to the gold and takes it" % width)
+		eq(int(game.state["gold"]), before + int(gold["amount"]), "width=%d: the gold is paid" % width)
+		_kill()
+
+## The playtest once declined a hearth with taps that were meant for the
+## memory. The offer's choices sit above the story box. After Not now, late
+## taps where the player tapped to continue, and on Not now itself, plan no
+## way and light no hearth. A fresh tap elsewhere shows its way at once.
+func test_late_taps_after_not_now_to_a_hearth_stay_put() -> void:
+	for width in [1600, 1280]:
+		_new_save("guardian", 79)
+		game.state["gold"] = 2040
+		game.state["hero"]["pos"] = [28, 9]
+		game._reveal_around(Vector2i(28, 9))
+		game.glimmer_candle("candle_morrow")
+		game.save()
+		await _continue_game()
+		main.size = Vector2(width, 720)
+		main.show_adventure()
+		await _frames(3)
+		var adv: Control = main.adventure
+		adv.walk_step_time = 0.0
+		var mv: Control = adv.map
+		var hero: Vector2i = game.hero_pos()
+		main.story("memory_morrow")
+		await _frames(3)
+		var d := _dialogue()
+		check(d != null and d.pages[-1].has("choices"), "width=%d: the memory ends on the offer" % width)
+		if d == null:
+			return
+		var picked := ["<none>"]
+		d.finished.connect(func(e): picked[0] = e)
+		var spot: Vector2 = d._box.get_global_rect().get_center()
+		while not d.pages[d.index].has("choices"):
+			await _wait(0.3)
+			_tap(spot)
+			await _frames()
+		for gap in [0.3, 0.7]:
+			await _wait(gap)
+			_tap(spot)
+			await _frames()
+		eq(picked[0], "<none>", "width=%d: late taps on the box pick nothing" % width)
+		var not_now := _button_in(d, "Not now")
+		var no_spot: Vector2 = not_now.get_global_rect().get_center()
+		_tap(no_spot)
+		await _frames(2)
+		eq(picked[0], "", "width=%d: Not now declines" % width)
+		for gap in [0.1, 0.3, 2.5, 2.5]:
+			await _wait(gap)
+			for s in [spot, no_spot]:
+				_tap(s)
+				await _frames()
+		await _wait(0.2)
+		eq(game.hero_pos(), hero, "width=%d: the late taps leave the hero in place" % width)
+		check(mv.preview.is_empty() and adv.journey.is_empty(), "width=%d: the late taps plan no way" % width)
+		check(_dialogue() == null, "width=%d: the late taps open nothing" % width)
+		eq(int(game.state["gold"]), 2040, "width=%d: no gold spent" % width)
+		check(not game.state.get("homes", {}).get("candle_morrow", false), "width=%d: no hearth lit" % width)
+		# A reachable cell away from both spots: one tap shows its way at once.
+		var fresh := Vector2(-1, -1)
+		var to_map: Transform2D = mv.get_global_transform().affine_inverse()
+		for dy in [-2, 2, -3, 3]:
+			for dx in [-2, 2, -1, 1, 0]:
+				var cell := hero + Vector2i(dx, dy)
+				var p: Vector2 = mv.get_global_transform() * (mv.cell_center(cell) - mv.cam)
+				if fresh.x >= 0 or not Rect2(Vector2.ZERO, mv.size).has_point(to_map * p):
+					continue
+				if p.distance_to(spot) < 120 or p.distance_to(no_spot) < 120 or not game.is_explored(cell) \
+						or not game.object_at(cell).is_empty() or game.find_path(hero, cell, true)["path"].is_empty():
+					continue
+				fresh = p
+		check(fresh.x >= 0, "width=%d: a free cell away from the guarded spots" % width)
+		if fresh.x >= 0:
+			_tap(fresh)
+			await _frames()
+			check(not mv.preview.is_empty(), "width=%d: a fresh tap elsewhere shows the way at once" % width)
+			eq(game.hero_pos(), hero, "width=%d: one tap does not walk" % width)
+		_kill()
 
 ## A page counts its time on screen from the first frame that draws it. On a
 ## slow phone the map and the first page of the intro take seconds to build,

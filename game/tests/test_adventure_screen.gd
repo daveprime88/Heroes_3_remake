@@ -6,6 +6,7 @@ extends "res://tests/test_case.gd"
 const Adventure := preload("res://ui/adventure.gd")
 const DayChange := preload("res://ui/day_change.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
+const Journey := preload("res://ui/journey.gd")
 
 var tree: SceneTree
 var holder: Control
@@ -162,6 +163,7 @@ func test_longer_detour_waits_for_the_player() -> void:
 	await adv.walk_on()
 	eq(game.hero_pos(), Vector2i(12, 9), "the hero waits for consent")
 	eq(adv._action_btn.text, "Take the new way", "the action asks about the detour")
+	check(adv._info.text.contains("The way round is longer: arrival tomorrow, day %d, not today." % (day + 2)), "the hint names the later arrival: " + adv._info.text)
 	check(adv.map.preview_goal == goal and not adv.map.preview.is_empty(), "the new route is shown")
 	await adv.walk_on()
 	eq(int(game.state["day"]), day + 1, "consent does not end another day")
@@ -1184,6 +1186,66 @@ func test_goal_bars_hide_during_lantern_scenes_and_the_ending() -> void:
 	await _frames(1)
 	check(adv._top.visible and adv._bottom.visible, "the bars come back afterwards")
 
+## A scene that brings a new goal hides the goal bar until it ends: Mote's
+## first words, and Old Callum's. The save names the new goal before the
+## scene starts. A scene that keeps the goal, such as a memory, keeps the bar.
+func test_the_goal_bar_waits_for_a_scene_that_brings_a_new_goal() -> void:
+	await _make("guardian", Vector2i(9, 3), func():
+		game.state["done"]["candle_steps"] = true)
+	check(adv._top.visible, "the bar shows the glade goal")
+	var glade: String = game.objective()["text"]
+	game.set_flag("moth")
+	game.state["pending_story"] = "moth"
+	await _frames(1)
+	check(game.objective()["text"] != glade, "the save names the market goal")
+	check(not adv._top.visible and not adv._bottom.visible, "the bars hide while Mote speaks")
+	game.state["pending_story"] = ""
+	game.changed.emit()
+	await _frames(1)
+	check(adv._top.visible and adv._objective.text.contains(game.objective()["text"]), "the new goal shows after the scene: " + adv._objective.text)
+	game.state["pending_story"] = "memory_pell"
+	await _frames(1)
+	check(adv._top.visible, "a memory that keeps the goal keeps the bar")
+	game.state["pending_story"] = ""
+	await _make("guardian", Vector2i(31, 15), func():
+		for f in ["moth", "lantern1", "companion", "lantern2"]:
+			game.set_flag(f)
+		game.state["lanterns"] = 2
+		game.state["companion"] = "bram"
+		game.state["guess"] = "callum")
+	check(adv._top.visible and adv._objective.text.contains("Find Old Callum"), "the bar names Callum: " + adv._objective.text)
+	game.set_flag("ferryman")
+	game.state["pending_story"] = "ferryman"
+	await _frames(1)
+	check(not adv._top.visible, "the bar hides while Callum speaks")
+	game.state["pending_story"] = ""
+	game.changed.emit()
+	await _frames(1)
+	check(adv._top.visible and adv._objective.text.contains("Defend the Lantern Moths"), "the defence goal shows after Callum: " + adv._objective.text)
+
+## Once the market lantern scene ends, the goal is to choose a companion. Both
+## travellers' portraits light up for a moment, and the hint line says how to
+## compare them. Goal at the market does the same.
+func test_the_travellers_light_up_at_the_companion_choice() -> void:
+	await _make("guardian", Vector2i(10, 18), func():
+		game.set_flag("moth")
+		game.set_flag("lantern1")
+		game.state["lanterns"] = 1
+		game.state["pending_story"] = "lantern1_after")
+	check(not adv._top.visible, "the bars wait for the lantern scene")
+	check(not adv.map.travellers_lit(), "the travellers wait for the scene")
+	game.state["pending_story"] = ""
+	await _frames(2)
+	check(adv._objective.text.contains("Meet the two travellers"), "the goal names the travellers: " + adv._objective.text)
+	check(adv.map.travellers_lit(), "both travellers light up")
+	eq(adv._info.text, adv.TRAVELLERS_HINT, "the hint line")
+	await tree.create_timer(adv.map.TRAVELLERS_LIT + 0.3).timeout
+	check(not adv.map.travellers_lit(), "the light lasts a moment")
+	adv.look_at_goal()
+	await _frames(1)
+	check(adv.map.travellers_lit(), "Goal at the market lights them again")
+	check(adv._info.text.ends_with(adv.TRAVELLERS_HINT) and not adv._info.text.contains("You are there"), "Goal says how to compare them: " + adv._info.text)
+
 ## When the ledger scene opens after the mill lantern, the minimap rings the
 ## new tide road for a few seconds, also with reduced motion. It waits until
 ## the lantern is lit, rings once, and then the minimap stops redrawing.
@@ -1340,9 +1402,42 @@ func test_detour_hint_names_the_shown_button() -> void:
 	_tap_cell(goal)
 	_tap_cell(goal)
 	await _frames(1)
-	check(adv._info.text.contains("The way round is longer"), "the walk stops for a detour: " + adv._info.text)
+	check(adv._info.text.contains("The way round is "), "the walk stops for a detour: " + adv._info.text)
 	var btn: String = adv._action_btn.text
 	check(adv._info.text.contains("Tap %s" % btn), "the hint names the button '%s': %s" % [btn, adv._info.text])
+
+## The way round the reed drakes is longer. The hint says by how many moves,
+## counted on the ways that the player can see: the rest of the first way and
+## the way round.
+func test_detour_hint_counts_the_extra_moves() -> void:
+	await _make("guardian", Vector2i(19, 9), func(): game.state["hero"]["mp"] = 8)
+	var goal := Vector2i(19, 1)
+	var first: Dictionary = game.find_path(game.hero_pos(), goal, true)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	var walked: int = first["path"].find(game.hero_pos()) + 1
+	var rest := Journey.rest_of(first, walked)
+	var extra: int = Journey.total(adv._route()) - Journey.total(rest)
+	check(extra > Journey.DETOUR_SLACK, "the way round is longer by %d" % extra)
+	var mp := int(game.state["hero"]["mp"])
+	eq(Journey.schedule(adv._route()["costs"], mp, int(game.stats()["max_mp"]))["days"],
+		Journey.schedule(rest["costs"], mp, int(game.stats()["max_mp"]))["days"], "both ways arrive on the same day")
+	check(adv._info.text.contains("You spot a pack of reed drakes ahead. The way round is %d moves longer. Tap " % extra), "the hint counts the moves: " + adv._info.text)
+
+## With 1 move left the hero cannot take even a road step. The sidebar says
+## 1 move, so the hint line counts the moves instead of saying "Out of moves",
+## and so does the journey box.
+func test_one_move_left_gets_the_exact_cost_line() -> void:
+	await _make("guardian", Vector2i(6, 9), func(): game.state["hero"]["mp"] = 1)
+	var goal := Vector2i(8, 6)
+	_tap_cell(goal)
+	_tap_cell(goal)
+	await _frames(1)
+	eq(game.hero_pos(), Vector2i(6, 9), "no step fits in 1 move")
+	check(game.out_of_moves(), "no step anywhere fits")
+	check(adv._info.text.begins_with("The next step costs 3 moves, and you have 1. Tap Camp and walk on to continue."), "the hint counts the moves: " + adv._info.text)
+	check(not adv._info.text.contains("Out of moves") and not adv._action_text.text.contains("Out of moves"), "no 'Out of moves' with 1 move left: " + adv._action_text.text)
 
 ## A journey that set off into the fog names the place once it is in view.
 func test_journey_names_the_place_after_the_fog_lifts() -> void:
@@ -1497,8 +1592,10 @@ func test_storm_detour_hint_after_a_camp_fits() -> void:
 		await adv.walk_on()
 		await _frames(2)
 		var l: Label = adv._info
-		check(l.text.begins_with("You spot a pack of storm spirits ahead. The way round is longer."), "width=%d: the detour hint comes first: %s" % [width, l.text])
+		check(l.text.begins_with("You spot a pack of storm spirits ahead. The way round is "), "width=%d: the detour hint comes first: %s" % [width, l.text])
 		check(l.text.contains("\nDay 6"), "width=%d: the day's news follows: %s" % [width, l.text])
+		await _frames(1)
+		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction and the news need %d lines: %s" % [width, l.get_line_count(), l.text])
 		l.text = l.text.split("\n")[0]
 		await _frames(1)
 		check(l.get_line_count() <= l.max_lines_visible, "width=%d: the instruction needs %d lines: %s" % [width, l.get_line_count(), l.text])

@@ -37,6 +37,11 @@ static func portrait(who: String) -> Texture2D:
 	var pos := Vector2(UIArt.FACES[key]) * 512.0 + Vector2(6.0, 6.0)
 	return _region("p/" + key, UIArt.PORTRAITS, Rect2(pos, Vector2(500, 500)))
 
+## A painted market stall: one of the designs in `art.gd`, closed or open.
+static func stall(index: int, open: bool) -> Texture2D:
+	var design := posmod(index, UIArt.STALLS.size())
+	return _region("m/%d/%d" % [design, int(open)], UIArt.MARKET_STALLS, UIArt.STALLS[design][int(open)])
+
 static func _sheet(src: Texture2D) -> Texture2D:
 	var id := src.get_rid().get_id()
 	if _sheets.has(id):

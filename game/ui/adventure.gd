@@ -962,15 +962,42 @@ func _forget_old_goal() -> void:
 			_info.text = HINT
 	_objective_was = now
 
-## The objective and the hint line hide while a lantern scene or the ending
-## plays. The save moves on to the next objective before the scene that
-## reaches it ends, so the bars would name a goal the player has not seen yet.
+## The objective and the hint line hide while a lantern scene, the ending or
+## any other scene that brings a new goal plays, such as Mote's first words.
+## The save moves on to the next objective before the scene that reaches it
+## ends, so the bars would name a goal the player has not heard yet.
 func _hide_bars_in_scenes() -> void:
 	var pending := String(Game.state.get("pending_story", ""))
-	var hide := pending.begins_with("lantern") or pending == "ending" or _lantern_moment_open()
+	var goal: String = Game.objective()["text"]
+	var hide := pending.begins_with("lantern") or pending == "ending" or _lantern_moment_open() \
+		or (pending != "" and goal != _goal_seen)
 	if _top.visible == hide:
 		_top.visible = not hide
 		_bottom.visible = not hide
+	if not hide and pending == "" and goal != _goal_seen:
+		_goal_seen = goal
+		_travellers_due = _choosing_companion()
+	if _travellers_due and not _overlay_open() and not day_changing():
+		_travellers_due = false
+		point_at_travellers()
+
+## The objective that the bars last showed with no scene open.
+var _goal_seen := ""
+## True from the moment the goal to choose a companion first shows until the
+## travellers light up, which waits for any page over the map to close.
+var _travellers_due := false
+const TRAVELLERS_HINT := "Tap either traveller to compare them."
+
+## True while the goal is to choose between the two travellers.
+func _choosing_companion() -> bool:
+	return Game.flag("moth") and int(Game.state["lanterns"]) >= 1 \
+		and String(Game.state.get("companion", "")) == "" and String(Game.state.get("ending", "")) == ""
+
+## Lights both travellers' portraits on the map for a moment and says what a
+## tap on them does.
+func point_at_travellers() -> void:
+	map.light_travellers()
+	_info.text = TRAVELLERS_HINT
 
 ## True once this screen has marked the tide road on the minimap.
 var _crossing_marked := false
@@ -1020,6 +1047,9 @@ const GOAL_MARGIN := Vector2(110, 150)
 func _goal_hint(p: Vector2i) -> String:
 	var hero := Game.hero_pos()
 	var obj: Dictionary = Game.object_at(p) if Game.is_explored(p) else {}
+	if hero == p and _choosing_companion():
+		map.light_travellers()
+		return TRAVELLERS_HINT
 	if hero == p:
 		return "You are there. Look at the people and places nearby."
 	if not obj.is_empty() and absi(p.x - hero.x) <= 1 and absi(p.y - hero.y) <= 1:
@@ -1406,9 +1436,9 @@ func _update_action() -> void:
 			_action_text.text = "To %s. Arrival %s." % [journey["label"], when]
 			_action_btn.text = "Walk on"
 		else:
-			# A step elsewhere may still fit, so "Out of moves" is only for a
-			# hero who cannot step anywhere. The hint line then counts the moves.
-			var head := "Out of moves. " if Game.out_of_moves() else ""
+			# "Out of moves" is only for a hero who cannot step anywhere and
+			# has no moves left. With any left, the hint line counts them.
+			var head := "Out of moves. " if Game.out_of_moves() and int(Game.state["hero"]["mp"]) <= 0 else ""
 			_action_text.text = "%sTo %s: arrival %s." % [head, journey["label"], when]
 			_action_btn.text = "Camp and walk on"
 		_action_btn.set_meta("kind", "journey")
@@ -1536,10 +1566,11 @@ func walk_on() -> void:
 		"detour":
 			if not _detour:
 				_detour = true
+				var was: Dictionary = journey.get("route", {})
 				journey["route"] = r["found"]
 				_show_route(r["found"])
 				# The journey box names the new arrival day.
-				_say(summary, "The way changed. Tap Take the new way, or ✕ to stop.")
+				_say(summary, "%s Tap Take the new way, or ✕ to stop." % longer_text(was, r["found"]))
 			else:
 				_busy = false
 				_detour = false
@@ -1635,6 +1666,9 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	var stopped := ""
 	var met: Dictionary = {}
 	var spotted: Array = []
+	# The rest of the way before the last new plan, to say how much longer a
+	# way round is.
+	var was: Dictionary = {}
 	var replans := 0
 	# The first candle with an unseen memory that the walk passes close to.
 	var noticed := ""
@@ -1650,7 +1684,8 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 		var fresh := Journey.new_guards(Game, prev, [step], expected)
 		if not fresh.is_empty() or not Game.passable(step):
 			spotted.append_array(fresh)
-			var plan := Journey.replan(Game, prev, goal, Journey.rest_of(route, walked), expected)
+			was = Journey.rest_of(route, walked)
+			var plan := Journey.replan(Game, prev, goal, was, expected)
 			route = plan["route"]
 			walked = 0
 			replans += 1
@@ -1696,7 +1731,7 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 			else:
 				# Something now stands on the route, so the next look searches again.
 				journey.erase("route")
-			_stopped_short(summary, stopped, expected, spotted)
+			_stopped_short(summary, stopped, expected, spotted, was)
 			return
 		"guard":
 			journey = {}
@@ -1727,10 +1762,30 @@ func _start_walk(path: Array, target: Dictionary, summary: String) -> void:
 	_hint_summary = summary
 	_hint_candle = noticed if used == "" else ""
 
+## How much longer the way `now` is than the way `was`, both from where the
+## hero stands: the later arrival when the day of arrival changes, otherwise
+## the extra moves. Both ways leave out guards that the player has not seen.
+func longer_text(was: Dictionary, now: Dictionary) -> String:
+	var before: Array = was.get("costs", [])
+	var after: Array = now.get("costs", [])
+	if before.is_empty() or after.is_empty():
+		return "The way round is longer."
+	var mp := int(Game.state["hero"]["mp"])
+	var max_mp := int(Game.stats()["max_mp"])
+	var day := int(Game.state["day"])
+	var d0: int = Journey.schedule(before, mp, max_mp)["days"]
+	var d1: int = Journey.schedule(after, mp, max_mp)["days"]
+	if d1 != d0:
+		return "The way round is longer: arrival %s, not %s." % [Journey.arrival_text(d1, day), Journey.arrival_text(d0, day)]
+	var extra := Journey.total(now) - Journey.total(was)
+	if extra <= 0:
+		return "The way round is longer."
+	return "The way round is %d moves longer." % extra
+
 ## The walk stopped before the goal. The journey keeps the goal, and the map
 ## keeps showing the rest of the way. `expected` holds the guards the player
 ## saw on the route at the start, and `spotted` the guards seen on the way.
-func _stopped_short(summary: String, why: String, expected: Array = [], spotted: Array = []) -> void:
+func _stopped_short(summary: String, why: String, expected: Array = [], spotted: Array = [], was: Dictionary = {}) -> void:
 	if journey.is_empty():
 		_say(summary, HINT)
 		_refresh()
@@ -1756,14 +1811,18 @@ func _stopped_short(summary: String, why: String, expected: Array = [], spotted:
 	# The journey box beside the map names the destination and the arrival
 	# day, so the hint line gives only what happened and what to tap.
 	if why == "tired":
-		if Game.out_of_moves():
+		# With any moves left the line counts them, so it never contradicts
+		# the counter in the sidebar.
+		var mp := int(Game.state["hero"]["mp"])
+		if mp <= 0:
 			_say(summary, "%sOut of moves for today. Tap Camp and walk on to rest here and go on." % seen)
 		else:
-			var mp := int(Game.state["hero"]["mp"])
 			_say(summary, "%sThe next step costs %d moves, and you have %d. Tap Camp and walk on to continue." % [seen, int(found["costs"][0]), mp])
 	elif why == "detour":
-		var take := "Walk on to take it" if sched["today"] > 0 else "Camp and walk on to rest here and take it"
-		_say(summary, "%sThe way round is longer. Tap %s, or ✕ to stop." % [seen, take])
+		# The button names the way, so the line stays short enough to leave
+		# room for the day's news below it.
+		var take := "Walk on" if sched["today"] > 0 else "Camp and walk on"
+		_say(summary, "%s%s Tap %s, or ✕ to stop." % [seen, longer_text(was, found), take])
 	else:
 		_say(summary, "Something stands in the way. The map shows a new way.")
 	_refresh()

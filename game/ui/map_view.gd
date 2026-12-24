@@ -69,6 +69,13 @@ var walking := false
 ## Taps on the map do nothing until this time, in milliseconds since start.
 ## A double tap that ends the change of day then cannot give an order.
 var taps_ignored_until := 0
+## After a dialogue, taps within TAP_GUARD_RADIUS of a spot where the player
+## tapped it do nothing, so a late tap meant for the story never plans or
+## starts a walk. The first press anywhere else on the screen ends the guard,
+## and a tap on the map there works as usual. The spots are in this
+## control's coordinates.
+var guarded_spots: Array = []
+const TAP_GUARD_RADIUS := 56.0
 var _press_pos := Vector2.ZERO
 var _press_cam := Vector2.ZERO
 var _pressed := false
@@ -192,10 +199,16 @@ func _process(delta: float) -> void:
 		_facing = signf(hero_px.x - _last_hero.x)
 	if hero_px != _last_hero or not _dust.is_empty():
 		_hero_due = true
+	if _travellers_t > 0.0:
+		_travellers_t = maxf(0.0, _travellers_t - delta)
+		# With reduced motion the light holds still, so only its end redraws.
+		if not still or _travellers_t == 0.0:
+			_dirty = true
 	if walking != _was_walking:
 		# The use rings hide during a walk and show after it.
 		_was_walking = walking
 		_dirty = true
+		guarded_spots = []
 	_update_dust(delta, still)
 	_last_hero = hero_px
 	_sync_layers()
@@ -231,6 +244,10 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey:
 		Calm.touched()
+	# A press anywhere else on the screen, also on the sidebar, ends the guard.
+	if not guarded_spots.is_empty() and event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_LEFT and not _guards(get_global_transform().affine_inverse() * event.position):
+		guarded_spots = []
 
 ## True once the view has moved far enough from `drawn_cam` that the edge of
 ## a layer drawn there with `margin` could come into view.
@@ -379,9 +396,25 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		cam = _clamp_cam(cam + Vector2(0, -60 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 60))
 
+## Guards the canvas points `spots` until the next tap elsewhere.
+func guard_taps_at(spots: Array) -> void:
+	var to_local := get_global_transform().affine_inverse()
+	guarded_spots = spots.map(func(q): return to_local * (q as Vector2))
+
+## True if a tap at `pos`, in this control's coordinates, falls on a guarded
+## spot.
+func _guards(pos: Vector2) -> bool:
+	for q in guarded_spots:
+		if (q as Vector2).distance_to(pos) <= TAP_GUARD_RADIUS:
+			return true
+	return false
+
 func _tap(pos: Vector2) -> void:
 	if walking or Time.get_ticks_msec() < taps_ignored_until:
 		return
+	if _guards(pos):
+		return
+	guarded_spots = []
 	_dirty = true
 	var cell := Vector2i(((pos + cam) / TILE).floor())
 	if cell.x < 0 or cell.y < 0 or cell.x >= World.WIDTH or cell.y >= World.HEIGHT:
@@ -563,13 +596,13 @@ static func _make_bake(rect: Rect2, scale_v: float, mat: ShaderMaterial, silhoue
 
 func _sync_layers() -> void:
 	_place_layers()
-	var src: String = Game.state.get("explored", "")
+	var src: String = Game.state.get("explored", "") + ("|home" if homecoming_shown() else "")
 	if src != _fog_src:
 		_fog_src = src
 		_fog_img.fill(Color(0, 0, 0))
 		for y in range(World.HEIGHT):
 			for x in range(World.WIDTH):
-				if Game.is_explored(Vector2i(x, y)):
+				if seen(Vector2i(x, y)):
 					_fog_img.set_pixel(x + FOG_PAD, y + FOG_PAD, Color(1, 1, 1))
 		_fog_tex.update(_fog_img)
 		_dirty = true
@@ -831,51 +864,29 @@ func _draw_causeway() -> void:
 					_ellipse(sc, rx + ring * 8.0, 6.5 + ring * 4.0, Color(0.7, 0.85, 0.95, 0.3 * (1.0 - ring)), 1.2)
 
 const STALLS := [Vector2(11.55, 19.8), Vector2(12.55, 20.6), Vector2(9.35, 20.65), Vector2(11.6, 17.75)]
-const AWNINGS := [Color(0.85, 0.22, 0.2), Color(0.2, 0.45, 0.75), Color(0.9, 0.7, 0.2), Color(0.3, 0.6, 0.35)]
+## How wide each painted stall stands on the map.
+const STALL_W := 48.0
 
-## Market stalls: folded and grey while the market lantern is dark, open and
-## striped once it burns.
-func _draw_market() -> void:
-	var lit := _lanterns() >= 1
+## The painted market stalls on explored tiles: {"tex", "foot"} for each,
+## with `foot` the bottom centre in big-map pixels. They are closed while the
+## market lantern is dark and open once it burns, so they open with the
+## district when its lantern moment lights it.
+func market_stalls() -> Array:
+	var open := _lanterns() >= 1
+	var out: Array = []
 	for i in range(STALLS.size()):
-		var foot: Vector2 = STALLS[i] * TILE - cam
-		var cell := Vector2i((STALLS[i]).floor())
-		if not Game.is_explored(cell) or not _in_view(Rect2(foot + cam - Vector2(40, 60), Vector2(80, 70))):
+		if Game.is_explored(Vector2i((STALLS[i] as Vector2).floor())):
+			out.append({"tex": MapArt.stall(i, open), "foot": STALLS[i] * TILE})
+	return out
+
+func _draw_market() -> void:
+	for st in market_stalls():
+		var foot: Vector2 = st["foot"]
+		if not _in_view(Rect2(foot - Vector2(40, 60), Vector2(80, 70))):
 			continue
-		_shadow(foot, 54, 0.4)
-		var wood := Color(0.42, 0.28, 0.16)
-		_ci.draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 16)), Color(0.5, 0.35, 0.2))
-		_ci.draw_rect(Rect2(foot + Vector2(-20, -16), Vector2(40, 3)), Color(0.62, 0.46, 0.28))
-		_ci.draw_line(foot + Vector2(-19, 0), foot + Vector2(-19, -34), wood, 3.0)
-		_ci.draw_line(foot + Vector2(19, 0), foot + Vector2(19, -34), wood, 3.0)
-		if lit:
-			var col: Color = AWNINGS[i % AWNINGS.size()]
-			for k in range(6):
-				var x := -24.0 + k * 8.0
-				var c2 := col if k % 2 == 0 else Color(0.96, 0.92, 0.82)
-				_ci.draw_colored_polygon(PackedVector2Array([foot + Vector2(x, -36), foot + Vector2(x + 8, -36),
-					foot + Vector2(x + 9, -27), foot + Vector2(x + 1, -27)]), c2)
-			for k in range(6):
-				_ci.draw_circle(foot + Vector2(-20 + k * 8, -27), 4.0, AWNINGS[(i + k) % AWNINGS.size()] if k % 2 == 0 else Color(0.96, 0.92, 0.82))
-			var goods := [Color(0.92, 0.45, 0.2), Color(0.85, 0.8, 0.35), Color(0.55, 0.75, 0.3), Color(0.7, 0.35, 0.55)]
-			for k in range(5):
-				_ci.draw_circle(foot + Vector2(-14 + k * 7, -19), 3.2, goods[(k + i) % goods.size()])
-		else:
-			_ci.draw_colored_polygon(PackedVector2Array([foot + Vector2(-23, -36), foot + Vector2(23, -36),
-				foot + Vector2(21, -30), foot + Vector2(-21, -30)]), Color(0.4, 0.4, 0.45))
-			_ci.draw_rect(Rect2(foot + Vector2(-14, -24), Vector2(12, 9)), Color(0.36, 0.26, 0.17))
-			_ci.draw_rect(Rect2(foot + Vector2(2, -26), Vector2(10, 11)), Color(0.3, 0.22, 0.15))
-	if lit:
-		# Bunting between two stalls.
-		var a: Vector2 = STALLS[0] * TILE - cam + Vector2(-19, -36)
-		var b: Vector2 = STALLS[3] * TILE - cam + Vector2(-19, -36)
-		if _in_view(Rect2(a + cam, b - a).abs().grow(20)):
-			var mid := (a + b) / 2.0 + Vector2(-14, 0)
-			_ci.draw_polyline(PackedVector2Array([a, mid, b]), Color(0.3, 0.22, 0.14), 1.2, true)
-			for k in range(1, 9):
-				var t := k / 9.0
-				var pt := a.lerp(mid, t * 2.0) if t < 0.5 else mid.lerp(b, t * 2.0 - 1.0)
-				_ci.draw_colored_polygon(PackedVector2Array([pt + Vector2(-3, 0), pt + Vector2(3, 0), pt + Vector2(0, 6)]), AWNINGS[k % AWNINGS.size()])
+		var tex: Texture2D = st["tex"]
+		_shadow(foot - cam, 54, 0.4)
+		_sprite(tex, foot - cam, STALL_W * tex.get_height() / tex.get_width(), false, Color.WHITE, 0.0)
 
 ## Buildings stay dim until the lantern of their district burns. Once lit they
 ## glow, and their chimneys smoke.
@@ -1042,6 +1053,18 @@ func homecoming_gold() -> float:
 		return candles_gold
 	return 1.0 if homecoming_shown() else 0.0
 
+## The sea that the homecoming view shows, from the breakwater to the top of
+## the map. Once an ending is chosen it shows as seen, so the returning
+## boats and the flotilla's arc are in view on any route to the breakwater.
+const HOMECOMING_WATER := Rect2i(33, 0, 3, 11)
+
+## True if the player can see `cell`: it is explored, or it is the sea of
+## the homecoming once an ending is chosen.
+func seen(cell: Vector2i) -> bool:
+	if Game.is_explored(cell):
+		return true
+	return homecoming_shown() and HOMECOMING_WATER.has_point(cell) and World.tile(cell) == "~"
+
 const MOORINGS := [Vector2(33.55, 12.7), Vector2(34.6, 17.4), Vector2(33.7, 3.4)]
 const HOMECOMING := [Vector2(34.9, 9.3), Vector2(35.2, 14.3), Vector2(34.4, 19.6), Vector2(35.3, 1.8)]
 ## The homecoming boat that the flotilla's arc of moth lights leads in. It
@@ -1060,7 +1083,7 @@ func _draw_harbour_boats() -> void:
 	for i in range(spots.size()):
 		var w: Vector2 = spots[i] * TILE
 		var cell := Vector2i((spots[i] as Vector2).floor())
-		if not Game.is_explored(cell) or not _in_view(Rect2(w - Vector2(40, 70), Vector2(80, 80))):
+		if not seen(cell) or not _in_view(Rect2(w - Vector2(40, 70), Vector2(80, 80))):
 			continue
 		var bob := sin(_anim * 1.4 + i * 1.9) * 2.0
 		var foot := w - cam + Vector2(0, bob)
@@ -1309,8 +1332,23 @@ func _draw_lantern(o: Dictionary, c: Vector2) -> void:
 		_soft_at(c + Vector2(24, 30), Vector2(56, 22), Color(0.55, 0.05, 0.02, 0.3))
 		_sprite(MapArt.troop(kind), c + Vector2(24, 32), 52.0, true)
 
+## Seconds that the travellers' portraits stay lit after light_travellers().
+const TRAVELLERS_LIT := 3.0
+var _travellers_t := 0.0
+
+## Lights both travellers' portraits for TRAVELLERS_LIT seconds, so the
+## player sees what to tap to compare them.
+func light_travellers() -> void:
+	_travellers_t = TRAVELLERS_LIT
+	_dirty = true
+
+## True while the travellers' portraits are lit.
+func travellers_lit() -> bool:
+	return _travellers_t > 0.0
+
 ## A companion or Old Callum: a framed portrait on a post, so faces read at
-## phone size. Callum's boat waits on the water beside him.
+## phone size. Callum's boat waits on the water beside him. A lit traveller
+## has a gold glow and a ring round the frame.
 func _draw_person(o: Dictionary, c: Vector2) -> void:
 	var who: String = o["companion"] if o["type"] == "recruit" else "callum"
 	if o["type"] == "ferryman":
@@ -1324,6 +1362,11 @@ func _draw_person(o: Dictionary, c: Vector2) -> void:
 	_shadow(foot, 40, 0.45)
 	_ci.draw_line(foot, c + Vector2(0, 4), Color(0.3, 0.2, 0.12), 4.0)
 	var head := c + Vector2(0, -8)
+	var lit := 0.0
+	if o["type"] == "recruit" and _travellers_t > 0.0:
+		lit = clampf(_travellers_t / 0.5, 0.0, 1.0)
+		var pulse := 1.0 if _still() else 0.75 + 0.25 * sin(_time * 6.0)
+		_soft_at(head, Vector2(130, 130), Color(1.0, 0.85, 0.45, 0.85 * lit * pulse))
 	_ci.draw_circle(head + Vector2(1.5, 2.5), 28, Color(0, 0, 0, 0.35))
 	_ci.draw_circle(head, 28, UI.GOLD.darkened(0.35))
 	_ci.draw_circle(head, 26, UI.GOLD)
@@ -1331,6 +1374,9 @@ func _draw_person(o: Dictionary, c: Vector2) -> void:
 	if tex:
 		_ci.draw_texture_rect(tex, Rect2(head - Vector2(23, 23), Vector2(46, 46)), false)
 	_ci.draw_arc(head, 23.5, 0, TAU, 40, Color(0.3, 0.2, 0.08, 0.8), 1.5, true)
+	if lit > 0.0:
+		_ci.draw_arc(head, 33.0, 0, TAU, 48, Color(0.15, 0.09, 0.0, 0.5 * lit), 7.0, true)
+		_ci.draw_arc(head, 33.0, 0, TAU, 48, Color(1.0, 0.86, 0.45, lit), 4.0, true)
 
 func _draw_sign(c: Vector2) -> void:
 	var foot := c + Vector2(0, 26)
@@ -1537,9 +1583,14 @@ func _draw_ambient(v: Rect2i) -> void:
 			_ci.draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(-flap, -3), bp + Vector2(-flap, 2)]), bc)
 			_ci.draw_colored_polygon(PackedVector2Array([bp, bp + Vector2(flap, -3), bp + Vector2(flap, 2)]), bc)
 
+## True if the map marks the objective, or points at it from the edge of
+## the view. The homecoming has no goal left, so it shows neither.
+func objective_shown() -> bool:
+	return size.x >= 200 and size.y >= 200 and not homecoming_shown()
+
 ## The objective glows through the fog: it shows where, not what guards it.
 func _draw_objective() -> void:
-	if size.x < 200 or size.y < 200:
+	if not objective_shown():
 		return
 	var ob := Game.objective()
 	var p: Vector2i = ob["pos"]

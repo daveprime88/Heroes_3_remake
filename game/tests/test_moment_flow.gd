@@ -229,6 +229,32 @@ func test_the_compass_toast_waits_for_the_level_up() -> void:
 	check(main.adventure._toast_t > 3.0, "the toast has its full time")
 	_kill()
 
+## After a return from the background, the game draws every frame for 3
+## seconds and counts the return as a touch. Then the low-processor mode
+## that was set before comes back, so a screen at rest settles as before. A
+## second return within the 3 seconds extends them.
+func test_a_return_draws_every_frame_for_three_seconds() -> void:
+	_new_save("guardian", 95)
+	game.save()
+	await _continue_game()
+	var Calm: Script = load("res://ui/calm.gd")
+	var before := OS.low_processor_usage_mode
+	for mode in [true, false]:
+		OS.low_processor_usage_mode = mode
+		Calm.pretend_idle(70000)
+		check(Calm.settled(), "the map has settled")
+		main.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		check(not OS.low_processor_usage_mode, "mode %s: the game draws every frame after the return" % mode)
+		check(not Calm.settled(), "mode %s: the return counts as a touch" % mode)
+		await _wait(1.5)
+		main.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		await _wait(2.0)
+		check(not OS.low_processor_usage_mode, "mode %s: a second return extends the 3 seconds" % mode)
+		await _wait(1.4)
+		eq(OS.low_processor_usage_mode, mode, "the mode from before the return comes back")
+	OS.low_processor_usage_mode = before
+	_kill()
+
 # --- Upgrade cards --------------------------------------------------------------
 
 var UpgradeCard: Script = load("res://ui/upgrade_card.gd")

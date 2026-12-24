@@ -19,9 +19,18 @@ const SETTLE_AFTER_MS := 60000
 ## always reach it, also when frame times jitter round 1/60 s.
 const AMBIENT_STEP := 0.03
 
+## Milliseconds after the app returns from the background during which the
+## game draws every frame (`woke()`).
+const WAKE_MS := 3000
+
 static var _touch_ms := 0
 static var _started := false
 static var _hooked := false
+## True from a return to the game until WAKE_MS after the last return.
+static var _waking := false
+## The low-processor mode before the return, which `_wake_ended()` restores.
+static var _wake_mode := true
+static var _wake_until := 0
 
 ## Records a touch now. Call it on input and when a new screen opens.
 static func touched() -> void:
@@ -59,3 +68,36 @@ static func _on_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventScreenTouch or event is InputEventKey \
 			or event is InputEventScreenDrag or (event is InputEventMouseMotion and event.button_mask != 0):
 		_touch_ms = Time.get_ticks_msec()
+
+## Call when the app returns from the background. Android can rebuild the
+## window's surface after the return, and on the emulator one black frame
+## then showed about 2 seconds later. For WAKE_MS the game turns off the
+## low-processor mode, so it draws every frame and the next frame replaces
+## one that the rebuild lost. Then the mode that was set before comes back,
+## and a screen at rest settles as before. The return counts as a touch, so
+## ambient motion runs again. A second return within WAKE_MS extends the
+## time.
+static func woke() -> void:
+	touched()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	if not _waking:
+		_waking = true
+		_wake_mode = OS.low_processor_usage_mode
+	OS.low_processor_usage_mode = false
+	_wake_until = Time.get_ticks_msec() + WAKE_MS
+	tree.create_timer(WAKE_MS / 1000.0, true, false, true).timeout.connect(_wake_ended)
+
+## True while the game draws every frame after a return (`woke()`).
+static func waking() -> bool:
+	return _waking
+
+## Restores the low-processor mode once WAKE_MS have passed since the last
+## return. The timer of an earlier return finds a later return and waits for
+## that one's timer.
+static func _wake_ended() -> void:
+	if not _waking or Time.get_ticks_msec() + 20 < _wake_until:
+		return
+	_waking = false
+	OS.low_processor_usage_mode = _wake_mode

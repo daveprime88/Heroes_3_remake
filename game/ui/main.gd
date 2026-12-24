@@ -93,6 +93,8 @@ func _notification(what: int) -> void:
 			_on_back()
 	elif what == NOTIFICATION_APPLICATION_PAUSED:
 		Game.save()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		Calm.woke()
 
 ## Android Back. It never makes or skips a decision: story pages, level-up
 ## choices and battle orders ignore it. It closes plain panels, leaves town,

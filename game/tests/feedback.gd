@@ -194,7 +194,7 @@ func _journey() -> void:
 	await _press("Half", 2.1)
 	await _press("Hire 4 for 240 gold", 2.15)
 	_check(game.state["gold"] == 1260 and town["garrison"].get("quay_guard", 0) == 4 and game.state["army"][0]["count"] == 11, "four hired, none transferred")
-	await _press("Send troops to the hero", 1.6)
+	await _press("Send 4 to", 1.6)
 	_check(game.state["army"][0]["count"] == 15, "four transferred")
 	await _press("Steward", 1.75)
 	await _press("Magic", 1.5)

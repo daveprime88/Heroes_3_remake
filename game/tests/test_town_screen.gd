@@ -201,27 +201,30 @@ func test_hire_all_past_the_reserve_asks_with_amounts() -> void:
 	_close()
 
 ## Troops leave the garrison only at Saltmere or a signal post, and the
-## "keep in town" share stays behind to defend the town.
+## "keep in town" share stays behind to defend the town. The Send button says
+## why it is off away from them, and names what it sends at a post. The army
+## shows its counts now and carries a green "+6" only after the send.
 func test_calling_troops_needs_the_town_or_a_post_and_keeps_the_share() -> void:
 	_fresh()
 	game.state["town"]["garrison"] = {"quay_guard": 8}
 	game.state["town"]["keep"] = "quarter"
+	var hero: String = game.state["hero"]["name"]
 	var ts := _screen()
 	ts.show_page("troops")
-	check(_button(ts, "Send troops to the hero").disabled, "disabled away from town")
+	check(_send(ts).disabled, "disabled away from town")
+	eq(_send(ts).text, "%s is away" % hero, "away: the button says why")
 	ts.call_troops()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 8, "nobody left from afar")
 	_close()
 	ts = _screen(false, true)
 	eq(ts.page, "troops", "a signal post opens on the troops")
-	var joins := []
-	for tile in _tiles(ts._scroll.find_child("Army", true, false)):
-		if tile.badge != "":
-			joins.append([tile.type_key, tile.badge])
-	eq(joins, [["quay_guard", "+6"]], "the hero's army marks who joins")
-	_button(ts, "Send troops to the hero").pressed.emit()
+	eq(_send(ts).text, "Send 6 to %s" % hero, "the button names what it sends")
+	eq(_army_marks(ts)[0], ["quay_guard", 14, ""], "before the send, the guards show their count now and no +N")
+	_send(ts).pressed.emit()
 	eq(int(game.state["town"]["garrison"]["quay_guard"]), 2, "a quarter stays")
 	eq(int(game.state["army"][0]["count"]), 14 + 6, "six join the guards")
+	eq(_army_marks(ts)[0], ["quay_guard", 20, "+6"], "after the send, the guards carry +6")
+	eq(_strip_counts(ts), ["quay_guard:2"], "the strip shows who stayed")
 	_close()
 
 ## The Troops tab counts the troops that can leave as "to send". "Ready"
@@ -260,27 +263,26 @@ func test_the_troops_tab_leaves_out_a_kind_the_full_army_cannot_take() -> void:
 	eq(String(ts._nav.get_child(2).text), "Troops", "nobody can join")
 	_close()
 
-## With Keep in town at a quarter or a half, each picture in Saltmere marks
-## with a house how many of its troops would stay, and the army marks how
-## many would join, so the player never subtracts. The numbers come from the
-## rules, and with Keep in town at None no picture has a house.
-func test_the_send_card_shows_who_stays() -> void:
+## With Keep in town at a quarter or a half, the strip still shows the troops
+## in Saltmere at their counts now, with no house and no "+N" on a picture.
+## The Send button names how many a send moves, from the rules, so the player
+## never subtracts.
+func test_the_send_button_names_who_leaves() -> void:
 	_fresh()
 	game.state["town"]["garrison"] = {"quay_guard": 8, "briar_scout": 3}
 	game.state["town"]["keep"] = "half"
+	var hero: String = game.state["hero"]["name"]
 	var ts := _screen(true)
 	ts.show_page("troops")
-	var marks := func() -> Dictionary:
-		var out := {}
-		for tile in _tiles(ts._scroll.find_child("Garrison", true, false)):
-			out[tile.type_key] = [tile.count, tile.keep]
-		return out
 	var sim: Dictionary = game.state.duplicate(true)
 	var moved := Town.call_reinforcements(sim)
-	eq(marks.call(), {"quay_guard": [8, 8 - int(moved["quay_guard"])], "briar_scout": [3, 3 - int(moved["briar_scout"])]}, "half: the houses")
-	eq(marks.call(), {"quay_guard": [8, 4], "briar_scout": [3, 2]}, "half: four guards and two scouts stay")
-	_exact(ts, "None").pressed.emit()
-	eq(marks.call(), {"quay_guard": [8, 0], "briar_scout": [3, 0]}, "none: nobody stays")
+	eq(_send(ts).text, "Send %d to %s" % [int(moved["quay_guard"]) + int(moved["briar_scout"]), hero], "half: the rules")
+	eq(_send(ts).text, "Send 5 to %s" % hero, "half: four guards and one scout leave")
+	eq(_strip_counts(ts), ["quay_guard:8", "briar_scout:3"], "half: the strip shows the counts now")
+	for tile in ts._strip.tiles():
+		eq([tile.badge, tile.keep], ["", 0], "half: %s carries no preview" % tile.type_key)
+	_exact(ts._strip, "None").pressed.emit()
+	eq(_send(ts).text, "Send 11 to %s" % hero, "none: everyone leaves")
 	_close()
 
 ## Just after a hire, a picture in Saltmere can carry both the green "+3" of
@@ -305,47 +307,62 @@ func test_the_house_and_the_hire_note_never_overlap() -> void:
 		check(w <= count.size.x, "%s: the count fits beside the house" % str(c))
 		tile.free()
 
-## When troops wait in Saltmere, the send card comes first but stays short:
-## at both phones and the desktop, the top half of the first row of recruit
-## pictures is in view when the tab opens, even with four kinds in Saltmere
-## and an army of seven groups.
-func test_the_send_card_leaves_the_recruits_in_view() -> void:
-	# The case, the garrison and the army.
-	var cases := [
-		["four kinds", {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}, []],
-		["full army", {"quay_guard": 6, "bell_warden": 2, "briar_scout": 3, "hillrunner": 1},
-			[{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "hillrunner", "count": 3},
-			{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "briar_scout", "count": 2},
-			{"type": "hillrunner", "count": 1}]],
-	]
+## The Troops tab opens on the recruits. At both phones and the desktop, with
+## the list at its top, every card of the first row shows whole, and each
+## kind that can be hired shows its whole Hire button. This holds with four
+## kinds in Saltmere, an army of seven groups, just after a hire, when the
+## gold buys nobody, and with the hero away. The garrison strip holds the
+## send controls, so no card stands above the recruits.
+func test_the_recruits_show_whole_with_their_hire_buttons() -> void:
+	var four := {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}
+	var seven := [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "hillrunner", "count": 3},
+		{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "briar_scout", "count": 2},
+		{"type": "hillrunner", "count": 1}]
+	# The case: its name, the gold, the garrison, the army, at the town.
+	var cases := [["four kinds", 4200, four, [], true], ["full army", 4200, four, seven, true],
+		["just hired", 4200, {}, [], true], ["short of gold", 40, four, [], true], ["away", 4200, four, [], false]]
 	for w in [1280, 1560, 1600]:
 		for c in cases:
-			_fresh(4200)
+			_fresh(c[1])
 			for k in Town.BUILDINGS:
 				Town.restore(game.state["town"], k)
 			game.state["town"]["pool"] = {"quay_guard": 6, "briar_scout": 4, "hillrunner": 2, "bell_warden": 1}
-			game.state["town"]["garrison"] = c[1].duplicate()
-			if not c[2].is_empty():
-				game.state["army"] = c[2].duplicate(true)
-			var ts := _screen(true, false, w, 720)
+			game.state["town"]["garrison"] = c[2].duplicate()
+			if not c[3].is_empty():
+				game.state["army"] = c[3].duplicate(true)
+			var ts := _screen(c[4], false, w, 720)
 			ts.show_page("troops")
-			for i in range(4):
+			if c[0] == "just hired":
+				ts._hire_some("briar_scout", 2, true)
+			for i in range(6):
 				await game.get_tree().process_frame
-			var first: Control = _first_in_list(ts)
-			eq(String(first.name), "SendCard", "%d %s: the send card leads" % [w, c[0]])
-			var pic: Control = ts._scroll.find_child("Troop_quay_guard", true, false)
+			var at := "%d %s" % [w, c[0]]
+			eq(ts._scroll.scroll_vertical, 0, "%s: the list is at its top" % at)
+			check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "%s: the recruits come first" % at)
 			var view: Rect2 = ts._scroll.get_global_rect()
-			var r: Rect2 = pic.get_global_rect()
-			check(r.position.y + r.size.y * 0.5 <= view.end.y, "%d %s: the first recruit picture's top half is in view: %s in %s" % [w, c[0], str(r), str(view)])
-			for t in _tiles(first):
-				check(t.size.y >= UI.TOUCH, "%d %s: a picture is %d tall" % [w, c[0], int(t.size.y)])
-			check(first.get_global_rect().size.x <= view.size.x, "%d %s: the card fits the list" % [w, c[0]])
+			var grid: GridContainer = ts._scroll.find_child("Recruits", true, false)
+			eq(grid.columns, 4, "%s: the four kinds share one row" % at)
+			var hires := 0
+			for card in grid.get_children():
+				var t: String = card.get_meta("troop")
+				check(view.encloses(card.get_global_rect()), "%s: the %s card shows whole: %s in %s" % [at, t, str(card.get_global_rect()), str(view)])
+				var b := _hire_button(ts, t)
+				if b != null:
+					hires += 1
+					check(view.encloses(b.get_global_rect()), "%s: the %s Hire button shows whole" % [at, t])
+					check(b.size.y >= UI.TOUCH, "%s: the %s Hire button is %d tall" % [at, t, int(b.size.y)])
+				var pic: Control = card.find_child("Troop_" + t, true, false)
+				check(pic.size.y >= 60.0, "%s: the %s picture is %d tall" % [at, t, int(pic.size.y)])
+			eq(hires, 4, "%s: each kind has its Hire button" % at)
+			if c[0] == "just hired":
+				check(_troop_card_of(ts, "briar_scout").find_child("Hired", true, false) != null, "%s: the hired line is on the card" % at)
 			_close()
 
-## An army can hold two groups of one kind. The green note marks each group
-## with what the rules would really add to it, and a send then gives each
-## group exactly that, so the card and the rule agree on the screen.
-func test_the_send_card_marks_the_groups_that_gain() -> void:
+## An army can hold two groups of one kind. Before a send, no group carries a
+## green note and no new group shows. Just after the send, each group shows
+## its count now and the green "+N" it gained, so the army card and the rules
+## agree on the screen.
+func test_the_army_card_marks_the_groups_that_gained() -> void:
 	_fresh()
 	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5},
 		{"type": "quay_guard", "count": 4}]
@@ -356,23 +373,13 @@ func test_the_send_card_marks_the_groups_that_gain() -> void:
 	for i in range(sim["army"].size()):
 		var before := int(game.state["army"][i]["count"]) if i < game.state["army"].size() else 0
 		var gain := int(sim["army"][i]["count"]) - before
-		want.append([sim["army"][i]["type"], before, "+%d" % gain if gain > 0 else ""])
+		want.append([sim["army"][i]["type"], int(sim["army"][i]["count"]), "+%d" % gain if gain > 0 else ""])
 	var ts := _screen(true)
 	ts.show_page("troops")
-	var seen := []
-	for tile in _tiles(ts._scroll.find_child("Army", true, false)):
-		seen.append([tile.type_key, tile.count, tile.badge])
-	eq(seen, want, "each group carries what the rules add to it")
-	check(["hillrunner", 0, "+2"] in seen, "a new group is a new picture with its number")
-	await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 50)
-	_exact(ts, "Send troops to the hero").pressed.emit()
-	var got := []
-	for g in game.state["army"]:
-		got.append([g["type"], int(g["count"])])
-	var expect := []
-	for g in sim["army"]:
-		expect.append([g["type"], int(g["count"])])
-	eq(got, expect, "the send gives each group what its note said")
+	eq(_army_marks(ts), [["quay_guard", 10, ""], ["briar_scout", 5, ""], ["quay_guard", 4, ""]], "before the send: the army as it is")
+	_send(ts).pressed.emit()
+	eq(_army_marks(ts), want, "after the send: each group with what it gained")
+	check(["hillrunner", 2, "+2"] in _army_marks(ts), "a new group is a new picture with its number")
 	_close()
 
 ## The hero page says what a swap would change before the player commits:
@@ -505,8 +512,8 @@ func test_reduced_motion_stops_the_animation() -> void:
 	check(ts.vista.is_processing(), "gentle motion otherwise")
 	_close()
 
-## Tapping a building in the painting opens its card, and the card's building
-## is ringed in the painting.
+## Tapping a building in the painting opens the Buildings page with its card
+## framed. The page covers the painting, so the painting draws no ring.
 func test_tapping_a_building_in_the_painting_opens_its_card() -> void:
 	_fresh()
 	var ts := _screen()
@@ -514,7 +521,8 @@ func test_tapping_a_building_in_the_painting_opens_its_card() -> void:
 	eq(ts.vista.place_at(r.get_center()), "inn", "the inn is under its centre")
 	ts.vista.place_tapped.emit("inn")
 	eq(ts.page, "buildings", "the buildings page opens")
-	eq(ts.vista.focus_key, "inn", "the inn is ringed")
+	eq(ts._focus, "inn", "the inn's card is framed")
+	eq(ts.vista.focus_key, "", "no ring in the covered painting")
 	_close()
 
 ## Android Back closes a question, then a page, and only then leaves town.
@@ -606,10 +614,12 @@ func test_auto_hire_shows_the_next_expected_purchase() -> void:
 ## The recorded flow: hire four of eight Quay Guards with Half, then send
 ## them to the hero. The card's button opens the picker at the number and
 ## price it names. The picker shows the price and the gold left. The hire
-## saves at once but moves nobody. The send card then comes first. Its Send
-## button ignores the second tap of a double tap, then sends.
+## saves at once but moves nobody. The strip then shows the guards with a
+## green "+4", and the Send button names them. It ignores the second tap of a
+## double tap, then sends.
 func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
 	_fresh(1500)
+	var hero: String = game.state["hero"]["name"]
 	var ts := _screen(true)
 	ts.show_page("troops")
 	var army := int(game.state["army"][0]["count"])
@@ -631,19 +641,20 @@ func test_hire_half_of_one_kind_then_send_them_to_the_hero() -> void:
 	eq(int(game.state["gold"]), 1260, "gold after hiring")
 	eq(int(game.state["army"][0]["count"]), army, "a manual hire sends nobody")
 	eq(changes[0], 1, "the hire announces a change")
-	var card: Control = ts._scroll.find_child("SendCard", true, false)
-	eq(ts._scroll.get_child(0).get_child(0).get_child(0), card, "the send card comes first")
-	check(_all_text(card).contains("4 Quay Guards wait here for you."), _all_text(card))
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "the recruits still come first")
+	eq(_note(ts).text, "4 Quay Guards wait here for you.", "the army card says who waits")
 	var hired := []
-	for tile in _tiles(card.find_child("Garrison", true, false)):
+	for tile in ts._strip.tiles():
 		hired.append([tile.type_key, tile.count, tile.badge])
-	eq(hired, [["quay_guard", 4, "+4"]], "the hired guards are marked in Saltmere")
-	_button(ts, "Send troops to the hero").pressed.emit()
+	eq(hired, [["quay_guard", 4, "+4"]], "the hired guards are marked in the strip")
+	eq(_send(ts).text, "Send 4 to %s" % hero, "the Send button names them")
+	_send(ts).pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "the second tap of a double tap sends nobody")
 	await game.get_tree().create_timer(0.7).timeout
-	_button(ts, "Send troops to the hero").pressed.emit()
+	_send(ts).pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army + 4, "four join the hero")
 	check(not _all_text(ts).contains("wait here for you"), "the note goes once they are sent")
+	check(_all_text(ts._strip).contains("4 joined %s" % hero), "the strip says who joined: " + _all_text(ts._strip))
 	_close()
 
 ## Plus and minus stay between one and what the gold buys. Max uses all the
@@ -756,9 +767,9 @@ func test_auto_send_lines_say_the_troops_join_on_the_way() -> void:
 			eq(note.get_line_count(), 1, "%d: '%s' fits one line" % [w, note.text])
 		_close()
 
-## When Keep in town holds every hired troop, the send card comes first. Its
-## line names Keep in town as the reason the send button is off, the share's
-## None is in the same card, and the line promises no Auto-send.
+## When Keep in town holds every hired troop, the Send button is off and says
+## so in its words, None is one tap away beside it, and the army card's line
+## names Keep in town as the reason and promises no Auto-send.
 func test_hire_notice_explains_a_kept_hire() -> void:
 	for auto in [false, true]:
 		_fresh(1500)
@@ -769,19 +780,18 @@ func test_hire_notice_explains_a_kept_hire() -> void:
 		_hire_button(ts, "quay_guard").pressed.emit()
 		ts.set_picker_count(1)
 		_exact(ts._dialog, "Hire 1 for 60 gold").pressed.emit()
-		var notice: Control = ts._scroll.get_child(0).get_child(0).get_child(0)
-		eq(notice.name, "SendCard", "auto_send=%s: the send card comes first" % auto)
-		var text := _all_text(notice)
-		var send := _exact(notice, "Send troops to the hero")
+		var send := _send(ts)
 		check(send != null and send.disabled, "auto_send=%s: the send button is off because the guard is kept" % auto)
+		eq(send.text, "Keep in town holds them", "auto_send=%s: the button says why" % auto)
+		var text := _note(ts).text
 		check(text.contains("Keep in town holds them here."), "auto_send=%s: the note names Keep in town as the reason: %s" % [auto, text])
-		check(_exact(notice, "None") != null, "auto_send=%s: None is one tap away" % auto)
+		check(_exact(ts._strip, "None") != null, "auto_send=%s: None is one tap away" % auto)
 		check(not text.contains("Auto-send takes them"), "auto_send=%s: no Auto-send promise for a kept guard: %s" % [auto, text])
 		_close()
 
 ## At both landscape phone sizes, no button or one-line label is cut off or
-## pushed off screen on the steward page, the troops page after a hire, or
-## the picker.
+## pushed off screen on the steward page, the troops page and its garrison
+## strip after a hire, or the picker.
 func test_new_controls_fit_at_phone_sizes() -> void:
 	for w in [1280, 1600]:
 		_fresh(700)
@@ -796,18 +806,19 @@ func test_new_controls_fit_at_phone_sizes() -> void:
 				ts.set_picker_count(8)
 			for i in range(4):
 				await game.get_tree().process_frame
-			var root: Node = ts._dialog if step == "picker" else ts._panel
-			for n in root.find_children("*", "Button", true, false):
-				var b := n as Button
-				if not b.is_visible_in_tree():
-					continue
-				var r := b.get_global_rect()
-				check(b.get_combined_minimum_size().x <= b.size.x + 1, "%d %s: button '%s' clipped" % [w, step, b.text])
-				check(r.position.x >= 0 and r.end.x <= w, "%d %s: button '%s' off screen at %s" % [w, step, b.text, str(r)])
-			for n in root.find_children("*", "Label", true, false):
-				var l := n as Label
-				if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF:
-					check(l.get_minimum_size().x <= l.size.x + 1, "%d %s: label '%s' clipped" % [w, step, l.text])
+			var roots: Array = [ts._dialog] if step == "picker" else [ts._panel, ts._strip]
+			for root in roots:
+				for n in root.find_children("*", "Button", true, false):
+					var b := n as Button
+					if not b.is_visible_in_tree():
+						continue
+					var r := b.get_global_rect()
+					check(b.get_combined_minimum_size().x <= b.size.x + 1, "%d %s: button '%s' clipped" % [w, step, b.text])
+					check(r.position.x >= 0 and r.end.x <= w, "%d %s: button '%s' off screen at %s" % [w, step, b.text, str(r)])
+				for n in root.find_children("*", "Label", true, false):
+					var l := n as Label
+					if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+						check(l.get_minimum_size().x <= l.size.x + 1, "%d %s: label '%s' clipped" % [w, step, l.text])
 			if step == "picker":
 				var box: Control = ts._dialog.get_child(1).get_child(0)
 				check(screen.encloses(box.get_global_rect()), "%d: picker inside the screen %s" % [w, str(box.get_global_rect())])
@@ -1481,11 +1492,32 @@ func _troop_card_of(ts: Control, t: String) -> Control:
 func _first_in_list(ts: Control) -> Control:
 	return ts._scroll.get_child(0).get_child(0).get_child(0)
 
+## The Send button in the garrison strip on the Troops page, or null.
+func _send(ts: Control) -> Button:
+	return ts._strip.find_child("Send", true, false) as Button
+
+## The card of the hero's army on the Troops page, or null.
+func _army_card(ts: Control) -> Control:
+	return ts._scroll.find_child("ArmyCard", true, false) if ts._scroll != null else null
+
+## The one line on the army card, or null.
+func _note(ts: Control) -> Label:
+	var card := _army_card(ts)
+	return card.find_child("Note", true, false) as Label if card != null else null
+
+## The army's pictures on the Troops page as [kind, count, green note].
+func _army_marks(ts: Control) -> Array:
+	var out := []
+	for tile in _tiles(_army_card(ts).find_child("Army", true, false)):
+		out.append([tile.type_key, tile.count, tile.badge])
+	return out
+
 ## The troop cards come two to a row in the order of the dwellings. Each
 ## card's picture and words show its state: ready to hire, nobody waiting
 ## until the next week, a dwelling still to build, gold only from the
 ## reserve, and too little gold for one. No card shows more than one line of
-## running text. A tap on a card outside its picture rings its dwelling.
+## running text. A tap on a card outside its picture opens nothing and rings
+## nothing in the painting, which the page covers.
 func test_troop_cards_show_each_state() -> void:
 	_fresh(1500)
 	Town.restore(game.state["town"], "briar")
@@ -1532,7 +1564,7 @@ func test_troop_cards_show_each_state() -> void:
 	for i in range(3):
 		await game.get_tree().process_frame
 	await _tap_on(facts)
-	eq(ts.vista.focus_key, "barracks", "a tap on the card rings the Quay Barracks")
+	eq(ts.vista.focus_key, "", "a tap on the card rings nothing")
 	eq(_look(ts), "none", "and opens nothing")
 	var chip: Control = locked.find_child("Needs", true, false)
 	ts._scroll.ensure_control_visible(chip)
@@ -1557,36 +1589,36 @@ func test_troop_cards_show_each_state() -> void:
 	check(_all_text(_troop_card_of(ts, "quay_guard")).contains("20 more gold needed"), "short: the gold still missing")
 	_close()
 
-## The wide first card is the action the player most likely wants. With
-## recruits waiting, it hires every kind and glows. After the hire, the send
-## card takes its place, glows, and marks the hired troops in Saltmere and
-## with the hero. Its Send button shows its short wait and ignores the second
-## tap of a double tap. With nobody to hire or send, the recruits come first.
-func test_the_first_card_is_the_likely_action() -> void:
+## The recruits come first on the Troops tab, before and after a hire and a
+## send. The card that hires every kind follows them. After Hire all, the
+## strip shows the hired guards with a green "+8" and the Send button names
+## them. The Send button shows its short wait and ignores the second tap of a
+## double tap. After the send, a green chip in its place says who joined, the
+## strip says that nobody waits, and the army card shows the guards' "+8".
+func test_the_recruits_come_first_and_the_strip_sends() -> void:
 	_fresh(1500)
+	var hero: String = game.state["hero"]["name"]
 	var ts := _screen(true)
 	ts.show_page("troops")
 	var army := int(game.state["army"][0]["count"])
-	var first := _first_in_list(ts)
-	eq(first.name, "HireAll", "recruits wait, so hiring comes first")
-	check(first.get_meta("glow"), "the hire card glows")
-	check(first.find_child("UseReserve", true, false) == null, "one row when the reserve buys nothing more")
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "the recruits come first")
+	var hire_all: Control = ts._scroll.find_child("HireAll", true, false)
+	var list: Control = _first_in_list(ts).get_parent()
+	check(hire_all.get_index() > list.find_child("Recruits", true, false).get_index(), "the hire card follows the recruits")
+	check(hire_all.find_child("UseReserve", true, false) == null, "one row when the reserve buys nothing more")
 	var tiles := []
-	for tile in _tiles(first):
+	for tile in _tiles(hire_all):
 		tiles.append([tile.type_key, tile.count])
 	eq(tiles, [["quay_guard", 8]], "the hire card shows who it hires")
-	await _two_taps(_exact(first, "Hire all 8 · 480"))
+	eq(_send(ts).text, "No troops to send", "nobody waits: the Send button says so")
+	check(_send(ts).disabled, "and is off")
+	await _two_taps(_exact(hire_all, "Hire all 8 · 480"))
 	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "the guards wait in the garrison")
 	eq(int(game.state["gold"]), 1020, "gold after the hire")
-	first = _first_in_list(ts)
-	eq(first.name, "SendCard", "after the hire, sending comes first")
-	check(first.get_meta("glow"), "the send card glows")
-	var marks := []
-	for tile in _tiles(first):
-		if tile.badge != "":
-			marks.append([tile.type_key, tile.badge])
-	eq(marks, [["quay_guard", "+8"], ["quay_guard", "+8"]], "hired in Saltmere and joining the hero")
-	var send := _exact(first, "Send troops to the hero")
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "after the hire, the recruits still come first")
+	eq(ts._strip.tiles()[0].badge, "+8", "the strip marks the hired guards")
+	var send := _send(ts)
+	eq(send.text, "Send 8 to %s" % hero, "the Send button names the guards")
 	check(send.disabled, "the Send button waits under the finger")
 	send.pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army, "the second tap of a double tap sends nobody")
@@ -1594,15 +1626,16 @@ func test_the_first_card_is_the_likely_action() -> void:
 	check(not send.disabled, "the Send button is ready after the wait")
 	send.pressed.emit()
 	eq(int(game.state["army"][0]["count"]), army + 8, "eight join the hero")
-	eq(_first_in_list(ts).name, "SendCard", "just after the send, the send card stays first and says who joined")
-	var after: Control = ts._scroll.find_child("SendCard", true, false)
-	check(after != null, "the send card stays on the page")
-	if after != null:
-		check(after.find_child("Garrison", true, false) == null and _all_text(after).contains("Nobody"), "nobody is left in Saltmere: " + _all_text(after))
+	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "after the send, the recruits still come first")
+	var chip: Control = ts._strip.find_child("Joined", true, false)
+	check(chip != null and _all_text(chip) == "8 joined %s" % hero, "a chip says who joined")
+	check(_send(ts) == null, "the chip takes the Send button's place")
+	check(_all_text(ts._strip).contains("No troops wait here"), "the strip shows that nobody stayed")
+	eq(_army_marks(ts)[0], ["quay_guard", army + 8, "+8"], "the army card shows the guards that joined")
 	check(ts._scroll.find_child("HireAll", true, false) == null, "no hire card with nobody to hire")
 	ts.show_page("troops")
-	# The recruits' head row, with the hint, comes first.
-	check(_all_text(_first_in_list(ts)).begins_with("Recruits"), "on the next visit, nothing to hire or send, so the recruits come first: %s %s" % [_first_in_list(ts).name, _all_text(_first_in_list(ts))])
+	check(ts._strip.find_child("Joined", true, false) == null, "a new visit drops the chip")
+	eq(_send(ts).text, "No troops to send", "and the Send button is back")
 	_close()
 
 ## The hire-all card keeps the reserve on its first row, as Hester does. When
@@ -1632,35 +1665,44 @@ func test_hire_all_rows_keep_or_use_the_reserve() -> void:
 	eq(game.state["town"]["garrison"], {"quay_guard": 3}, "three hired")
 	_close()
 
-## The send card's one line says why nobody can leave: the hero is away, the
-## army has seven groups, or Keep in town holds them. A kind that the army
-## lacks shows with the hero as a new picture with its number.
-func test_the_send_card_says_why_nobody_leaves() -> void:
+## The Send button says in a few words why nobody can leave: the hero is
+## away, the army has seven groups, or nobody waits. The army card's line
+## says it in full. A kind that the army lacks joins as a new group, and it
+## shows in the army only after the send.
+func test_the_send_button_says_why_nobody_leaves() -> void:
 	_fresh(1500)
+	var hero: String = game.state["hero"]["name"]
 	game.state["town"]["garrison"] = {"bell_warden": 2}
 	var ts := _screen(false)
 	ts.show_page("troops")
-	var card: Control = ts._scroll.find_child("SendCard", true, false)
-	check(_all_text(card).contains("must stand at Saltmere's gate or a signal post."), _all_text(card))
-	check(_exact(card, "Send troops to the hero").disabled, "away: the Send button is off")
+	eq(_send(ts).text, "%s is away" % hero, "away: the button says why")
+	check(_send(ts).disabled, "away: the Send button is off")
+	check(_note(ts).text.contains("must stand at Saltmere's gate or a signal post."), _note(ts).text)
 	_close()
 	ts = _screen(true)
 	ts.show_page("troops")
-	card = ts._scroll.find_child("SendCard", true, false)
-	var fresh := []
-	for tile in _tiles(card.find_child("Army", true, false)):
-		if tile.type_key == "bell_warden":
-			fresh.append([tile.count, tile.label_text(), tile.badge])
-	eq(fresh, [[0, "new", "+2"]], "a new kind joins as a new picture")
+	eq(_send(ts).text, "Send 2 to %s" % hero, "at the town: the button names the wardens")
+	var kinds := []
+	for m in _army_marks(ts):
+		kinds.append(m[0])
+	check(not "bell_warden" in kinds, "no new picture before the send")
+	_send(ts).pressed.emit()
+	check(["bell_warden", 2, "+2"] in _army_marks(ts), "after the send, a new group with its number")
 	_close()
 	game.state["army"] = [{"type": "quay_guard", "count": 10}, {"type": "hillrunner", "count": 3},
 		{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "hillrunner", "count": 1},
 		{"type": "moth_swarm", "count": 2}, {"type": "briar_scout", "count": 1}]
+	game.state["town"]["garrison"] = {"bell_warden": 2}
 	ts = _screen(true)
 	ts.show_page("troops")
-	card = ts._scroll.find_child("SendCard", true, false)
-	check(_all_text(card).contains("The army has 7 groups. New kinds stay here."), _all_text(card))
-	check(_exact(card, "Send troops to the hero").disabled, "full: the Send button is off")
+	eq(_send(ts).text, "The army is full", "full: the button says why")
+	check(_send(ts).disabled, "full: the Send button is off")
+	eq(_note(ts).text, "The army has 7 groups. New kinds stay here.", "full: the line says it in full")
+	_close()
+	game.state["town"]["garrison"] = {}
+	ts = _screen(false)
+	ts.show_page("troops")
+	eq(_send(ts).text, "No troops to send", "empty and away: nobody waits comes first")
 	_close()
 
 ## A tap on Keep in town keeps the list where it is, so a second tap on the
@@ -1705,10 +1747,10 @@ func test_the_unit_look_shows_a_large_picture() -> void:
 			check(pic.get_parent().get_child(1).find_child("Stats", true, false) != null, "%d: the strengths beside the picture" % w)
 		_close()
 
-## After Hire all, the send card takes the place of the hire card, so the
-## second tap of a double tap can land on a picture of the hero's army. A tap
-## on that picture so soon opens nothing, and Keep in town ignores a tap that
-## soon too. After the short wait the same picture opens its look.
+## After Hire all, the list is built again, so the second tap of a double tap
+## can land on a picture of the hero's army. A tap on that picture so soon
+## opens nothing, and Keep in town in the strip ignores a tap that soon too.
+## After the short wait the same picture opens its look.
 func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 	for w in [1280, 1600]:
 		_fresh(1500)
@@ -1716,18 +1758,24 @@ func test_a_double_tap_on_hire_all_opens_nothing_after_it() -> void:
 		ts.show_page("troops")
 		for i in range(4):
 			await game.get_tree().process_frame
-		await _two_taps(_exact(ts, "Hire all 8 · 480"))
+		ts._scroll.scroll_vertical = 100000
 		for i in range(3):
 			await game.get_tree().process_frame
-		var army := _tiles(ts._scroll.find_child("Army", true, false))
+		await _two_taps(_exact(ts, "Hire all 8 · 480"))
+		eq(game.state["town"]["garrison"], {"quay_guard": 8}, "%d: hired" % w)
+		ts._scroll.scroll_vertical = 100000
+		for i in range(3):
+			await game.get_tree().process_frame
+		var army := _tiles(_army_card(ts).find_child("Army", true, false))
 		check(not army.is_empty(), "%d: the army's pictures are on the card" % w)
 		var at: Vector2 = army[-1].get_global_rect().get_center()
+		check(ts._scroll.get_global_rect().has_point(at), "%d: the picture is in view" % w)
 		_push(at, true)
 		_push(at, false)
 		for i in range(2):
 			await game.get_tree().process_frame
 		eq(_look(ts), "none", "%d: the second tap opens nothing" % w)
-		_exact(ts, "Half").pressed.emit()
+		_exact(ts._strip, "Half").pressed.emit()
 		eq(game.state["town"]["keep"], "none", "%d: Keep in town ignores a tap that soon" % w)
 		await game.get_tree().create_timer(0.7).timeout
 		_push(at, true)
@@ -1981,7 +2029,8 @@ func test_closer_look_opens_on_tap_and_builds_once() -> void:
 	check(ts._dialog == null, "a swipe on the picture opens nothing")
 	pic.tapped.emit("hall")
 	check(ts._dialog != null and ts._dialog.get_meta("look", "") == "CloserLook", "a tap opens the closer look")
-	eq(ts.vista.focus_key, "hall", "the hall is ringed in Saltmere")
+	eq(ts._focus, "hall", "the hall's card is framed")
+	eq(ts.vista.focus_key, "", "the page covers the painting, so it has no ring")
 	var text := _all_text(ts._dialog)
 	check(text.contains("Town Hall") and text.contains("250 more gold every morning"), text)
 	_exact(ts._dialog, "Build · 1500").pressed.emit()
@@ -2020,7 +2069,7 @@ func test_closer_look_reserve_question_returns_to_the_look() -> void:
 	_close()
 
 ## Every unit in town is a picture with a count: each hire card, the army on
-## the Troops and Hero pages, and the troops in Saltmere. A tap on one shows
+## the Troops and Hero pages, and the troops in Saltmere in the strip. A tap on one shows
 ## its strengths as icons with the numbers from the creature table.
 func test_every_unit_row_has_a_picture() -> void:
 	_fresh(1500)
@@ -2040,11 +2089,7 @@ func test_every_unit_row_has_a_picture() -> void:
 	for tile in _tiles(army):
 		seen.append([tile.type_key, tile.count])
 	eq(seen, [["quay_guard", 14], ["hillrunner", 2]], "the army on the troops page")
-	var joins := []
-	for tile in _tiles(ts._scroll):
-		if tile.count == 3:
-			joins.append(tile.type_key)
-	check("quay_guard" in joins, "the guards that would join show as a picture")
+	eq(_strip_counts(ts), ["quay_guard:3"], "the guards in Saltmere show as a picture in the strip")
 	ts.show_page("hero")
 	army = ts._scroll.find_child("Army", true, false)
 	seen = []
@@ -2236,8 +2281,8 @@ func test_a_swipe_opens_nothing_and_keeps_the_scroll() -> void:
 		_close()
 
 ## A tap on the small picture of a needed building opens that building's
-## look and rings that building in Saltmere, not the card's own building.
-func test_a_needs_picture_rings_the_needed_building() -> void:
+## look and frames that building's card, not the card's own building.
+func test_a_needs_picture_marks_the_needed_building() -> void:
 	_fresh(1500)
 	var ts := _screen(true, false, 1280, 720)
 	ts.show_page("buildings")
@@ -2249,7 +2294,8 @@ func test_a_needs_picture_rings_the_needed_building() -> void:
 	var chip: Control = ts._cards["stables"].find_child("Picture_briar", true, false)
 	await _tap_on(chip)
 	check(_all_text(ts._dialog).contains("Briar Range") if ts._dialog != null else false, "the Briar Range look opens")
-	eq(ts.vista.focus_key, "briar", "the Briar Range is ringed in Saltmere")
+	eq(ts._focus, "briar", "the Briar Range is marked")
+	eq(ts.vista.focus_key, "", "the covered painting has no ring")
 	_close()
 
 ## On a locked troop card, "Needs the" and the dwelling's name stay on one
@@ -2303,16 +2349,17 @@ func test_a_tap_on_the_needs_words_in_a_closer_look_opens_the_needed_building() 
 		check(ts._dialog != null and ts._dialog != first, "a tap on the %s opens a new look" % part)
 		check(_all_text(ts._dialog).contains("Briar Range") and not _all_text(ts._dialog).contains("Needs the Briar Range"),
 			"a tap on the %s opens the Briar Range look" % part)
-		eq(ts.vista.focus_key, "briar", "a tap on the %s rings the Briar Range" % part)
+		eq(ts._focus, "briar", "a tap on the %s marks the Briar Range" % part)
 		eq(ts.get_children().filter(func(n): return n is Control and String(n.get_meta("look", "")) == "CloserLook" and not n.is_queued_for_deletion()).size(),
 			1, "a tap on the %s leaves one closer look" % part)
 		ts.handle_back()
 		ts._close_dialog()
 	_close()
 
-## A tap on a card outside its pictures and buttons rings the building in
-## Saltmere and leaves the list where it is.
-func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:
+## A tap on a card outside its pictures and buttons frames the card in gold
+## and leaves the list where it is. The page covers the painting, so the
+## painting gets no ring.
+func test_a_tap_on_a_card_frames_it_without_moving_the_list() -> void:
 	_fresh(1500)
 	var ts := _screen(true, false, 1280, 720)
 	ts.show_page("buildings")
@@ -2332,7 +2379,8 @@ func test_a_tap_on_a_card_rings_its_building_without_moving_the_list() -> void:
 		await _tap_on(row)
 		for i in range(4):
 			await game.get_tree().process_frame
-		eq(ts.vista.focus_key, card.get_meta("building"), "the tapped card's building is ringed")
+		eq(ts._focus, card.get_meta("building"), "the tapped card is framed")
+		eq(ts.vista.focus_key, "", "the covered painting has no ring")
 		eq(ts._scroll.scroll_vertical, top, "the list did not jump")
 	_close()
 
@@ -2391,8 +2439,10 @@ func test_the_look_build_button_shows_its_short_wait() -> void:
 	check(c != null and c.disabled, "a building with too little gold stays greyed")
 	_close()
 
-## A look opened from the steward page rings the building only while the
-## look is open, and a build from it leaves no ring behind.
+## A look opened from the steward page rings the building in the painting
+## only while the look is open, and a build from it leaves no ring behind. On
+## the Buildings page a build frames the new building's card, and the
+## painting under the page gets no ring.
 func test_a_steward_look_leaves_no_ring() -> void:
 	_fresh(5000)
 	var ts := _screen(true)
@@ -2415,7 +2465,8 @@ func test_a_steward_look_leaves_no_ring() -> void:
 	ts.open_building("inn")
 	await game.get_tree().create_timer(0.7).timeout
 	_button(ts._dialog, "Build").pressed.emit()
-	eq(ts.vista.focus_key, "inn", "a build on the buildings page rings the new building")
+	eq(ts._focus, "inn", "a build on the buildings page frames the new building")
+	eq(ts.vista.focus_key, "", "the covered painting has no ring")
 	_close()
 
 ## The creature in a building's look opens its strengths, and Back or Close
@@ -2830,7 +2881,7 @@ func test_steward_job_cards_say_what_they_do() -> void:
 
 ## Auto-send has its own picture, a house with an arrow out of its door. The
 ## chevrons mean Speed in a creature's strengths, so neither the job card nor
-## the send card on the Troops tab uses them.
+## the send controls in the strip on the Troops tab use them.
 func test_auto_send_has_its_own_icon() -> void:
 	_fresh()
 	game.state["town"]["garrison"] = {"quay_guard": 3}
@@ -2844,8 +2895,8 @@ func test_auto_send_has_its_own_icon() -> void:
 	var job: Array = kinds.call(_named(ts, "Auto-send: Off"))
 	eq(job, ["send"], "the Auto-send card")
 	ts.show_page("troops")
-	var send: Array = kinds.call(ts._scroll.find_child("SendCard", true, false))
-	check("send" in send and not "speed" in send, "the send card: %s" % str(send))
+	var send: Array = kinds.call(ts._strip.find_child("SendControls", true, false))
+	check("send" in send and not "speed" in send, "the send controls: %s" % str(send))
 	ts.show_page("steward")
 	ts.open_steward_help()
 	check("send" in kinds.call(ts._dialog) and not "speed" in kinds.call(ts._dialog), "the help panel")
@@ -2931,7 +2982,7 @@ func test_pictures_replace_repeated_words() -> void:
 	check(ts._cards["forge"].find_child("Picture_forge", true, false).get_node_or_null("Badge") == null, "no hammer on one that costs too much")
 	ts.show_page("troops")
 	var kinds := []
-	for card in [ts._scroll.find_child("Troop_quay_guard", true, false).get_parent(), ts._scroll.find_child("SendCard", true, false)]:
+	for card in [ts._scroll.find_child("Troop_quay_guard", true, false).get_parent(), ts._strip.find_child("SendControls", true, false)]:
 		for n in card.find_children("*", "Control", true, false):
 			if n.get_script() == load("res://ui/town_icon.gd"):
 				kinds.append(n.kind)
@@ -3194,46 +3245,47 @@ func test_a_hire_keeps_the_card_and_says_how_many() -> void:
 
 # --- A send says who joined (playtest F12) ---------------------------------
 
-## After Send troops to the hero, the send card stays where it was. The
-## hero's army shows its new counts, each group that gained carries a green
-## "+N", and one green line names who joined. A new page or a change to Keep
-## in town ends the message.
-func test_a_send_says_who_joined_and_keeps_the_card() -> void:
+## After a send, a green chip in the place of the Send button says how many
+## joined, and the strip shows who stayed. The army card shows the army's new
+## counts, each group that gained carries a green "+N", and one green line
+## names who joined. The list stays where it was. A new page or a change to
+## Keep in town ends the message.
+func test_a_send_says_who_joined_and_keeps_the_list() -> void:
 	for w in [1280, 1560, 1600]:
 		_fresh(1500)
+		var hero: String = game.state["hero"]["name"]
 		game.state["town"]["pool"] = {}
 		game.state["town"]["garrison"] = {"quay_guard": 6, "bell_warden": 2}
 		var ts := _screen(false, true, w, 720)
 		for i in range(4):
 			await game.get_tree().process_frame
-		var card: Control = ts._scroll.find_child("SendCard", true, false)
-		var at: float = card.global_position.y
 		var guards := int(game.state["army"][0]["count"])
 		var groups: int = game.state["army"].size()
-		_exact(card, "Send troops to the hero").pressed.emit()
+		eq(_send(ts).text, "Send 8 to %s" % hero, "%d: the button names the eight" % w)
+		_send(ts).pressed.emit()
 		for i in range(4):
 			await game.get_tree().process_frame
-		card = ts._scroll.find_child("SendCard", true, false)
-		check(card != null, "%d: the send card stays" % w)
-		if card == null:
-			_close()
-			continue
-		check(absf(card.global_position.y - at) <= 2.0, "%d: the card kept its place" % w)
-		var note: Label = card.find_child("Note", true, false)
+		eq(ts._scroll.scroll_vertical, 0, "%d: the list stays where it was" % w)
+		var chip: Control = ts._strip.find_child("Joined", true, false)
+		check(chip != null and _all_text(chip) == "8 joined %s" % hero, "%d: the chip says who joined" % w)
+		if chip != null:
+			check(ts._strip.get_global_rect().encloses(chip.get_global_rect()), "%d: the chip fits the strip" % w)
+			check(chip.size.y >= UI.TOUCH, "%d: the chip is as tall as the button it replaces" % w)
+		eq(_strip_counts(ts), [], "%d: nobody stayed" % w)
+		var note := _note(ts)
 		eq(note.text, "Joined the army: 6 Quay Guards, 2 Bell Wardens.", "%d: the line names who joined" % w)
 		eq(note.get_theme_color("font_color"), UI.GREEN, "%d: the line is green" % w)
 		eq(note.get_line_count(), 1, "%d: the line fits one line" % w)
 		var marks := []
-		for tile in _tiles(card.find_child("Army", true, false)):
-			if tile.badge != "":
-				marks.append([tile.type_key, tile.count, tile.badge])
+		for m in _army_marks(ts):
+			if m[2] != "":
+				marks.append(m)
 		eq(marks, [["quay_guard", guards + 6, "+6"], ["bell_warden", 2, "+2"]], "%d: the army's new counts with what joined" % w)
 		eq(game.state["army"].size(), groups + 1, "%d: the wardens are a new group" % w)
-		check(_exact(card, "Send troops to the hero").disabled, "%d: nobody is left to send" % w)
 		ts.show_page("steward")
 		ts.show_page("troops")
-		card = ts._scroll.find_child("SendCard", true, false)
-		check(card == null or not _all_text(card).contains("Joined the army"), "%d: a new visit drops the message" % w)
+		check(not _all_text(ts).contains("Joined the army") and not _all_text(ts._strip).contains("joined"), "%d: a new visit drops the message" % w)
+		eq(_send(ts).text, "No troops to send", "%d: the Send button is back" % w)
 		_close()
 	_fresh(1500)
 	game.state["town"]["garrison"] = {"quay_guard": 8}
@@ -3241,20 +3293,21 @@ func test_a_send_says_who_joined_and_keeps_the_card() -> void:
 	var ts := _screen(true)
 	ts.show_page("troops")
 	ts.call_troops()
-	var card: Control = ts._scroll.find_child("SendCard", true, false)
-	check(_all_text(card).contains("Joined the army: 6 Quay Guards."), "Keep in town: the line names who left: " + _all_text(card))
+	check(_note(ts).text.contains("Joined the army: 6 Quay Guards."), "Keep in town: the line names who left: " + _note(ts).text)
+	eq(_strip_counts(ts), ["quay_guard:2"], "Keep in town: the strip shows the two who stayed")
 	ts._troops_at = -100000
-	_exact(ts, "Half").pressed.emit()
-	card = ts._scroll.find_child("SendCard", true, false)
-	check(not _all_text(card).contains("Joined the army"), "a change to Keep in town ends the message")
+	_exact(ts._strip, "Half").pressed.emit()
+	check(not _note(ts).text.contains("Joined the army"), "a change to Keep in town ends the message")
+	check(ts._strip.find_child("Joined", true, false) == null, "and the chip")
 	_close()
 
 # --- Away from Saltmere, the send card says where to stand (playtest F10) ---
 
-## Away from Saltmere and the signal posts, the send card says in two lines
-## where the hero must stand, that the troops wait, and what Auto-send does.
-## Each line stays on one line at every phone and desktop width.
-func test_away_the_send_card_says_where_to_stand() -> void:
+## Away from Saltmere and the signal posts, the Send button says that the
+## hero is away, and the army card says in two lines where the hero must
+## stand, that the troops wait, and what Auto-send does. Each line stays on
+## one line at every phone and desktop width.
+func test_away_the_army_card_says_where_to_stand() -> void:
 	for w in [1280, 1560, 1600]:
 		for auto in [false, true]:
 			_fresh(1500)
@@ -3264,15 +3317,15 @@ func test_away_the_send_card_says_where_to_stand() -> void:
 			ts.show_page("troops")
 			for i in range(3):
 				await game.get_tree().process_frame
-			var card: Control = ts._scroll.find_child("SendCard", true, false)
-			check(_exact(card, "Send troops to the hero").disabled, "%d: away, Send is off" % w)
-			var note: Label = card.find_child("Note", true, false)
 			var hero: String = game.state["hero"]["name"]
+			check(_send(ts).disabled, "%d: away, Send is off" % w)
+			eq(_send(ts).text, "%s is away" % hero, "%d: away, the button says why" % w)
+			var note := _note(ts)
 			var lines := note.text.split("\n")
 			eq(lines[0], "%s must stand at Saltmere's gate or a signal post." % hero, "%d: where to stand" % w)
 			eq(lines[1], "They wait here. Auto-send %s them on the way." % ("takes" if auto else "can take"), "%d: they wait, and Auto-send %s" % [w, auto])
 			eq(note.get_line_count(), 2, "%d, Auto-send %s: two lines, each on one line: %s" % [w, auto, note.text])
-			check(card.get_global_rect().encloses(note.get_global_rect()), "%d: the lines fit the card" % w)
+			check(_army_card(ts).get_global_rect().encloses(note.get_global_rect()), "%d: the lines fit the card" % w)
 			_close()
 
 # --- Pictures that look tappable answer a tap (playtest F18) ---------------
@@ -3367,10 +3420,10 @@ func test_the_joined_line_stays_on_one_line() -> void:
 			var ts := _screen(false, true, w, 720)
 			for i in range(4):
 				await game.get_tree().process_frame
-			_exact(ts._scroll.find_child("SendCard", true, false), "Send troops to the hero").pressed.emit()
+			_send(ts).pressed.emit()
 			for i in range(4):
 				await game.get_tree().process_frame
-			var note: Label = ts._scroll.find_child("SendCard", true, false).find_child("Note", true, false)
+			var note := _note(ts)
 			var want := "Joined the army: 26 troops." if garrison.size() > 2 else "Joined the army: 4 Quay Guards, 6 Briar Scouts."
 			eq(note.text, want, "%d: the line after a send of %d kinds" % [w, garrison.size()])
 			eq(note.get_line_count(), 1, "%d: one line: %s" % [w, note.text])
@@ -3409,37 +3462,28 @@ func test_the_new_next_building_glows_in_place() -> void:
 
 # --- Version 0.6.0: the town fills the screen --------------------------------
 
-## The green "+N" on the hero's row promises troops that a send gives now.
-## Away from Saltmere and the signal posts the send cannot happen, so the row
-## shows the army as it is, with no "+N" and no new picture. At the town the
-## same troops carry their "+N".
-func test_the_army_row_shows_gains_only_when_a_send_can_happen() -> void:
+## The army card shows the army as it is before a send, at the town, at a
+## signal post and away: no green "+N" and no new picture. Only the Send
+## button names what a send would move, and only where a send can happen.
+func test_the_army_card_shows_no_gain_before_a_send() -> void:
 	for at in [[false, false], [true, false], [false, true]]:
 		_fresh(1500)
+		var hero: String = game.state["hero"]["name"]
 		game.state["town"]["garrison"] = {"quay_guard": 8, "bell_warden": 2}
 		var ts := _screen(at[0], at[1], 1280, 720)
 		ts.show_page("troops")
 		for i in range(3):
 			await game.get_tree().process_frame
-		var card: Control = ts._scroll.find_child("SendCard", true, false)
-		var army: Control = card.find_child("Army", true, false)
-		var badges := []
-		var news := 0
-		for tile in _tiles(army):
-			if tile.badge != "":
-				badges.append(tile.badge)
-			if tile.band_text == "new":
-				news += 1
 		var can_send: bool = at[0] or at[1]
 		var where := "town" if at[0] else ("post" if at[1] else "away")
-		eq(_exact(card, "Send troops to the hero").disabled, not can_send, "%s: Send is %s" % [where, "on" if can_send else "off"])
-		if can_send:
-			check(not badges.is_empty(), "%s: the joining troops carry their +N" % where)
-			eq(news, 1, "%s: the Bell Wardens would start a new group" % where)
-		else:
-			eq(badges, [], "%s: no +N while the send cannot happen" % where)
-			eq(news, 0, "%s: no new picture while the send cannot happen" % where)
-			eq(_tiles(army).size(), game.state["army"].size(), "%s: the army as it is" % where)
+		eq(_send(ts).disabled, not can_send, "%s: Send is %s" % [where, "on" if can_send else "off"])
+		eq(_send(ts).text, "Send 10 to %s" % hero if can_send else "%s is away" % hero, "%s: the button's words" % where)
+		var want := []
+		for g in game.state["army"]:
+			want.append([g["type"], int(g["count"]), ""])
+		eq(_army_marks(ts), want, "%s: the army as it is, with no +N" % where)
+		for tile in _tiles(_army_card(ts)):
+			check(tile.band_text != "new", "%s: no new picture before the send" % where)
 		_close()
 
 ## A build that unlocks another building moves that building's card up to
@@ -3592,6 +3636,12 @@ func test_the_garrison_strip_shows_on_every_page() -> void:
 					var l := n as Label
 					if l.is_visible_in_tree():
 						check(l.get_minimum_size().x <= l.size.x + 1, "%s: label '%s' clipped" % [at, l.text])
+				var controls: Control = strip.find_child("SendControls", true, false)
+				eq(controls != null, pg == "troops", "%s: the send controls only on the Troops page" % at)
+				if controls != null:
+					check(r.encloses(controls.get_global_rect()), "%s: the controls fit the strip: %s" % [at, str(controls.get_global_rect())])
+					for tile in ts._strip.tiles():
+						check(not tile.get_global_rect().intersects(controls.get_global_rect()), "%s: a picture is clear of the controls" % at)
 			_close()
 
 ## The strip follows each change to the garrison at once: a hire marks the
@@ -3635,9 +3685,10 @@ func test_the_garrison_strip_follows_each_change() -> void:
 
 ## A tap on a picture in the garrison strip opens that group's closer look
 ## with its count, and Back closes it. A tap on "Garrison" opens the Troops
-## page, and on the Troops page it brings the send card into view. No tap on
-## the strip spends gold or moves troops, and a tap on it disarms an armed
-## Build button without building.
+## page, and on the Troops page it scrolls the list back to the recruits. On
+## the other pages the strip has no button, so no tap on it spends gold or
+## moves troops, and a tap on it disarms an armed Build button without
+## building.
 func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
 	for w in [1280, 1600]:
 		_fresh(5000)
@@ -3647,6 +3698,7 @@ func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
 			await game.get_tree().process_frame
 		var gold := int(game.state["gold"])
 		var army: Array = game.state["army"].duplicate(true)
+		eq(ts._strip.find_children("*", "Button", true, false).size(), 0, "%d: the strip has no button on the steward page" % w)
 		var tile: Control = ts._strip.tiles()[1]
 		await _tap_on(tile)
 		eq(_look(ts), "UnitLook", "%d: a tap on a picture opens its look" % w)
@@ -3662,14 +3714,15 @@ func test_a_tap_on_the_garrison_strip_looks_and_never_buys() -> void:
 		ts._scroll.scroll_vertical = 100000
 		for i in range(3):
 			await game.get_tree().process_frame
+		check(ts._scroll.scroll_vertical > 0, "%d: the list scrolled down" % w)
 		await _tap_on(ts._strip.find_child("Word", true, false))
 		for i in range(3):
 			await game.get_tree().process_frame
-		var send: Control = ts._scroll.find_child("SendCard", true, false)
-		check(ts._scroll.get_global_rect().intersects(send.get_global_rect()), "%d: on the Troops page it shows the send card" % w)
+		eq(ts._scroll.scroll_vertical, 0, "%d: on the Troops page it scrolls back to the recruits" % w)
 		ts.show_page("buildings")
 		for i in range(3):
 			await game.get_tree().process_frame
+		eq(ts._strip.find_children("*", "Button", true, false).size(), 0, "%d: the strip has no button on the Buildings page" % w)
 		var b := _build_button_in_view(ts)
 		b.pressed.emit()
 		check(ts.armed() == b, "%d: Build is armed" % w)
@@ -4246,3 +4299,160 @@ func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
 		ts.open_stock()
 		check(ts.armed() == null, "%d: opening the materials panel disarms Build" % w)
 		_close()
+
+# --- Round 2: the full-screen town -------------------------------------------
+
+## A beginner at 1560x720 hires guards, keeps a quarter in town and sends the
+## rest, all from the Troops tab and without a scroll. Every tap is a real
+## press and release on the screen: the Hire button on the guards' card, the
+## picker's Hire button, A quarter in the garrison strip and the Send button
+## beside it. Each target is whole on the screen and at least a touch target
+## high when the player taps it.
+func test_a_beginner_hires_keeps_and_sends_without_a_scroll() -> void:
+	# The headless window is small, and a press outside it reaches nothing,
+	# so the window takes the phone's size while the test taps.
+	var root := game.get_tree().root
+	var window := root.size
+	root.size = Vector2i(1560, 720)
+	_fresh(1500)
+	var hero: String = game.state["hero"]["name"]
+	var army := int(game.state["army"][0]["count"])
+	var ts := _screen(true, false, 1560, 720)
+	ts.show_page("troops")
+	for i in range(6):
+		await game.get_tree().process_frame
+	var screen := Rect2(0, 0, 1560, 720)
+	var view: Rect2 = ts._scroll.get_global_rect()
+	var strip: Rect2 = ts._strip.get_global_rect()
+	var hire := _hire_button(ts, "quay_guard")
+	check(view.encloses(hire.get_global_rect()) and hire.size.y >= UI.TOUCH, "the Hire button is whole in the list: %s" % str(hire.get_global_rect()))
+	await _tap_on(hire)
+	check(ts._dialog != null and ts._dialog.name == "Picker", "the tap opens the picker")
+	var ok := _exact(ts._dialog, "Hire 8 for 480 gold")
+	check(screen.encloses(ok.get_global_rect()), "the picker's Hire button is on the screen")
+	await _tap_on(ok)
+	for i in range(4):
+		await game.get_tree().process_frame
+	eq(game.state["town"]["garrison"], {"quay_guard": 8}, "eight guards wait in Saltmere")
+	eq(ts._scroll.scroll_vertical, 0, "after the hire the list has not moved")
+	eq(_strip_counts(ts), ["quay_guard:8"], "the strip shows the guards")
+	# A tap this soon after the hire is the second tap of a double tap.
+	await _wait_ms(TownScreen.get_script_constant_map()["BUILD_REPEAT_MS"] + 100)
+	var quarter := _exact(ts._strip, "A quarter")
+	check(strip.encloses(quarter.get_global_rect()) and quarter.size.y >= UI.TOUCH, "A quarter is whole in the strip")
+	await _tap_on(quarter)
+	eq(game.state["town"]["keep"], "quarter", "the tap keeps a quarter in town")
+	var send := _send(ts)
+	eq(send.text, "Send 6 to %s" % hero, "the Send button names the six who leave")
+	check(strip.encloses(send.get_global_rect()) and send.size.y >= UI.TOUCH and not send.disabled, "the Send button is whole and on")
+	await _tap_on(send)
+	eq(int(game.state["army"][0]["count"]), army + 6, "six join the hero")
+	eq(game.state["town"]["garrison"], {"quay_guard": 2}, "two stay in Saltmere")
+	eq(_strip_counts(ts), ["quay_guard:2"], "the strip shows the two who stayed")
+	check(_all_text(ts._strip).contains("6 joined %s" % hero), "the strip says who joined")
+	eq(ts._scroll.scroll_vertical, 0, "the player never scrolled")
+	_close()
+	root.size = window
+
+## The send controls fit the garrison strip at both phones and the desktop:
+## with nobody in Saltmere, with four kinds and an army of seven groups, just
+## after a send, and with the hero away. Every button is a whole touch
+## target, no text is cut off or under 18 units, and the pictures keep clear
+## of the controls.
+func test_the_send_controls_fit_the_strip() -> void:
+	var four := {"quay_guard": 12, "briar_scout": 8, "hillrunner": 4, "bell_warden": 2}
+	var seven := [{"type": "quay_guard", "count": 10}, {"type": "briar_scout", "count": 5}, {"type": "hillrunner", "count": 3},
+		{"type": "moth_swarm", "count": 6}, {"type": "quay_guard", "count": 4}, {"type": "briar_scout", "count": 2},
+		{"type": "hillrunner", "count": 1}]
+	for w in [1280, 1560, 1600]:
+		for c in ["empty", "seven groups", "sent", "away"]:
+			_fresh(1500)
+			game.state["town"]["garrison"] = {} if c == "empty" else four.duplicate()
+			if c == "seven groups":
+				game.state["army"] = seven.duplicate(true)
+			var ts := _screen(c != "away", false, w, 720)
+			ts.show_page("troops")
+			if c == "sent":
+				ts.call_troops()
+			for i in range(4):
+				await game.get_tree().process_frame
+			var at := "%d %s" % [w, c]
+			var r: Rect2 = ts._strip.get_global_rect()
+			var controls: Control = ts._strip.find_child("SendControls", true, false)
+			check(r.encloses(controls.get_global_rect()), "%s: the controls fit the strip" % at)
+			var buttons := 0
+			for n in controls.find_children("*", "Button", true, false):
+				var b := n as Button
+				buttons += 1
+				check(r.encloses(b.get_global_rect()), "%s: '%s' is inside the strip" % [at, b.text])
+				check(b.size.y >= UI.TOUCH, "%s: '%s' is %d tall" % [at, b.text, int(b.size.y)])
+				check(b.get_combined_minimum_size().x <= b.size.x + 1, "%s: '%s' clipped" % [at, b.text])
+				check(b.get_theme_font_size("font_size") >= 18, "%s: '%s' text is %d" % [at, b.text, b.get_theme_font_size("font_size")])
+			eq(buttons, 4 if c == "sent" else 5, "%s: the three shares, Send and Auto-send" % at)
+			for n in controls.find_children("*", "Label", true, false):
+				var l := n as Label
+				check(l.get_minimum_size().x <= l.size.x + 1, "%s: label '%s' clipped" % [at, l.text])
+				check(l.get_theme_font_size("font_size") >= 18, "%s: label '%s' is %d" % [at, l.text, l.get_theme_font_size("font_size")])
+			for tile in ts._strip.tiles():
+				check(tile.size.x >= UI.TOUCH and tile.size.y >= UI.TOUCH, "%s: a picture is %s" % [at, str(tile.size)])
+				check(not tile.get_global_rect().intersects(controls.get_global_rect()), "%s: a picture is clear of the controls" % at)
+				check(r.encloses(tile.get_global_rect()), "%s: a picture fits the strip" % at)
+			_close()
+
+## While a full page covers the painting, the painting draws nothing at rest:
+## no frame of its own and none of its light layers, and it stops its clock.
+## The steward page shows the painting again, and its motion starts again.
+func test_a_full_page_holds_the_painting_still() -> void:
+	var sound: Node = game.get_node("/root/Sound")
+	var reduced: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	_fresh(1500)
+	game.state["town"]["garrison"] = {"quay_guard": 4}
+	var ts := _screen(true)
+	var draws := [0]
+	var count := func(): draws[0] += 1
+	ts.vista.draw.connect(count)
+	for c in ts.vista.get_children():
+		(c as CanvasItem).draw.connect(count)
+	await _wait_ms(300)
+	check(draws[0] > 0, "the steward page: the painting moves (%d draws)" % draws[0])
+	for pg in ["buildings", "troops", "hero"]:
+		ts.show_page(pg)
+		for i in range(3):
+			await game.get_tree().process_frame
+		draws[0] = 0
+		await _wait_ms(400)
+		eq(draws[0], 0, "%s: the covered painting draws nothing at rest" % pg)
+		check(not ts.vista.is_processing(), "%s: the painting's clock stops" % pg)
+	# A purchase on a full page changes the town, and the painting waits.
+	ts.show_page("buildings")
+	draws[0] = 0
+	ts._build("inn")
+	await _wait_ms(200)
+	eq(draws[0], 0, "a build under a full page draws nothing in the painting")
+	ts.show_page("steward")
+	draws[0] = 0
+	await _wait_ms(300)
+	check(draws[0] > 0, "the steward page: the painting moves again")
+	check(ts.vista.is_processing(), "and its clock runs")
+	check(ts.vista.built.has("inn"), "the painting shows the inn built under the page")
+	sound.reduced_motion = reduced
+	_close()
+
+## The Anchor Forge card shows the forge painting (assets/art/forge.png):
+## the anvil and the furnace, with no drawn glow on top. No building picture
+## draws a glow of its own.
+func test_the_forge_card_shows_the_forge_painting() -> void:
+	var Art: Script = load("res://assets/art/art.gd")
+	eq(Art.BUILDINGS["forge"]["sheet"], "forge", "the forge has its own painting")
+	for k in Art.BUILDINGS:
+		check(not Art.BUILDINGS[k].has("glow"), "%s: no drawn glow" % k)
+	var tex: AtlasTexture = Art.building("forge")
+	eq(tex.atlas.resource_path, "res://assets/art/forge.png", "the forge picture comes from forge.png")
+	eq(tex.region, Rect2(Vector2.ZERO, tex.atlas.get_size()), "the whole painting")
+	_fresh(1500)
+	var ts := _screen(true)
+	ts.show_page("buildings")
+	var pic: Control = ts._cards["forge"].find_child("Picture_forge", true, false)
+	check(pic != null and pic.key == "forge", "the forge card has the forge picture")
+	_close()

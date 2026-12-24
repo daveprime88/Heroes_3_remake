@@ -97,14 +97,6 @@ func _draw() -> void:
 			var rx := dest.size.x * (0.46 - i * 0.08)
 			_ellipse(foot, Vector2(rx, rx * 0.18), Color(0, 0, 0, 0.2))
 		draw_texture_rect(unit, dest, false, b.get("tint", Color.WHITE))
-	if b.has("glow"):
-		# A forge fire: soft rings of warm light around a bright core.
-		var g: Vector3 = b["glow"]
-		var c := pic.position + Vector2(g.x, g.y) * pic.size
-		var r := g.z * pic.size.y
-		for i in range(6):
-			draw_circle(c, r * (1.0 - i * 0.15), Color(1.0, 0.5, 0.12, 0.1), true, -1.0, true)
-		draw_circle(c, r * 0.22, Color(1.0, 0.86, 0.5, 0.55), true, -1.0, true)
 
 func _ellipse(c: Vector2, r: Vector2, col: Color) -> void:
 	var pts := PackedVector2Array()

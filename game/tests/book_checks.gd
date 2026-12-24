@@ -4,7 +4,7 @@ extends RefCounted
 ## What is wrong with the spellbook in `cover`, the holder that
 ## `Spellbook.cover()` made, on a screen whose area is `screen` in global
 ## coordinates. An empty list means: the backdrop is opaque and covers the
-## screen, the book fills it, both pages and all six cards lie inside it in
+## screen and the whole window, the book fills the screen, both pages and all six cards lie inside it in
 ## the same order as before, each card uses most of its page's width and
 ## shows every line of its text, the hint fits the band above the pages, and
 ## Close is a full touch target in the top right corner.
@@ -18,8 +18,9 @@ static func problems(cover: Control, screen: Rect2) -> Array:
 	else:
 		if back.color.a < 1.0:
 			out.append("the backdrop lets %.2f through" % (1.0 - back.color.a))
-		if not back.get_global_rect().is_equal_approx(screen):
-			out.append("the backdrop covers %s, not %s" % [back.get_global_rect(), screen])
+		var window := cover.get_viewport().get_visible_rect()
+		if not back.get_global_rect().grow(0.5).encloses(screen) or not back.get_global_rect().grow(0.5).encloses(window):
+			out.append("the backdrop covers %s, not %s and the window %s" % [back.get_global_rect(), screen, window])
 	var book: Control = cover.find_child("Spellbook", true, false)
 	if book == null:
 		return out + ["no book"]

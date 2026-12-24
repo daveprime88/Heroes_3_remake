@@ -1877,6 +1877,26 @@ func test_the_battle_spellbook_covers_the_field() -> void:
 		eq(bs.battle.commands.size(), 0, "width %d: choosing casts nothing" % w)
 		_close_sized(bs)
 
+## On a phone with a cutout the battle keeps to the safe area, and its
+## painting reaches into the strip beside the cutout. The spellbook's backdrop
+## covers that strip too, while its pages stay inside the safe area.
+func test_the_battle_spellbook_backdrop_covers_the_strip_beside_a_cutout() -> void:
+	var bs := _screen_sized(_data([{"type": "quay_guard", "count": 10}], [{"type": "fog_wisp", "count": 7}]), Vector2(1232, 720))
+	var host: Control = bs.get_parent()
+	var window: Rect2 = host.get_viewport().get_visible_rect()
+	host.position = Vector2(window.size.x - 1232.0, 0)
+	await game.get_tree().process_frame
+	bs._open_spells()
+	eq(BookChecks.problems(bs._spell_popup, host.get_global_rect()), [], "the book in the safe area, the backdrop over the window")
+	var back: Control = bs._spell_popup.get_node("Backdrop")
+	check(back.get_global_rect().position.x <= 0.0, "the backdrop covers the strip beside the cutout: %s" % back.get_global_rect())
+	# A half turn moves the cutout to the other side without a new window size.
+	host.position = Vector2.ZERO
+	await game.get_tree().process_frame
+	eq(BookChecks.problems(bs._spell_popup, host.get_global_rect()), [], "after a half turn")
+	check(back.get_global_rect().end.x >= window.end.x, "the backdrop covers the strip on the other side: %s" % back.get_global_rect())
+	_close_sized(bs)
+
 ## A spell new to the spellbook puts a gold mark on Spells. Opening the book
 ## removes it, also for the next battle.
 func test_spells_carries_a_mark_for_a_new_spell() -> void:

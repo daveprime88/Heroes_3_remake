@@ -3522,6 +3522,28 @@ func test_sites_and_finds_are_named_and_marked() -> void:
 	eq(adv.minimap.site_marks.get("quarry", ""), "open", "the minimap marks the quarry as still to claim")
 	check(not adv.minimap.site_marks.has("foundry"), "the minimap hides a site in the fog")
 
+## On a phone with a cutout the map keeps to the safe area. The spellbook
+## from the hero sheet covers the whole window on its backdrop, also the
+## strip beside the cutout, while its pages stay inside the safe area.
+func test_the_hero_sheet_spellbook_backdrop_covers_the_strip_beside_a_cutout() -> void:
+	await _make("spellcaster", World.START, func(): pass, 1232)
+	var window: Rect2 = holder.get_viewport().get_visible_rect()
+	holder.position = Vector2(window.size.x - 1232.0, 0)
+	await _frames(1)
+	var sheet: Control = adv.open_sheet(-1)
+	for button in sheet.find_children("*", "Button", true, false):
+		if button.text == "Spellbook":
+			button.pressed.emit()
+	await _frames(2)
+	var cover: Control = holder.get_child(-1)
+	eq(BookChecks.problems(cover, holder.get_global_rect()), [], "the book in the safe area, the backdrop over the window")
+	var back: Control = cover.get_node("Backdrop")
+	check(back.get_global_rect().position.x <= 0.0, "the backdrop covers the strip beside the cutout: %s" % back.get_global_rect())
+	cover.queue_free()
+	sheet.queue_free()
+	holder.position = Vector2.ZERO
+	await _frames(1)
+
 ## From the hero sheet the spellbook covers the whole screen on an opaque
 ## backdrop, so no map shows. Its pages use the width at 1600, 1560 and
 ## 1280. It takes Back before the sheet, and Close returns to the sheet.

@@ -4673,6 +4673,22 @@ func test_the_spellbook_covers_the_town_at_every_width() -> void:
 		check(ts._dialog == null, "width %d: Close closes the book" % w)
 		_close()
 
+## On a phone with a cutout the town screen keeps to the safe area, but the
+## spellbook's backdrop covers the whole window, so no building shows in the
+## strip beside the cutout. The pages stay inside the safe area.
+func test_the_town_spellbook_backdrop_covers_the_strip_beside_a_cutout() -> void:
+	_wren_high()
+	var ts := _screen(true, false, 1232)
+	var window: Rect2 = _holder.get_viewport().get_visible_rect()
+	_holder.position = Vector2(window.size.x - 1232.0, 0)
+	ts.show_page("hero")
+	_exact(ts, "Spellbook").pressed.emit()
+	await game.get_tree().process_frame
+	eq(BookChecks.problems(ts._dialog, _holder.get_global_rect()), [], "the book in the safe area, the backdrop over the window")
+	var back: Control = ts._dialog.get_node("Backdrop")
+	check(back.get_global_rect().position.x <= 0.0, "the backdrop covers the strip beside the cutout: %s" % back.get_global_rect())
+	_close()
+
 ## A spell that a building taught has a gold mark on its card on the Hero
 ## page until the spellbook opens. The mark does not come back.
 func test_a_new_spell_card_is_marked_until_the_book_opens() -> void:

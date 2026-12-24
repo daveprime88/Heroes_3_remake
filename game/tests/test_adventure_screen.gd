@@ -3004,3 +3004,29 @@ func test_the_end_day_glow_holds_still_once_settled() -> void:
 	check(adv._end_day_glow, "settled: the gold frame stays")
 	Calm.touched()
 	sound.reduced_motion = before
+
+## A glide of the view, as the Hero and Goal buttons make, moves the camera in
+## a tween, after the map's _process. The map redraws its top layer for each
+## step of the glide, so the objective arrow stays at the edge of the view and
+## the world layer covers the view.
+func test_a_camera_glide_redraws_the_top_layer_on_each_step() -> void:
+	var sound: Node = tree.root.get_node("Sound")
+	var before: bool = sound.reduced_motion
+	sound.reduced_motion = false
+	await _make("guardian", World.START)
+	await _frames(3)
+	var mv: Control = adv.map
+	adv.look_at_world(mv.cell_center(Vector2i(14, 22)))
+	var last: Vector2 = mv.cam
+	var steps := 0
+	for i in 30:
+		# The frame has ended: the tween moved the camera and the map drew.
+		await tree.process_frame
+		if mv.cam.distance_to(last) < 0.5:
+			continue
+		steps += 1
+		check(mv._top_cam == mv.cam, "step %d: the top layer drew at the camera that shows it" % steps)
+		check(not mv._drifted(mv._world_cam, mv._world_margin), "step %d: the world layer covers the view" % steps)
+		last = mv.cam
+	check(steps >= 5, "the view glides in several steps: %d" % steps)
+	sound.reduced_motion = before

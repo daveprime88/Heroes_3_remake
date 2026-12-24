@@ -1835,6 +1835,33 @@ func test_the_level_up_page_hides_what_is_behind_it() -> void:
 		check((ov.get_child(0) as ColorRect).color.a >= 0.89, "a dark backdrop on the map")
 	_kill()
 
+## The level sting plays when the level-up page opens. The choice is silent,
+## so one level-up plays the sting once.
+func test_one_level_up_plays_the_level_sting_once() -> void:
+	_new_save("spellcaster", 76)
+	game.state["hero"]["xp"] = Progression.LEVEL_XP[1]
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	var ov: Control = null
+	for c in main.get_children():
+		if c.has_meta("levelup") and not c.is_queued_for_deletion():
+			ov = c
+	check(ov != null, "the level-up opens")
+	if ov == null:
+		return
+	var opened := int(Sound._last_sfx.get("level", -1))
+	check(opened >= 0, "the sting plays when the page opens")
+	await _wait(0.2)
+	var chooses := ov.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose")
+	check(chooses.size() > 0, "the page offers a choice")
+	if chooses.size() > 0:
+		chooses[0].pressed.emit()
+		await _frames(3)
+		eq(game.state["hero"]["picks"].size(), 1, "the choice is made")
+		eq(int(Sound._last_sfx.get("level", -1)), opened, "the choice plays no second sting")
+	_kill()
+
 ## Begin answers at once: the button reads Setting out, and the rest of the
 ## hero choice takes no tap, while the map is built. Two presses start one
 ## adventure. Back does not close the choice once Begin is pressed.

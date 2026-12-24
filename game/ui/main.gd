@@ -710,7 +710,8 @@ func show_levelup() -> void:
 		var card := UpgradeCard.build(Game.state, key, func():
 			if h["ov"].is_queued_for_deletion() or not Progression.choose(Game.state, key):
 				return
-			Sound.sfx("level")
+			# The level sting plays once, when the page opens, so the
+			# choice itself is silent.
 			Game.save()
 			Game.changed.emit()
 			h["ov"].queue_free()

@@ -1352,7 +1352,11 @@ func _restore_journey() -> void:
 	planned["expected"] = Journey.total(r["found"])
 	journey = planned
 	_show_route(r["found"])
-	_info.text = "Walk on to %s when you are ready." % label
+	# The words name the button that the sidebar shows.
+	if _can_walk_today():
+		_info.text = "Walk on to %s when you are ready." % label
+	else:
+		_info.text = "Tap Camp and walk on to rest here and go on to %s." % label
 	_refresh()
 
 ## The rest of the journey's way, as {path, costs}, without a new search.

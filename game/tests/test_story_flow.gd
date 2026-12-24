@@ -2427,3 +2427,33 @@ func test_a_cancelled_journey_stays_cancelled_after_continue() -> void:
 	check(main.adventure.journey.is_empty(), "no journey after Continue")
 	check(main.adventure.map.preview.is_empty(), "the map shows no way")
 	_kill()
+
+## After Continue, the hint line of a journey that comes back names the
+## button that the sidebar shows: Camp and walk on for a hero out of moves,
+## Walk on for a hero who can still step toward the goal.
+func test_a_journey_after_continue_names_the_button_it_shows() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var found: Dictionary = game.find_path(game.hero_pos(), Vector2i(12, 2), true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	# The app stops here, with the hero out of moves for today.
+	await _continue_game()
+	await _frames(2)
+	var again: Control = main.adventure
+	check(not again.journey.is_empty(), "the journey is back")
+	eq(again._action_btn.text, "Camp and walk on", "the button")
+	check(again._info.text.begins_with("Tap Camp and walk on"), "the hint names the button: " + again._info.text)
+	# The same journey on a new day, with the moves full again.
+	game.state["hero"]["mp"] = int(game.stats()["max_mp"])
+	game.save()
+	await _continue_game()
+	await _frames(2)
+	again = main.adventure
+	eq(again._action_btn.text, "Walk on", "the button on a new day")
+	check(again._info.text.begins_with("Walk on to"), "the hint names the button: " + again._info.text)
+	_kill()

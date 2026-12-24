@@ -3580,6 +3580,50 @@ func test_the_steward_says_what_it_skips_and_keeps() -> void:
 	check(ts.find_child("Skips", true, false) == null, "no building is skipped when none is built")
 	_close()
 
+## With Auto-build on, the pin over the painting and the "Next" tag on the
+## Buildings page name the building that Hester builds next, as the Steward
+## page does. When she skips the plan's next building for its materials, they
+## follow her, not the plan. With Auto-build off they show the plan's choice.
+func test_the_next_pin_follows_the_building_hester_builds() -> void:
+	_fresh(3000)
+	game.state["town"]["plan"] = "defence"
+	game.state["town"]["auto_build"] = true
+	game.state["town"]["built"]["briar"] = true
+	game.state["town"]["built"]["stables"] = true
+	game.state["stock"] = {"timber": 5, "stone": 0, "bronze": 3}
+	eq(Town.next_building(game.state["town"])["key"], "belltower", "the plan wants the Bell Tower")
+	eq(Forecast.outlook(game.state)["tomorrow"]["built"], ["inn"], "Hester builds the Seaside Inn tomorrow")
+	eq(Forecast.marked_next(game.state), "inn", "the town marks the Seaside Inn")
+	var ts := _screen(true)
+	ts.show_page("steward")
+	await game.get_tree().process_frame
+	eq(ts.find_child("NextBuilding", true, false).get_meta("building"), "inn", "the Steward page names the Seaside Inn")
+	eq(ts._pin.text, "Next: Seaside Inn", "the pin names the same building")
+	ts.show_page("buildings")
+	await game.get_tree().process_frame
+	var top := ""
+	var best := INF
+	for k in ts._cards:
+		var y: float = ts._cards[k].get_global_rect().position.y
+		if y < best:
+			best = y
+			top = k
+	eq(top, "inn", "the first card is the building Hester builds next")
+	eq(ts._cards["inn"].find_child("Picture_inn", true, false).tag, "Next", "it carries the Next tag")
+	eq(ts._cards["belltower"].find_child("Picture_belltower", true, false).tag, "", "the skipped Bell Tower has no tag")
+	ts.open_building("inn")
+	eq(ts._dialog.find_child("Picture_inn", true, false).tag, "Next", "the closer look says Next too")
+	_close()
+	game.state["town"]["auto_build"] = false
+	eq(Forecast.marked_next(game.state), "belltower", "without Auto-build the plan's choice is marked")
+	ts = _screen(true)
+	await game.get_tree().process_frame
+	eq(ts._pin.text, "Plan suggests: Bell Tower", "pin: " + ts._pin.text)
+	_close()
+	game.state["town"]["auto_build"] = true
+	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
+	eq(Forecast.marked_next(game.state), "belltower", "when every building lacks a material, the plan's choice is marked")
+
 ## Arming a purchase of a material, or a Build button with materials, keeps
 ## the page as wide as it was, so the second tap lands where the first did.
 func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:

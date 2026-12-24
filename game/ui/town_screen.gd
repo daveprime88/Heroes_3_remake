@@ -100,10 +100,10 @@ func _ready() -> void:
 	_pin.focus_mode = Control.FOCUS_ACCESSIBILITY
 	_pin.pressed.connect(func():
 		Sound.sfx("tap")
-		var nb := Town.next_building(Game.state["town"])
-		if not nb.is_empty():
+		var next := Forecast.marked_next(Game.state)
+		if next != "":
 			show_page("buildings")
-			focus_building(nb["key"]))
+			focus_building(next))
 	add_child(_pin)
 
 	_build_top_bar()
@@ -260,14 +260,14 @@ static func _sort_now(n: Node) -> void:
 ## The "Next" tag floats above the building Hester builds next. It hides when
 ## the panel or the top bar would cover it.
 func _place_pin() -> void:
-	var nb := Town.next_building(Game.state["town"])
-	if nb.is_empty() or not Vista.PLACES.has(nb["key"]):
+	var next := Forecast.marked_next(Game.state)
+	if next == "" or not Vista.PLACES.has(next):
 		_pin.visible = false
 		return
 	var auto: bool = Game.state["town"]["auto_build"]
-	_pin.text = ("Next: " if auto else "Plan suggests: ") + Town.BUILDINGS[nb["key"]]["name"]
+	_pin.text = ("Next: " if auto else "Plan suggests: ") + Town.BUILDINGS[next]["name"]
 	_pin.size = _pin.get_combined_minimum_size()
-	var r: Rect2 = vista.screen_rect(Vista.PLACES[nb["key"]]["rect"])
+	var r: Rect2 = vista.screen_rect(Vista.PLACES[next]["rect"])
 	var pos := Vector2(r.get_center().x - _pin.size.x * 0.5, r.position.y - _pin.size.y - 4)
 	pos.x = clampf(pos.x, MARGIN, size.x - MARGIN - _pin.size.x)
 	pos.y = maxf(pos.y, TOP_BAR)
@@ -1123,7 +1123,8 @@ func _card_width() -> float:
 	var pw := clampf(size.x * 0.45, 480.0, 700.0) if size.x > 0.0 else 576.0
 	return floorf((pw - 36.0 - 14.0 - 14.0 - 10.0) * 0.5)
 
-## The building the plan suggests comes first, as a wide card that glows.
+## The building marked next (`Forecast.marked_next`) comes first, as a wide
+## card that glows.
 ## The other buildings follow in groups. Two cards share a row, and a group
 ## with an odd number of cards ends with a wide card, so no row has a gap.
 ## Built buildings are small cards, three to a row. While the page stays
@@ -1133,17 +1134,18 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 	_cards_width = _card_width()
 	if _building_rows.is_empty():
 		_building_rows = _building_order(town)
+	var next := Forecast.marked_next(Game.state)
 	for row in _building_rows:
 		match row[0]:
-			"next": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
+			"next": _add_card(v, row[1], _wide_card(row[1], town, next == row[1]))
 			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
 			"caption": v.add_child(_caption(row[1]))
 			"built": _fill_built(v, row[1])
-			"wide": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
+			"wide": _add_card(v, row[1], _wide_card(row[1], town, next == row[1]))
 			"pairs":
 				var grid := _grid(2)
 				for k in row[1]:
-					_add_card(grid, k, _building_card(k, town))
+					_add_card(grid, k, _building_card(k, town, next == k))
 				v.add_child(grid)
 
 ## The rows of the Buildings page, in order: ["next", key], ["hint"],
@@ -1151,7 +1153,8 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 func _building_order(town: Dictionary) -> Array:
 	var rows := []
 	var plan: Dictionary = Town.PLANS[town["plan"]]
-	var nb := Town.next_building(town)
+	var next := Forecast.marked_next(Game.state)
+	var nb := {} if next == "" else {"key": next}
 	var groups := {"ready": [], "waiting": [], "story": [], "built": []}
 	for k in Town.BUILDINGS:
 		var b: Dictionary = Town.BUILDINGS[k]
@@ -1212,12 +1215,11 @@ func _next_tag(town: Dictionary) -> String:
 ## A card: the building's own picture, its name, what it gives as a picture
 ## and a number, one short line, and its state. A tap on the picture or the
 ## name opens the closer look. A tap elsewhere rings the building in Saltmere.
-func _building_card(key: String, town: Dictionary) -> PanelContainer:
+func _building_card(key: String, town: Dictionary, is_next: bool) -> PanelContainer:
 	var w := _card_width()
 	var look := Info.state(Game.state, key)
-	# After a build the cards keep their places, so the plan's new next
-	# building can be a card in a group. It glows there.
-	var is_next: bool = Town.next_building(town).get("key", "") == key
+	# After a build the cards keep their places, so the new next building can
+	# be a card in a group. It glows there.
 	var col := UI.vbox(6)
 	col.add_child(_card_picture(key, look, w - 20.0, is_next))
 	_card_text(col, key, town, look, is_next)
@@ -1637,8 +1639,7 @@ func open_building(key: String, back := Callable()) -> void:
 	var row := UI.hbox(20)
 	row.custom_minimum_size.x = wide - 36.0
 	var pic := Info.picture(key, look, pw, roundf(pw / 1.5))
-	var nb := Town.next_building(town)
-	if not nb.is_empty() and nb["key"] == key:
+	if Forecast.marked_next(Game.state) == key:
 		pic.tag = _next_tag(town)
 	pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(pic)

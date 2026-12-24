@@ -213,3 +213,37 @@ No real phone has run any version. Nobody has run the Windows build.
 | A test run once ended with "ERROR: 8 resources still in use at exit" | The cause is likely, not proven: the error appears when a sound playback is still held at exit. Each runner waits at most 0.5 s for the engine to free them, and under a heavy load it can need longer. A runner now waits two more seconds when that happens. | Eight sound runs in parallel did not repeat the error. With the wait cut to zero in a scratch copy, the error appeared, and the extra wait removed it. Shot scripts that quit without releasing the sound showed the same error. Not checked on a device. |
 
 These points were not worked on and stay open: the game closes when the Android font size changes while it runs; Android Back does nothing on the defeat panel; for 3 seconds after a scene, a tap on the lower middle of the map does nothing; the third lantern has no sound of its own; a building that the last build unlocked stays under "Needs another building first" until the Buildings tab opens again; and a "+N" badge shows on the hero's row of the Troops tab while the send is disabled.
+
+## Version 0.6.0: materials, guarded sites, a full-screen town and lower power use
+
+**What the build holds.** Version 0.6.0 (version code 7) was built from `7579706`. Its SHA-256 starts `6355248c`. It adds three materials: timber, stone and bell bronze. A new game starts with 4, 4 and 1. A sawmill, a quarry and a bell foundry each stand behind an enemy camp, and nine finds lie on the map, three of them log pages. The sidebar has a material row that opens a panel, and the Moonlit Market sells materials. The town tabs fill the screen, with a garrison strip under each one, and the Troops strip holds Keep in town, Send and Auto-send. The spellbook fills the screen and marks a new spell in gold. The morning report names a material that Hester waits for and counts the days to new recruits. Battles have a painted mill field, forecast pills, and one line per spell on the level-up cards. The defeat panel names the help. On the map there are painted stalls, a tap guard after a dialogue, a detour hint with a number, and the homecoming boat. For power, the game caps at 60 frames per second, drops to 30 at rest, and stops drawing after a minute with no touch, and the ground and the objects move together in a drag.
+
+**The playtest, on the interim package.** An Opus agent played for about 77 minutes on the Pixel 6a emulator, which draws in software and has no sound. The package installed over 0.5.0 with `adb install -r`. Continue on the 0.5.0 save said that the latest save was damaged and loaded the save before it, as in the 0.5.0 retest. The agent then played a new adventure as Wren with Bram, the pair that earlier testers used least, to the flotilla ending on day 12 at level 7, with 10 battles won, 4 of 4 hearths and 3 of 4 memories. It claimed all three sites, took the three log pages, bought bell bronze at the market and hired with it, and used Keep in town, Send and Auto-send. Last, it started a Thea adventure with Auto-build on and the reserve at 0, and ended days until the day 7 report said "Hester waits for 1 timber for the Seaside Inn." The game did not crash and lost no progress, and the log showed no ERROR or SCRIPT ERROR line from the game. The report, 363 screenshots, the action log and the log are in `build/review/playtest-0.6.0/`.
+
+| Check | Result on the emulator |
+| --- | --- |
+| Home after 70 s of rest | The battle came back at once. The map and the town came back, then showed one black frame about 2 s after the resume, also after only 5 s of rest (F03). |
+| The first tap after 70 s with no touch | End day answered the first tap. |
+| Frames at rest | The map drew 108 frames in the 10 s after a touch and none 72 to 82 s after it. The town drew 114 and none. The software renderer stays near 11 frames per second, so the 60 and 30 fps limits were not checked. |
+| A drag | Trees, houses and the hero stayed on their ground in a screenshot taken during the drag. |
+| Taps after a dialogue | Three taps on the last intro page planned no walk. The next tap on the map planned one. |
+| Android Back | It closed the spellbook from the hero sheet, the Hero tab and the battle. On the Hero tab it went to the Steward tab. On the material panel it failed (F01). The defeat panel was not reached. |
+
+| Finding | Severity | What the agent saw |
+| --- | --- | --- |
+| F01 Back does not close the gold and materials panel | Important | On the map, Back opened the Menu over the panel, and a second Back left the panel open. In the town, Back closed the whole town. The panel is a child of the map or the town screen, and `main.gd` looks for the "closable" mark only on its own top child. |
+| F02 A tap on a candle's flame does nothing | Small | Three taps on the Quill candle's flame did nothing. A tap on the gold ring at its base opened it. |
+| F03 A black frame after Home | Small | One black frame about 2 s after each resume on the map and in the town, whether or not the map had been idle. It may be the emulator. |
+| F04 The morning news is cut off | Small | When the detour hint took the first line, the news line ended with "Hester built". |
+| F05 The claim toast of a site was hard to read | Small | Taken 3 to 4 s after Continue, the toast that names the foundry's daily bronze was almost transparent. The emulator is slow to open the map, so a phone may show it longer. |
+| F06 The Steward card and the report differ | Small | The report said that Hester waits for timber for the Seaside Inn. The Steward card showed the Harbour Granary with "450 more gold needed". |
+| F07 A route hint stays after its route is gone | Small | After a tap on a candle cleared the route, the hint line still said "Walk here: 10 moves". |
+| F08 The 0.5.0 save opened as damaged | Small | The latest save was not complete JSON, and the save before it loaded with the start stock of materials. The 0.5.0 retest traced the same message to an earlier `adb emu kill`. The agent could not read the file, so the upgrade is not ruled out. |
+
+The agent liked the material panel, which says where each material comes from, the building cards that say "1 more bell bronze needed" with a Buy button, the site panels that say what a site sends each morning, the gold mark on a new spell, the forecast pills, the detour hint with its number, and the homecoming with the boats and the moth lights.
+
+**Not checked.** The defeat panel and Android Back on it, because the agent lost no battle and the battle has no retreat. The 60 and 30 fps limits. Sound. A real phone, its heat and its battery. The Defence and Magic plans with materials. The relic lamp, the Pell candle, the harbour scholar, Odile and the marsh path. A change of the Android font size. Whether the 0.5.0 save was damaged before the upgrade.
+
+**Verdict.** "Yes, I would give version 0.6.0 to a beginner tomorrow." Nothing blocks a beginner. F01 should be fixed first if there is time, because the materials are the main new feature and Back is how many Android players close a panel. The panel's Close button works, so a beginner is not stuck.
+
+No real phone has run version 0.6.0.

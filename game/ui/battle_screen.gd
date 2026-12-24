@@ -1558,6 +1558,8 @@ func _draw() -> void:
 	var reach := {}
 	if can:
 		reach = battle.reach(act)
+	# The forecast's place is set before the figures draw. See _forecast_layout().
+	var pills := _forecast_layout() if can else []
 	_draw_backdrop()
 	# The bands sit under the stacks: they darken the art behind the bars, never a creature.
 	_draw_hud_backing()
@@ -1603,7 +1605,7 @@ func _draw() -> void:
 	_draw_projectile()
 	fx.draw(self, FX.AIR)
 	if can:
-		_draw_preview_labels(act)
+		_draw_preview_labels(pills)
 	fx.draw_ambient_air(self, size, _bg_rect(), LIGHTS.get(terrain, []), reduced)
 	draw_set_transform(Vector2.ZERO)
 	var font := get_theme_default_font()
@@ -1941,69 +1943,117 @@ func _stack_beside(s: Dictionary, c: Vector2, side: float) -> bool:
 	return false
 
 ## Expected results on the field, stacked over the target so the kills and the
-## counter-strike read together. Near the top bar they move under its feet.
-func _draw_preview_labels(_act: Dictionary) -> void:
-	if _pv.is_empty():
-		return
+## counter-strike read together. See _forecast_layout().
+func _draw_preview_labels(pills: Array) -> void:
 	var font := get_theme_default_font()
-	if _pv.has("multi"):
-		# One smaller label per stack. A label near the top bar stays just under
-		# the bar: below the feet it would cover the label of the stack beneath.
-		for m in _pv["multi"]:
-			_labels_over(font, m["target"], [[m["text"], m["color"], 18]], true)
-		return
-	var lines := [[_pv["text"], _pv["color"], 22]]
-	var react: String = _pv.get("react", "")
-	if react != "":
-		lines.append([react, Color(1.0, 0.7, 0.4), 17])
-	_labels_over(font, _pv["target"], lines)
-
-## Draws `lines` of [text, colour, size] over a stack. See _pill_layout().
-func _labels_over(font: Font, id: int, lines: Array, clamp_top := false) -> void:
-	for p in _pill_layout(font, id, lines, clamp_top):
+	for p in pills:
 		_pill(font, p)
 
+## Where every forecast pill of the current preview goes, as {rect, text,
+## color, size}. _draw() asks for it before it draws the figures, so the space
+## for the pills is set aside first. A Starfall forecast has one smaller pill
+## for each enemy stack. They are placed from the top row down, and a pill
+## never covers a pill placed before it.
+func _forecast_layout() -> Array:
+	if _pv.is_empty():
+		return []
+	var font := get_theme_default_font()
+	if not _pv.has("multi"):
+		var lines := [[_pv["text"], _pv["color"], 22]]
+		var react: String = _pv.get("react", "")
+		if react != "":
+			lines.append([react, Color(1.0, 0.7, 0.4), 17])
+		return _pill_layout(font, _pv["target"], lines)
+	var multi: Array = _pv["multi"].filter(func(m): return disp.has(m["target"]))
+	multi.sort_custom(func(a, b): return disp[a["target"]]["pos"].y < disp[b["target"]]["pos"].y)
+	var placed := []
+	for m in multi:
+		placed += _pill_layout(font, m["target"], [[m["text"], m["color"], 18]], placed)
+	return placed
+
 ## Where the pills for `lines` over stack `id` go, as {rect, text, color, size}.
-## They go above the stack's head, under its feet, beside it on the left or the
-## right, or over its head just below the top bar. A place must stay between
-## the top bar and the log line. Of the places that fit, the one that covers
-## the least of the other figures and of the stack's own count wins, in that
-## order on a tie. With `clamp_top` they stay above the head, just below the bar.
-func _pill_layout(font: Font, id: int, lines: Array, clamp_top := false) -> Array:
+## The places to try are above the stack's head, under its feet, beside it on
+## the left or the right, low beside it, over its head just below the top bar,
+## and beside it one hex further out. A place must stay between the top bar and the log line. A pill never
+## covers a face, a count plate, a shield or a pill in `taken` where a place
+## that fits avoids them all. Of those places, the one that covers the least of
+## the figures wins, and on a tie the first in the order above.
+func _pill_layout(font: Font, id: int, lines: Array, taken: Array = []) -> Array:
 	var t := battle.stack_by_id(id)
 	if t.is_empty() or not battle.alive(t):
 		return []
+	var sz := _sprite_size(t["type"])
 	var feet := _feet(t["id"])
-	var head := feet.y - _sprite_size(t["type"]).y - 16.0
-	if clamp_top:
-		return _pills_at(font, feet.x, maxf(head, 84.0), -32.0, lines)
+	var head := feet.y - sz.y - 16.0 - (9.0 if _hovers(t["type"]) else 0.0)
 	var above := _pills_at(font, feet.x, head, -32.0, lines)
 	var top := INF
 	for p in above:
 		top = minf(top, (p["rect"] as Rect2).position.y)
 	# Beside the figure the pills run down from its shoulders, inside the field.
-	var half := _sprite_size(t["type"]).x / 2.0 + 8.0
-	var side := clampf(feet.y - _sprite_size(t["type"]).y * 0.7, 101.0, size.y - 112.0 - 32.0 * lines.size())
+	var half := sz.x / 2.0 + 8.0
+	var band_end := size.y - 112.0 - 32.0 * lines.size()
+	var side := clampf(feet.y - sz.y * 0.7, 101.0, band_end)
+	var low := clampf(feet.y - 4.0, 101.0, band_end)
 	var places := [above, _pills_at(font, feet.x, feet.y + 40.0, 32.0, lines),
 		_pills_at(font, feet.x - half, side, 32.0, lines, -1.0), _pills_at(font, feet.x + half, side, 32.0, lines, 1.0),
+		_pills_at(font, feet.x - half, low, 32.0, lines, -1.0), _pills_at(font, feet.x + half, low, 32.0, lines, 1.0),
 		_pills_at(font, feet.x, head + maxf(0.0, 84.0 - top), -32.0, lines)]
-	var figures := _figure_rects(id)
-	figures.append(_plate_rect(disp[id]["pos"], _plate_side(t)))
+	# In a crowd the next hex out on either side is often free.
+	var far := half + sqrt(3.0) * R / 2.0
+	for y in [side, low]:
+		places.append(_pills_at(font, feet.x - far, y, 32.0, lines, -1.0))
+		places.append(_pills_at(font, feet.x + far, y, 32.0, lines, 1.0))
+	var keep_clear := _keep_clear()
+	for p in taken:
+		keep_clear.append(p["rect"])
+	var bodies := _figure_rects(-1)
 	var best: Array = []
-	var best_cover := INF
+	var best_cost := INF
 	for place in places:
 		var fits := true
-		var cover := 0.0
+		var cost := 0.0
 		for p in place:
 			var r: Rect2 = p["rect"]
 			fits = fits and r.position.y >= 84.0 and r.end.y <= size.y - 112.0
-			for f: Rect2 in figures:
-				cover += r.intersection(f).get_area()
-		if fits and cover < best_cover:
+			for k: Rect2 in keep_clear:
+				cost += 1000.0 * r.intersection(k).get_area()
+			for f: Rect2 in bodies:
+				cost += r.intersection(f).get_area()
+		if fits and cost < best_cost:
 			best = place
-			best_cover = cover
-	# A field too short for either place keeps the pills under the feet.
+			best_cost = cost
+	# A field too short for every place keeps the pills under the feet.
 	return best if not best.is_empty() else places[1]
+
+## What a forecast pill must never cover: the face of every living stack and
+## of the ghost of the acting stack, every count plate and every shield. A
+## face is the upper two thirds of the figure, with room for a hovering
+## spirit to rise.
+func _keep_clear() -> Array:
+	var out := []
+	var figures := []
+	for s in battle.stacks:
+		if battle.alive(s) and disp.has(s["id"]):
+			figures.append([s["type"], disp[s["id"]]["pos"]])
+			var plate := _plate_rect(disp[s["id"]]["pos"], _plate_side(s))
+			# A count of three figures makes the plate a little wider.
+			out.append(plate.grow(3.0))
+			if _protected(s):
+				var at := plate.position.x - 14.0 if _plate_side(s) > 0 else plate.end.x + 14.0
+				out.append(Rect2(at - 16.0, plate.get_center().y - 18.0, 32.0, 36.0))
+			if s["defending"]:
+				var b: Vector2 = disp[s["id"]]["pos"] + Vector2(0, R * 0.42) + Vector2(-R * 0.55 * _rest_face(s), -R * 0.95)
+				out.append(Rect2(b - Vector2(12, 13), Vector2(24, 27)))
+	var act := battle.active()
+	var ghost := _ghost_cell(act) if not act.is_empty() else Vector2i(-1, -1)
+	if ghost.x >= 0:
+		figures.append([act["type"], _px(ghost)])
+	for f in figures:
+		var sz := _sprite_size(f[0])
+		var feet: Vector2 = f[1] + Vector2(0, R * 0.42)
+		var rise := 9.0 if _hovers(f[0]) else 0.0
+		out.append(Rect2(feet.x - sz.x / 2.0, feet.y - sz.y - rise, sz.x, sz.y * 0.67 + rise))
+	return out
 
 ## Pills for `lines` at `x`, the first at `y` and each next one `step` further.
 ## With `side` 0 each pill is centred on `x`. With -1 it ends at `x`, and with
@@ -2019,8 +2069,9 @@ func _pills_at(font: Font, x: float, y: float, step: float, lines: Array, side :
 		y += step
 	return out
 
-## The figures and count plates of every other living stack, and the ghost of
-## the acting stack at its chosen hex, that a pill over stack `id` could hide.
+## The figures and count plates of every living stack other than `id`, and the
+## ghost of the acting stack at its chosen hex, that a pill over stack `id`
+## could hide. With `id` -1 they include every living stack.
 func _figure_rects(id: int) -> Array:
 	var out := []
 	for s in battle.stacks:

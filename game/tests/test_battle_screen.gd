@@ -1556,3 +1556,87 @@ func test_the_mill_windmill_stands_clear_of_the_field() -> void:
 				for face in [-1.0, 1.0]:
 					check(not bs._figure_rect("storm_spirit", c, face).intersects(mill), "%d: a stack on %d,%d stands clear of the windmill" % [w, x, y])
 		_close_sized(bs)
+
+## Everything that a forecast pill must never cover, worked out from the
+## figures as drawn: the upper part of every figure with its face, every count
+## plate and the gold shield of the stack to protect.
+func _faces_plates_shields(bs: Control) -> Array:
+	var out := []
+	for s in bs.battle.stacks:
+		if not bs.battle.alive(s):
+			continue
+		var c: Vector2 = bs.disp[s["id"]]["pos"]
+		var sz: Vector2 = bs._sprite_size(s["type"])
+		var feet := c + Vector2(0, bs.R * 0.42)
+		out.append(Rect2(feet.x - sz.x / 2.0, feet.y - sz.y, sz.x, sz.y * 0.6))
+		var side: float = bs._plate_side(s)
+		var plate: Rect2 = bs._plate_rect(c, side)
+		out.append(plate)
+		if bs._protected(s):
+			var at := plate.position.x - 14.0 if side > 0 else plate.end.x + 14.0
+			out.append(Rect2(at - 15.0, plate.get_center().y - 15.0, 30.0, 30.0))
+	return out
+
+## Checks the pills of the current forecast at width `w`: `want` pills, each
+## inside the field's band, none over another or over a face, a count plate
+## or a shield. A pill takes no tap, so the hex under it answers as before.
+func _check_pills(bs: Control, w: int, what: String, want: int) -> void:
+	if not bs.has_method("_forecast_layout"):
+		check(false, "%d %s: the screen plans its forecast pills" % [w, what])
+		return
+	var pills: Array = bs._forecast_layout()
+	eq(pills.size(), want, "%d %s: pills" % [w, what])
+	var keep := _faces_plates_shields(bs)
+	for i in pills.size():
+		var r: Rect2 = pills[i]["rect"]
+		check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0 and r.position.x >= 0.0 and r.end.x <= w,
+			"%d %s: %s stays in the field" % [w, what, pills[i]["text"]])
+		for k: Rect2 in keep:
+			check(not r.intersects(k), "%d %s: %s at %s covers nothing at %s" % [w, what, pills[i]["text"], r, k])
+		for j in i:
+			check(not r.intersects(pills[j]["rect"]), "%d %s: %s and %s apart" % [w, what, pills[i]["text"], pills[j]["text"]])
+		var under := Vector2i(bs._cell_at(r.get_center()))
+		var pv: Dictionary = bs._pv
+		bs._pv = {}
+		eq(Vector2i(bs._cell_at(r.get_center())), under, "%d %s: the hex under %s takes the tap" % [w, what, pills[i]["text"]])
+		bs._pv = pv
+
+## A forecast never covers a face, a count plate or the gold shield: the
+## four Starfall pills over a column of stacks and over a crowd of four in
+## the top rows, Starfall and an attack beside the moths with their shield,
+## and an attack on a stack in a crowded top row.
+func test_forecasts_never_cover_a_face_a_plate_or_a_shield() -> void:
+	for w in [1600, 1560, 1280]:
+		var data := _data([{"type": "quay_guard", "count": 18}, {"type": "briar_scout", "count": 2}, {"type": "moth_swarm", "count": 20}],
+			[{"type": "storm_spirit", "count": 3}, {"type": "coal_sprite", "count": 10}, {"type": "dusk_moth", "count": 6}, {"type": "fog_wisp", "count": 12}])
+		data["protect"] = "moth_swarm"
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		var place := func(cells: Dictionary) -> void:
+			for id in cells:
+				bs.battle.stacks[id]["pos"] = cells[id]
+			bs._sync_all()
+		place.call({3: Vector2i(10, 0), 4: Vector2i(10, 2), 5: Vector2i(10, 4), 6: Vector2i(10, 6)})
+		bs.battle.active_id = 0
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall over a column", 4)
+		bs.handle_back()
+		place.call({3: Vector2i(6, 0), 4: Vector2i(7, 0), 5: Vector2i(6, 1), 6: Vector2i(7, 1)})
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall over a crowd in the top rows", 4)
+		bs.handle_back()
+		place.call({2: Vector2i(7, 3), 3: Vector2i(8, 3), 4: Vector2i(7, 4), 5: Vector2i(8, 2), 6: Vector2i(7, 2)})
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall beside the shield", 4)
+		bs.handle_back()
+		bs.battle.active_id = 2
+		_tap(bs, bs._px(Vector2i(7, 4)))
+		eq(bs.sel_target, 4, "%d: the moths aim at the sprites" % w)
+		_check_pills(bs, w, "an attack beside the shield", 2)
+		bs.handle_back()
+		place.call({0: Vector2i(5, 1), 2: Vector2i(1, 5), 3: Vector2i(6, 0), 4: Vector2i(7, 0), 5: Vector2i(6, 1), 6: Vector2i(7, 1)})
+		bs.battle.active_id = 0
+		_tap(bs, bs._px(Vector2i(6, 0)))
+		eq(bs.sel_target, 3, "%d: the guards aim at the storm spirits" % w)
+		_check_pills(bs, w, "an attack on the top row in a crowd", 2)
+		_close_sized(bs)

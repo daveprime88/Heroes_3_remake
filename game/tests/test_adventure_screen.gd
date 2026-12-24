@@ -6,6 +6,7 @@ extends "res://tests/test_case.gd"
 const Adventure := preload("res://ui/adventure.gd")
 const DayChange := preload("res://ui/day_change.gd")
 const UnitTile := preload("res://ui/unit_tile.gd")
+const TownScreen := preload("res://ui/town_screen.gd")
 
 var tree: SceneTree
 var holder: Control
@@ -686,6 +687,16 @@ func test_sidebar_fits_each_screen_width() -> void:
 		for other in [adv._army_strip, adv._action, adv._town_btn, adv._end_day_btn, adv.minimap]:
 			check(not row.intersects((other as Control).get_global_rect()), "%d: the lanterns row is clear of %s" % [width, other])
 		check(adv.minimap.get_global_rect().end.x <= side.end.x, "%d: the minimap stays in the sidebar" % width)
+		# The materials keep their full row under the day and gold, clear of
+		# the moves bar and the army.
+		var stock: Rect2 = adv._stock_row.get_global_rect()
+		check(side.encloses(stock) and stock.size.y >= adv.STOCK_ROW_H - 0.5, "%d: the materials row fits (%s)" % [width, stock])
+		for other in [adv._moves_bar, adv._army_strip, adv._gold]:
+			check(not stock.intersects((other as Control).get_global_rect()), "%d: the materials row is clear of %s" % [width, other])
+		var reach: Rect2 = adv.hit_rect(adv._stock_area)
+		check(reach.size.y >= UI.TOUCH - 0.5, "%d: the materials area is a full touch target (%s)" % [width, reach])
+		check(not reach.intersects(adv._hero_card.get_global_rect()) and not reach.intersects(adv._moves_bar.get_global_rect()),
+				"%d: the materials area stops at the hero card and the moves bar" % width)
 
 ## Presses and releases the mouse at `at` on the screen, through the viewport,
 ## so the control that takes the tap is the one a player's finger reaches.
@@ -2858,3 +2869,152 @@ func test_goal_after_a_night_shows_the_way_before_it_walks() -> void:
 	adv.look_at_goal()
 	await _frames(1)
 	eq(walks_log.size(), 1, "the second Goal tap walks")
+
+# --- Materials ------------------------------------------------------------------
+
+func _labels(n: Node) -> Array:
+	return n.find_children("*", "Label", true, false).map(func(l): return String(l.text))
+
+## The sidebar shows the three materials under the day and gold. A tap on
+## them opens the panel with each stock, what arrives each morning and from
+## where. Before the market opens it sells nothing. The tap that closes the
+## panel walks nowhere.
+func test_a_tap_on_the_materials_opens_their_panel() -> void:
+	await _make("guardian", World.START, func():
+		game.state["stock"] = {"timber": 4, "stone": 2, "bronze": 1}
+		game.state["done"]["sawmill_camp"] = true
+		game.state["done"]["sawmill"] = true)
+	await _press_screen(adv._stock_row.get_global_rect().get_center())
+	await _frames(2)
+	var panel: Node = adv.get_node_or_null("StockPanel")
+	check(panel != null, "the tap opened the panel")
+	if panel == null:
+		return
+	var texts := _labels(panel)
+	for t in ["Timber  4", "Stone  2", "Bell bronze  1", "+2 each morning from the Sawmill",
+			"Win the Quarry for +2 each morning", "Win the Bell Foundry for +1 each morning"]:
+		check(t in texts, "the panel says %s: %s" % [t, texts])
+	check(panel.find_child("Buy_timber", true, false) == null, "no purchase before the market opens")
+	check(String((panel.find_child("GoldLine", true, false) as Label).text).contains("+%d a day" % adv.gold_income()),
+		"the gold line has the day's income")
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	var close: Button = panel.find_child("Close", true, false)
+	await _press_screen(close.get_global_rect().get_center())
+	await _frames(2)
+	check(not is_instance_valid(panel) or panel.is_queued_for_deletion(), "Close closed the panel")
+	eq(walks_log, [], "the closing tap walks nowhere")
+
+## Once the market is open the panel sells one of a material for gold. The
+## buttons wait under the finger that opened the panel, the first tap arms
+## a purchase and the second buys. The counters follow at once.
+func test_the_market_in_the_panel_sells_after_two_taps() -> void:
+	await _make("guardian", World.START, func():
+		game.state["town"]["built"]["market"] = true
+		game.state["gold"] = 1000
+		game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0})
+	adv.open_stock()
+	await _frames(1)
+	var panel: Node = adv.get_node("StockPanel")
+	var buy: Button = panel.find_child("Buy_bronze", true, false)
+	eq(buy.text, "Buy 1 · 350 gold", "the price of bell bronze")
+	eq(buy.mouse_filter, Control.MOUSE_FILTER_IGNORE, "the button waits")
+	buy.pressed.emit()
+	eq(int(game.state["gold"]), 1000, "a tap during the wait does nothing")
+	await tree.create_timer(StockPanel.CHOICE_DELAY_MS / 1000.0 + 0.1).timeout
+	buy = panel.find_child("Buy_bronze", true, false)
+	eq(buy.mouse_filter, Control.MOUSE_FILTER_STOP, "the button takes taps after the wait")
+	buy.pressed.emit()
+	await _frames(1)
+	eq(Materials.have(game.state, "bronze"), 0, "the first tap buys nothing")
+	buy = panel.find_child("Buy_bronze", true, false)
+	eq(buy.text, "Tap again · 350 gold", "the first tap arms the purchase")
+	(panel.find_child("Buy_timber", true, false) as Button).pressed.emit()
+	await _frames(1)
+	eq(int(game.state["gold"]), 1000, "a tap on another material moves the arming")
+	buy = panel.find_child("Buy_timber", true, false)
+	buy.pressed.emit()
+	await _frames(1)
+	eq(Materials.have(game.state, "timber"), 1, "the second tap buys")
+	eq(int(game.state["gold"]), 800, "for 200 gold")
+	check("Timber  1" in _labels(panel), "the panel shows the new stock")
+	eq((panel.find_child("Buy_timber", true, false) as Button).text, "Buy 1 · 200 gold", "the purchase is done")
+	eq(StockPanel.ARM_MS, TownScreen.ARM_MS, "an armed purchase waits as long as in the town")
+	game.state["gold"] = 100
+	adv.get_node("StockPanel").free()
+	adv.open_stock()
+	await _frames(1)
+	check((adv.get_node("StockPanel").find_child("Buy_stone", true, false) as Button).disabled, "no purchase without the gold")
+
+## A gain of a material rises with its picture. Words alone have none.
+func test_a_material_toast_shows_its_picture() -> void:
+	await _make("guardian", World.START)
+	var pic := ResourceArt.texture("timber")
+	adv.toast("+1 timber", adv.map.hero_px, pic)
+	check(adv._toast_icon.visible and adv._toast_icon.texture == pic, "the toast shows the timber")
+	adv.toast("Plain words")
+	check(not adv._toast_icon.visible, "a toast of words shows no picture")
+
+## The morning report shows what the sites sent as pictures with numbers.
+func test_the_morning_report_shows_the_materials_that_arrived() -> void:
+	game.new_game("guardian", 5)
+	var s: Dictionary = game.state.duplicate(true)
+	s["done"]["sawmill"] = true
+	s["done"]["quarry"] = true
+	var news := Town.process_days(s, int(s["town"]["last_day"]) + 1)
+	var report := DayChange.items(news, {})
+	var got := report.filter(func(e): return e["kind"] == "materials")
+	eq(got, [{"kind": "materials", "stock": {"timber": 2, "stone": 2}}], "the report counts what the sites sent")
+	eq(DayChange.items(["Day 3: +500 gold."], {}).filter(func(e): return e["kind"] == "materials"), [], "no row without a site")
+	var dc: Control = DayChange.new()
+	dc.setup(2, report, false, false, false)
+	holder.add_child(dc)
+	await tree.process_frame
+	var row: Node = dc.find_child("MaterialsRow", true, false)
+	check(row != null, "the report has a row of materials")
+	if row != null:
+		check(row.find_child("Got_timber", true, false) != null and row.find_child("Got_stone", true, false) != null, "timber and stone show")
+		check(row.find_child("Got_bronze", true, false) == null, "bell bronze did not arrive")
+		check("+2" in _labels(row), "the numbers show: %s" % [_labels(row)])
+	dc.free()
+
+## The first time the plan's next building has its gold but lacks a
+## material, the hint line says what it lacks and where it comes from. It
+## shows once.
+func test_the_materials_hint_names_the_lack_once() -> void:
+	await _make("guardian", World.START, func():
+		for k in ["move", "end_day", "town"]:
+			game.mark_hint(k)
+		game.state["town"]["plan"] = "defence"
+		game.state["town"]["built"]["briar"] = true
+		game.state["gold"] = 5000
+		game.state["stock"] = {"timber": 0, "stone": 3, "bronze": 1})
+	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere.", "the hint")
+	game.state["town"]["built"]["market"] = true
+	eq(adv.materials_hint(), "The Hill Stables needs 2 timber more. Win the sawmill by Saltmere or buy it at the market.", "the hint with the market")
+	adv._offer_hint("")
+	check(adv._info.text.contains("needs 2 timber more"), "the hint shows: " + adv._info.text)
+	check(game.hint_shown("materials"), "the hint is marked")
+	adv._info.text = ""
+	adv._offer_hint("")
+	check(not adv._info.text.contains("needs"), "the hint shows once")
+	game.state["gold"] = 100
+	eq(adv.materials_hint(), "", "no materials hint while gold is short")
+
+## A site's name says whose it is. A find's name says what it gives. The
+## minimap marks a claimed site apart from one still to claim.
+func test_sites_and_finds_are_named_and_marked() -> void:
+	await _make("guardian", World.START, func():
+		game.state["done"]["sawmill_camp"] = true
+		game.state["done"]["sawmill"] = true
+		for id in ["sawmill", "quarry"]:
+			game._reveal_around(World.object_by_id(id)["pos"]))
+	var m: Control = adv.map
+	eq(m.describe(World.object_by_id("sawmill")), "Saltmere's sawmill", "a claimed site")
+	eq(m.describe(World.object_by_id("quarry")), "The quarry", "a site still to claim")
+	eq(m.describe(World.object_by_id("timber_road")), "1 timber", "a timber find")
+	eq(m.describe(World.object_by_id("page_glade")), "A lamplighter's log page, 20 xp", "a log page")
+	adv.minimap.queue_redraw()
+	await _frames(2)
+	eq(adv.minimap.site_marks.get("sawmill", ""), "claimed", "the minimap marks the sawmill as Saltmere's")
+	eq(adv.minimap.site_marks.get("quarry", ""), "open", "the minimap marks the quarry as still to claim")
+	check(not adv.minimap.site_marks.has("foundry"), "the minimap hides a site in the fog")

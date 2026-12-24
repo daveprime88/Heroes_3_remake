@@ -60,7 +60,7 @@ const OBJECTS := [
 		"army": [{"type": "fog_wisp", "count": 6}, {"type": "fog_wisp", "count": 5}], "obstacles": 3},
 	{"id": "moth", "type": "moth", "pos": Vector2i(9, 1), "until": "moth"},
 	{"id": "chest_crossroads", "type": "chest", "pos": Vector2i(4, 13)},
-	{"id": "sawmill", "type": "site", "pos": Vector2i(2, 8), "resource": "timber", "first": 2, "daily": 2, "guard": "sawmill_camp"},
+	{"id": "sawmill", "type": "site", "pos": Vector2i(2, 7), "resource": "timber", "first": 2, "daily": 2, "guard": "sawmill_camp"},
 	{"id": "sawmill_camp", "type": "guard", "pos": Vector2i(3, 7), "label": "Fog wisps at the sawmill",
 		"army": [{"type": "fog_wisp", "count": 6}], "obstacles": 3},
 	{"id": "timber_road", "type": "find", "pos": Vector2i(6, 11), "gives": {"timber": 1}},

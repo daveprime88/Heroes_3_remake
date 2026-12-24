@@ -406,6 +406,16 @@ func test_finds_and_camps_leave_the_story_route_open() -> void:
 					check(absi(step.x - c.x) > 1 or absi(step.y - c.y) > 1, "%s: the way from %s to %s enters the camp zone at %s" % [comp, leg[0], leg[1], step])
 		bare.free()
 
+## No site, camp or find stands on the tile of a landmark's name plate,
+## where its picture would hide the name. The points are where the map view
+## draws "Saltmere", "Market", "Mill" and "Harbour".
+func test_no_new_object_hides_a_landmark_name() -> void:
+	for at in [Vector2(2.55, 8.45), Vector2(10.5, 20.12), Vector2(21.7, 3.12), Vector2(32.35, 7.05)]:
+		var cell := Vector2i(at.floor())
+		for o in World.OBJECTS:
+			if o["id"] in _new_objects():
+				check(o["pos"] != cell, "%s stands on the name plate at %s" % [o["id"], cell])
+
 ## A Game that leaves the objects in `hidden` off the map.
 class Bare extends "res://autoload/game.gd":
 	var hidden: Array = []

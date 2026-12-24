@@ -105,14 +105,14 @@ func test_the_sidebar_waits_for_the_lantern_moment() -> void:
 	var before := full - int(Town.BUILDINGS["market"]["income"])
 	await _frames(2)
 	eq(adv.tracker_lit(), 0, "the sidebar shows no lantern lit during the moment")
-	eq(adv._income.text, "+%d a day" % before, "the income before the market opens")
+	eq(adv.gold_income(), before, "the income before the market opens")
 	var t := 0.0
 	while not _moments().is_empty() and t < 4.0:
 		await _wait(0.05)
 		t += 0.05
 	await _frames(2)
 	eq(adv.tracker_lit(), 1, "the sidebar shows the lantern lit after the moment")
-	eq(adv._income.text, "+%d a day" % full, "the income with the market")
+	eq(adv.gold_income(), full, "the income with the market")
 	_kill()
 
 ## A tap in the first moments of the lantern moment, such as the second tap
@@ -294,3 +294,69 @@ func test_the_guard_panel_names_every_kind() -> void:
 			check(line.contains(name), "%s: the line names %s: %s" % [id, name, line])
 		ov.free()
 	_kill()
+
+## The panel before a camp at a material site names the site and shows,
+## before the fight, the material's picture, what comes at once and what
+## comes each morning. A camp that guards no site shows no reward.
+func test_a_site_camp_panel_shows_what_winning_brings() -> void:
+	_new_save("guardian", 92)
+	game.save()
+	await _continue_game()
+	for id in ["sawmill_camp", "quarry_camp", "foundry_camp"]:
+		var camp := World.object_by_id(id)
+		var site := Materials.guarded_site(camp)
+		var key: String = site["resource"]
+		main._confirm_guard(camp)
+		await _frames()
+		var ov: Node = main.get_child(-1)
+		var texts: Array = ov.find_children("*", "Label", true, false).map(func(l): return String(l.text))
+		var site_name := String(Materials.TABLE[key]["site_name"]).to_lower()
+		check(texts.any(func(t): return t.begins_with("Guarding the %s:" % site_name)), "%s: the panel names the %s: %s" % [id, site_name, texts])
+		var reward: Node = ov.find_child("SiteReward", true, false)
+		check(reward != null, "%s: the reward shows" % id)
+		if reward != null:
+			var pic: TextureRect = reward.find_child("Picture_" + key, true, false)
+			check(pic != null and pic.texture != null, "%s: the %s picture shows" % [id, key])
+			var words: Array = reward.find_children("*", "Label", true, false).map(func(l): return String(l.text))
+			eq(words, ["+%d %s at once" % [int(site["first"]), Materials.TABLE[key]["many"]], "Then +%d every morning" % int(site["daily"])],
+				"%s: the reward's words" % id)
+		ov.free()
+	main._confirm_guard(World.object_by_id("lantern_mill"))
+	await _frames()
+	check(main.get_child(-1).find_child("SiteReward", true, false) == null, "a lantern shows no site reward")
+	main.get_child(-1).free()
+	_kill()
+
+## A find and a claimed site rise from the hero with the material's
+## picture and the number. A log page shows its experience. Walking onto a
+## site that Saltmere owns says what it sends.
+func test_a_find_and_a_claim_rise_with_their_picture() -> void:
+	_new_save("guardian", 93)
+	game.save()
+	await _continue_game()
+	var adv: Control = main.adventure
+	eq(Main.gain_text({"timber": 1}), "+1 timber", "a timber find")
+	eq(Main.gain_text({"bronze": 2}), "+2 bell bronze", "a bronze find")
+	eq(Main.gain_text({"xp": 20}), "+20 xp", "a log page")
+	main._on_reached("@got:stone_cross", {})
+	eq(adv._toast.text, "+1 stone", "the stone find's toast")
+	check(adv._toast_icon.visible and adv._toast_icon.texture == ResourceArt.texture("stone"), "the toast shows the stone")
+	eq(adv._toast_at, adv.map.hero_px, "the toast rises from the hero")
+	main._on_reached("@got:page_glade", {})
+	eq(adv._toast.text, "+20 xp", "the log page's toast")
+	check(adv._toast_icon.texture == ResourceArt.texture("log_page"), "the toast shows the log page")
+	await _frames()
+	main._on_reached("@claim:sawmill", {})
+	eq(adv._toast.text, "+2 timber. Sawmill works for Saltmere: +2 each morning.", "the claim's toast")
+	check(adv._toast_icon.texture == ResourceArt.texture("timber"), "the claim shows the timber")
+	main._on_reached("@site:foundry", {})
+	eq(adv._toast.text, "The bell foundry sends 1 bell bronze each morning.", "a visit to an owned site")
+	check(adv._toast_icon.texture == ResourceArt.texture("bronze"), "the visit shows the bell bronze")
+	adv.toast("")
+	_kill()
+
+## How to play names the three materials and where to read more.
+func test_how_to_play_names_the_materials() -> void:
+	var all := "\n".join(Main.HELP)
+	for word in ["timber", "stone", "bell bronze"]:
+		check(all.contains(word), "How to play names %s" % word)

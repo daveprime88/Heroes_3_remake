@@ -370,6 +370,21 @@ func _on_reached(r: String, obj: Dictionary) -> void:
 	elif r.begins_with("@find:"):
 		Sound.sfx("pickup")
 		adventure.toast(HeroCards.find_text(Game.state, r.substr(6)))
+	elif r.begins_with("@got:"):
+		# A loose find: its picture and what it gave rise from the hero, as
+		# gold does. A log page's experience can bring a level.
+		Sound.sfx("pickup")
+		var f := World.object_by_id(r.substr(5))
+		adventure.toast(gain_text(f["gives"]), adventure.map.hero_px, ResourceArt.texture(ResourceArt.find_key(f)))
+		_check_level.call_deferred()
+	elif r.begins_with("@claim:"):
+		Sound.sfx("pickup")
+		_claimed(r.substr(7))
+		_show_find()
+	elif r.begins_with("@site:"):
+		var site := World.object_by_id(r.substr(6))
+		adventure.toast("The %s sends %s each morning." % [String(Materials.TABLE[site["resource"]]["site_name"]).to_lower(),
+			Materials.amount_text(site["resource"], int(site["daily"]))], adventure.map.hero_px, ResourceArt.texture(site["resource"]))
 	elif r.begins_with("@battle:"):
 		var id := r.substr(8)
 		var o := World.object_by_id(id)
@@ -413,8 +428,15 @@ func _confirm_guard(o: Dictionary, after_scene := false) -> void:
 	for a in o["army"]:
 		row.add_child(UI.troop_icon(a["type"], 72))
 	col.add_child(row)
-	col.add_child(UI.label("Guarding the %s: %s %s." % ["lantern" if o["type"] == "lantern" else "way",
+	var site := Materials.guarded_site(o)
+	var guarded := "lantern" if o["type"] == "lantern" else "way"
+	if not site.is_empty():
+		guarded = String(Materials.TABLE[site["resource"]]["site_name"]).to_lower()
+	col.add_child(UI.label("Guarding the %s: %s %s." % [guarded,
 		UI.strength_word(o["army"]).to_lower(), _kinds_text(o["army"])], 20, UI.INK, true))
+	# A camp at a site shows what winning brings, before the player decides.
+	if not site.is_empty():
+		col.add_child(_site_reward(site))
 	# A fight that is lost with its allies says so here, where the player
 	# decides, also when a return skips the scene that said it first.
 	if o.has("protect"):
@@ -462,6 +484,27 @@ func _confirm_guard(o: Dictionary, after_scene := false) -> void:
 	h["ov"] = UI.overlay(content)
 	h["ov"].set_meta("closable", true)
 	add_child(h["ov"])
+
+## The material picture, the store that comes at once and the daily gift of
+## `site`, for the panel before its camp's battle.
+static func _site_reward(site: Dictionary) -> HBoxContainer:
+	var key: String = site["resource"]
+	var row := UI.hbox(14)
+	row.name = "SiteReward"
+	var pic := TextureRect.new()
+	pic.name = "Picture_" + key
+	pic.texture = ResourceArt.texture(key)
+	pic.custom_minimum_size = Vector2(64, 64)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(pic)
+	var words := UI.vbox(2)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	words.add_child(UI.label("+%d %s at once" % [int(site["first"]), Materials.TABLE[key]["many"]], 22, UI.GOLD))
+	words.add_child(UI.label("Then +%d every morning" % int(site["daily"]), 20, UI.GREEN))
+	row.add_child(words)
+	return row
 
 ## `content` with SCENE_LIFT of empty space under it, so that an overlay
 ## shows it higher, clear of the story box.
@@ -675,11 +718,39 @@ func _check_level() -> void:
 ## Shows what the last scene found, such as the Tide Compass, as a toast.
 ## It waits until the level-ups are chosen, so the player can read it.
 var _find_toast := ""
+## The picture for the find toast, and whether it rises from the hero.
+var _find_icon: Texture2D = null
+var _find_at_hero := false
 
 func _show_find() -> void:
 	if _find_toast != "" and adventure != null and is_instance_valid(adventure):
-		adventure.toast(_find_toast)
+		adventure.toast(_find_toast, adventure.map.hero_px if _find_at_hero else Vector2(-1, -1), _find_icon)
 	_find_toast = ""
+	_find_icon = null
+	_find_at_hero = false
+
+## What a find gives, such as "+1 timber" or "+20 xp".
+static func gain_text(gives: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in gives:
+		if k == "xp":
+			parts.append("+%d xp" % int(gives[k]))
+		elif k == "gold":
+			parts.append("+%d gold" % int(gives[k]))
+		else:
+			parts.append("+" + Materials.amount_text(k, int(gives[k])))
+	return ", ".join(parts)
+
+## Prepares the toast for a site that Saltmere now owns: its first store
+## and its daily gift, with the material's picture, at the hero. It shows
+## after any level-up the battle brought.
+func _claimed(site_id: String) -> void:
+	var o := World.object_by_id(site_id)
+	var key: String = o["resource"]
+	_find_toast = "+%s. %s works for Saltmere: +%d each morning." % [Materials.amount_text(key, int(o["first"])),
+		Materials.TABLE[key]["site_name"], int(o["daily"])]
+	_find_icon = ResourceArt.texture(key)
+	_find_at_hero = true
 
 ## How dark the backdrop of the level-up page is, so that nothing behind it
 ## competes with its text. The screen blends in linear light, so a dim lets
@@ -806,6 +877,8 @@ func _after_battle(res: Dictionary) -> void:
 	if res.has("retry"):
 		start_battle(res["retry"])
 		return
+	if res.has("claimed"):
+		_claimed(res["claimed"])
 	show_adventure()
 	if res.get("outcome", "") == "win":
 		Sound.music_for("map", Game.state)
@@ -886,6 +959,7 @@ const HELP := [
 	"Moving past or away from an enemy is safe. Only a melee attack draws a strike back, once per round. Quay Guards and Bell Wardens strike back every time. Shooters cannot shoot with an enemy next to them.",
 	"Your hero casts one spell per round. Glimmer is free outside battle: use it on blue candles.",
 	"In town, spend gold on buildings and troops. At Saltmere or a signal post, send recruits to your hero.",
+	"Buildings also need timber, stone or bell bronze. Tap them under your gold for more.",
 	"Hester can do this for you: in town, turn on Auto-build, Auto-hire or Auto-send, and choose how much gold to keep.",
 	"Saving is automatic. If the app closes during a battle, Continue returns to the same battle. If you lose a battle, the army returns to how it was before the fight.",
 	"Android Back closes panels and opens this menu. It never chooses or skips anything for you.",

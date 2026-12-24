@@ -111,6 +111,7 @@ static func has_news(report_items: Array) -> bool:
 ## The morning report from the news of `Game.end_day()` as entries for
 ## pictures, in this order:
 ## {"kind": "gold", "amount": n}
+## {"kind": "materials", "stock": {material: count}}, what the sites sent
 ## {"kind": "recruits", "troops": {type: count}}, new recruits in Saltmere
 ## {"kind": "built", "key": building key, "name": name}, one for each
 ##   building. A dwelling also has "troops": {type: count}, its first recruits.
@@ -124,6 +125,7 @@ static func items(news: Array, growth: Dictionary) -> Array:
 	var recruits := {}
 	var built: Array = []
 	var hired := {}
+	var sent := {}
 	var text: Array = []
 	var income := RegEx.create_from_string("^Day \\d+: \\+(\\d+) gold\\.$")
 	var mine := RegEx.create_from_string("^The salt mine sent (\\d+) gold\\.$")
@@ -138,6 +140,10 @@ static func items(news: Array, growth: Dictionary) -> Array:
 			m = mine.search(line)
 		if m:
 			gold += int(m.get_string(1))
+			continue
+		var got := Materials.parse_news(line)
+		if not got.is_empty():
+			sent[got["key"]] = int(sent.get(got["key"], 0)) + int(got["amount"])
 			continue
 		if line.begins_with("A new week"):
 			for k in growth:
@@ -175,6 +181,8 @@ static func items(news: Array, growth: Dictionary) -> Array:
 	var out: Array = []
 	if gold > 0:
 		out.append({"kind": "gold", "amount": gold})
+	if not sent.is_empty():
+		out.append({"kind": "materials", "stock": sent})
 	if not recruits.is_empty():
 		out.append({"kind": "recruits", "troops": recruits})
 	out.append_array(built)
@@ -329,6 +337,8 @@ func _build_report() -> VBoxContainer:
 				minus.add_theme_font_override("font", UI.typeface(UI.DISPLAY, 700))
 				minus.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				gold_row.add_child(minus)
+			"materials":
+				box.add_child(_materials_row(e["stock"]))
 			"recruits":
 				var ready := still_for_hire(e["troops"], _hired())
 				if not ready.is_empty():
@@ -371,6 +381,33 @@ func _build_report() -> VBoxContainer:
 			line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(line)
 	return box
+
+## What the sites sent in the night: each material's picture and "+n", in
+## one centred row under the gold.
+static func _materials_row(stock: Dictionary) -> HBoxContainer:
+	var row := UI.hbox(30)
+	row.name = "MaterialsRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	for key in Materials.keys():
+		if int(stock.get(key, 0)) <= 0:
+			continue
+		var part := UI.hbox(10)
+		part.name = "Got_" + key
+		var pic := TextureRect.new()
+		pic.texture = ResourceArt.texture(key)
+		pic.custom_minimum_size = Vector2(MATERIAL_ICON, MATERIAL_ICON)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		part.add_child(pic)
+		var n := UI.label("+%d" % int(stock[key]), 32, UI.INK)
+		n.add_theme_font_override("font", UI.typeface(UI.DISPLAY, 700))
+		n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		part.add_child(n)
+		row.add_child(part)
+	return row
+
+## The size of a material's picture in the morning report.
+const MATERIAL_ICON := 46.0
 
 ## The troops that Hester hired in the night, by type, or {}.
 func _hired() -> Dictionary:

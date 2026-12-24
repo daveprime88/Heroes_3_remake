@@ -697,18 +697,21 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 		if hire.is_empty() and not e["hired"].is_empty():
 			hire = {"counts": e["hired"], "cost": int(e["hire_cost"]), "day": int(e["day"])}
 	var plan_next := Town.next_building(town)
+	var shown := ""
 	if plan_next.is_empty():
 		col.add_child(_plan_done_card(town))
 	elif not town["auto_build"]:
 		col.add_child(_next_building_card(plan_next["key"], _next_tag(town), true))
 	elif not build.is_empty():
+		shown = build["key"]
 		col.add_child(_next_building_card(build["key"], _steward_when(build["day"])))
 	elif not nb.is_empty():
+		shown = nb["key"]
 		col.add_child(_next_building_card(nb["key"], "Not in %d days" % out["forecast"].size()))
 	else:
 		# Every building left in the plan lacks a material.
 		col.add_child(_next_building_card(plan_next["key"], "Needs materials", true))
-	var mats := _steward_materials(out)
+	var mats := _steward_materials(out, shown)
 	if mats != null:
 		col.add_child(mats)
 	if town["auto_recruit"]:
@@ -721,13 +724,15 @@ func _steward_next(col: VBoxContainer, out: Dictionary) -> void:
 
 ## One line on materials, as short facts with pictures: the plan building
 ## that Hester skips for a lacking material, and the bell bronze that the
-## Defence plan keeps. null when neither applies.
-func _steward_materials(out: Dictionary) -> Control:
+## Defence plan keeps. null when neither applies. `shown` is the building
+## that the card above names as hers to build. A site can send its material
+## before that day, so the line never says that she skips it.
+func _steward_materials(out: Dictionary, shown: String) -> Control:
 	var row := UI.hbox(16)
 	row.name = "StewardMaterials"
-	var skipped: Array = out.get("skipped", [])
+	var skipped: Array = out.get("skipped", []).filter(func(e): return e["key"] != shown)
 	# With no building to build, the next card already says it needs materials.
-	if Game.state["town"]["auto_build"] and not skipped.is_empty() and not out.get("next", {}).is_empty():
+	if Game.state["town"]["auto_build"] and not skipped.is_empty() and shown != "" and not out.get("next", {}).is_empty():
 		var first: Dictionary = skipped[0]
 		var m: String = first["missing"].keys()[0]
 		var fact := _material_fact(m, "Skips the %s" % Town.BUILDINGS[first["key"]]["name"], UI.DIM)

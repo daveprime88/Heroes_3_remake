@@ -89,11 +89,13 @@ static func outlook(state: Dictionary) -> Dictionary:
 		"forecast": fc,
 	}
 
-## The building that the town screen marks as next. With Auto-build off it is
-## the plan's next building. With Auto-build on it is the building that the
-## Steward page names: the first one that Hester builds in the forecast, else
-## the one she saves for, else the plan's next building when every building
-## left lacks a material. "" when the plan is complete.
+## The building that the town screen marks as next: the pin over the
+## painting, the Next tag and the first card on the Buildings page. With
+## Auto-build off it is the plan's next building. With Auto-build on it is
+## the building that Hester builds next (`Town.steward_next`): the first one
+## that she builds in the forecast, else the one she saves for. It is never a
+## building that she skips for its materials, so it is "" when every
+## building left in the plan lacks a material. "" when the plan is complete.
 static func marked_next(state: Dictionary) -> String:
 	var plan_next := String(Town.next_building(state["town"]).get("key", ""))
 	if not state["town"]["auto_build"] or plan_next == "":
@@ -102,7 +104,7 @@ static func marked_next(state: Dictionary) -> String:
 	for e in out["forecast"]:
 		if not e["built"].is_empty():
 			return String(e["built"][0])
-	return String(out["next"].get("key", plan_next))
+	return String(out["next"].get("key", ""))
 
 ## Gold that a purchase of `cost` takes from below the player's reserve.
 ## Zero means the reserve stays whole.

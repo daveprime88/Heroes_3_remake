@@ -4056,7 +4056,32 @@ func test_the_next_pin_follows_the_building_hester_builds() -> void:
 	_close()
 	game.state["town"]["auto_build"] = true
 	game.state["stock"] = {"timber": 0, "stone": 0, "bronze": 0}
-	eq(Forecast.marked_next(game.state), "belltower", "when every building lacks a material, the plan's choice is marked")
+	eq(Town.steward_next(game.state), {}, "Hester has nothing to build")
+	eq(Forecast.marked_next(game.state), "", "when every building lacks a material, no building is marked")
+	ts = _screen(true)
+	await game.get_tree().process_frame
+	check(not ts._pin.visible, "the pin hides rather than name a building that she skips")
+	_close()
+
+## The materials line on the Steward page never says that Hester skips the
+## building that the card above names as hers to build, because a site can
+## send the material before that day. It still names another skipped
+## building, and it is empty when the card names no building of hers.
+func test_the_skip_line_never_names_the_building_she_builds() -> void:
+	_fresh(3000)
+	game.state["town"]["auto_build"] = true
+	var ts := _screen(true)
+	var out := {"next": {"key": "inn"}, "skipped": [{"key": "belltower", "missing": {"bronze": 2}}]}
+	check(ts._steward_materials(out, "belltower") == null, "no skip line when the skipped building is the one shown")
+	var row: Control = ts._steward_materials(out, "inn")
+	var skips: Node = null if row == null else row.find_child("Skips", true, false)
+	check(skips != null, "the line names a skipped building that is not the one shown")
+	if skips != null:
+		eq(TownScreen._label_of(skips).text, "Skips the Bell Tower", "the line names the Bell Tower")
+	if row != null:
+		row.free()
+	check(ts._steward_materials(out, "") == null, "no skip line when the card names no building of hers")
+	_close()
 
 ## The closer look of a building that lacks two materials fits a 720 px
 ## screen. A purchase at the market in the look opens it again with the new

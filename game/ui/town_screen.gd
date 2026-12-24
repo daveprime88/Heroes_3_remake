@@ -191,10 +191,12 @@ func _build_top_bar() -> void:
 	bar.add_child(chip)
 	bar.add_child(UI.button("Back to the map", func(): closed.emit(), 220))
 
-## Opens the panel of gold and materials over the town.
+## Opens the panel of gold and materials over the town. A purchase that
+## waits for its second tap is disarmed first.
 func open_stock() -> void:
 	if get_node_or_null("StockPanel") != null:
 		return
+	_disarm()
 	StockPanel.open(self, func(): return "%s gold · +%s a day" % [Materials.grouped(int(Game.state["gold"])),
 		Materials.grouped(Forecast.daily_income(Game.state))], _refresh)
 

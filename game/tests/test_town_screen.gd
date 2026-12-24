@@ -3613,4 +3613,6 @@ func test_arming_a_purchase_with_materials_keeps_the_page_width() -> void:
 			await game.get_tree().process_frame
 		eq(ts._panel.size.x, wide, "%d: arming Build keeps the width" % w)
 		check(build.get_combined_minimum_size().x <= build.size.x + 1, "%d: the armed words fit the button" % w)
+		ts.open_stock()
+		check(ts.armed() == null, "%d: opening the materials panel disarms Build" % w)
 		_close()

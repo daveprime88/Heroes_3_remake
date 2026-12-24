@@ -2275,3 +2275,53 @@ func test_a_saved_level_up_comes_before_the_replayed_report() -> void:
 		await _frames(1)
 	eq(_saved().get("report_day", 0), 0, "the save forgets the report")
 	_kill()
+
+# --- A planned journey after Continue -------------------------------------------
+
+## A journey that stopped for the night is in the save. Continue shows its way
+## on the map again and offers Camp and walk on, and Walk on goes on to the
+## same goal. When the journey ends, the save forgets it. A save without the
+## key, or with a key that this version cannot read, has no journey.
+func test_a_planned_journey_is_there_after_continue() -> void:
+	_new_save("guardian", 8)
+	game.set_flag("moth")
+	game.state["hero"]["mp"] = 10
+	game.save()
+	var adv := await _open_map()
+	adv.walk_step_time = 0.0
+	var goal := Vector2i(9, 3)
+	var found: Dictionary = game.find_path(game.hero_pos(), goal, true)
+	await adv._walk(found["path"], found["costs"], {})
+	await _frames(1)
+	check(not adv.journey.is_empty(), "the walk stopped short with a journey")
+	var stood: Vector2i = game.hero_pos()
+	eq(_saved().get("journey", {}).get("goal", []), [goal.x, goal.y], "the save holds the goal")
+	var label: String = adv.journey["label"]
+	# The app stops here.
+	await _continue_game()
+	await _frames(2)
+	var again: Control = main.adventure
+	eq(game.hero_pos(), stood, "the hero stands where the walk stopped")
+	eq(again.journey.get("goal", Vector2i(-1, -1)), goal, "the journey's goal is back")
+	eq(again.journey.get("label", ""), label, "the journey's name is back")
+	eq(again.map.preview_goal, goal, "the map shows the way again")
+	check(not again.map.preview.get("path", []).is_empty(), "the way has steps")
+	check(again._action.visible, "the sidebar offers the journey")
+	eq(again._action_btn.text, "Camp and walk on", "the journey action")
+	again.walk_step_time = 0.0
+	again.day_change_scale = 0.0
+	await again.walk_on()
+	await _frames(2)
+	eq(game.hero_pos(), goal, "Walk on reached the goal")
+	check(again.journey.is_empty(), "the journey ended")
+	check(not _saved().has("journey"), "the save forgets the journey")
+	_kill()
+	for bad in [{"goal": "far"}, {"goal": [99, 2]}, {"goal": [9, 3], "target_id": "no_such_place"}, "x"]:
+		_new_save("guardian", 8)
+		game.state["journey"] = bad
+		game.save()
+		await _continue_game()
+		await _frames(2)
+		check(main.adventure.journey.is_empty(), "%s: no journey" % [bad])
+		check(not game.state.has("journey"), "%s: the game drops the key" % [bad])
+		_kill()

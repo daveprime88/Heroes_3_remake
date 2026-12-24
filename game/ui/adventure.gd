@@ -52,6 +52,10 @@ var _tap_shield: Control
 ## day sets it, and its end removes it. A save without it, as from an older
 ## version, has no report waiting.
 const REPORT_KEY := "report_day"
+## The save key for the planned journey: {"goal": [x, y], "target_id": id or
+## "", "label": name}. It changes with `journey`. A save without it, as from
+## an older version, has no journey.
+const JOURNEY_KEY := "journey"
 ## The lanterns that the map showed lit when the sidebar last refreshed.
 var _lanterns_seen := -1
 ## Seconds a coin takes to fly to the gold figure, and the gap between coins.
@@ -77,7 +81,12 @@ var minimap: Control
 ## The destination that survives rests: goal (tile), target_id (object id or
 ## ""), label (what the player called it) and expected (moves the remaining
 ## route cost when the journey last stopped). Empty when there is none.
-var journey: Dictionary = {}
+## The game keeps the goal, the target and the label under JOURNEY_KEY, so
+## the way is there again after Continue.
+var journey: Dictionary = {}:
+	set(v):
+		journey = v
+		_keep_journey()
 ## Seconds per step while walking. Tests set 0 to walk without waiting.
 var walk_step_time := -1.0
 ## Multiplies the length of the change of day. Tests set 0 to skip it.
@@ -262,6 +271,7 @@ func _ready() -> void:
 	Game.changed.connect(_refresh)
 	_refresh()
 	Sound.music_for("map", Game.state)
+	_restore_journey()
 	_replay_morning.call_deferred()
 
 ## Smaller margins than the shared panel, so the sidebar keeps its room for
@@ -1297,6 +1307,53 @@ func _what_at(cell: Vector2i) -> String:
 func _relabel() -> void:
 	if journey.get("target_id", "") == "" and journey.get("label", "") == "the fog" and Game.is_explored(journey["goal"]):
 		journey["label"] = _what_at(journey["goal"])
+		_keep_journey()
+
+## Copies the journey's goal, target and label into the game, so the next
+## save holds them.
+func _keep_journey() -> void:
+	if Game.state.is_empty():
+		return
+	if journey.is_empty():
+		Game.state.erase(JOURNEY_KEY)
+		return
+	var goal: Vector2i = journey["goal"]
+	Game.state[JOURNEY_KEY] = {"goal": [goal.x, goal.y], "target_id": String(journey.get("target_id", "")),
+		"label": String(journey.get("label", ""))}
+
+## Takes up the journey that the save holds, as after Continue: the map shows
+## its way again, and the sidebar offers Walk on. A journey whose goal the
+## hero has reached, whose target has gone or that no way leads to any more
+## is dropped. So is a key that this version cannot read.
+func _restore_journey() -> void:
+	if Game.state.is_empty() or not Game.state.has(JOURNEY_KEY):
+		return
+	var saved = Game.state[JOURNEY_KEY]
+	Game.state.erase(JOURNEY_KEY)
+	if Game.state["ending"] != "" or not saved is Dictionary:
+		return
+	var g = saved.get("goal")
+	if not g is Array or g.size() != 2 or not (g[0] is int or g[0] is float) or not (g[1] is int or g[1] is float):
+		return
+	var goal := Vector2i(int(g[0]), int(g[1]))
+	if goal.x < 0 or goal.y < 0 or goal.x >= World.WIDTH or goal.y >= World.HEIGHT:
+		return
+	var tid = saved.get("target_id", "")
+	if not tid is String or (tid != "" and World.object_by_id(tid).is_empty()):
+		return
+	var label = saved.get("label", "")
+	if not label is String or label == "":
+		label = _what_at(goal)
+	var planned := {"goal": goal, "target_id": tid, "label": label, "expected": 1 << 30}
+	var r := Journey.reassess(Game, planned)
+	if r["verdict"] != "go":
+		return
+	planned["route"] = r["found"]
+	planned["expected"] = Journey.total(r["found"])
+	journey = planned
+	_show_route(r["found"])
+	_info.text = "Walk on to %s when you are ready." % label
+	_refresh()
 
 ## The rest of the journey's way, as {path, costs}, without a new search.
 ## A journey without a stored route, such as one set by a test, searches once.

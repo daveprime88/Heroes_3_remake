@@ -1,6 +1,7 @@
 extends RefCounted
 ## A level-up choice as a card: a picture of what it changes, the number that
 ## changes in large type, and one short line. A spell shows its painting.
+## Power shows each spell that it makes stronger on its own line instead.
 
 const TownIcon := preload("res://ui/town_icon.gd")
 const RewardIcon := preload("res://ui/reward_icon.gd")
@@ -114,6 +115,50 @@ static func short_line(state: Dictionary, key: String) -> String:
 	var cut := text.find(". ")
 	return text.substr(cut + 2) if cut >= 0 else text
 
+## The spells that choosing `key` makes stronger, one for each line of the
+## card: [{"spell": "mend", "text": "Mend 36 → 43 health"}]. Only Power
+## changes spells. Empty for any other upgrade, or for a hero who knows no
+## spell that uses Power.
+static func spell_changes(state: Dictionary, key: String) -> Array:
+	if key != "power":
+		return []
+	var before := Progression.stats(state)
+	var sim: Dictionary = state.duplicate(true)
+	sim["hero"]["picks"].append({"level": 0, "offers": [key, key], "pick": key})
+	var after := Progression.stats(sim)
+	var out := []
+	for sp in Progression.POWER_SPELLS:
+		if sp in before["spells"]:
+			out.append({"spell": sp, "text": "%s %d → %d %s" % [Creatures.SPELLS[sp]["name"],
+				Creatures.spell_amount(sp, int(before["power"])), Creatures.spell_amount(sp, int(after["power"])),
+				"health" if sp == "mend" else "damage"]})
+	return out
+
+## One line for each spell in `changes`: the spell's small painting and its
+## change, which never breaks across lines.
+static func spell_lines(changes: Array) -> VBoxContainer:
+	var col := UI.vbox(6)
+	col.name = "Spells"
+	for c in changes:
+		var row := UI.hbox(10)
+		row.name = "Spell_" + String(c["spell"])
+		var art: Control = SpellPicture.new(c["spell"], true)
+		art.custom_minimum_size = Vector2(54, 34)
+		art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(art)
+		var l := UI.label(c["text"], 19, UI.INK)
+		l.name = "Change"
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(l)
+		col.add_child(row)
+	return col
+
+## The word under a card's large figure. A card counts the mana pool as
+## "Maximum mana", so it never reads as the mana that the level-up gives now.
+static func unit_text(key: String, unit: String) -> String:
+	return "Maximum mana" if Progression.SHOWN_AS.get(key, key) == "max_mana" else unit
+
 static func _num(v, signed: bool) -> String:
 	return ("+%d" % int(v)) if signed and int(v) > 0 else str(int(v))
 
@@ -149,13 +194,21 @@ static func build(state: Dictionary, key: String, on_choose: Callable, button_te
 	var big := figure_label(f["to"] if f["from"] == "" else "%s → %s" % [f["from"], f["to"]], 48)
 	big.name = "Figure"
 	nums.add_child(big)
-	nums.add_child(UI.label(f["unit"], 18, UI.DIM))
+	var unit := UI.label(unit_text(key, f["unit"]), 18, UI.DIM)
+	unit.name = "Unit"
+	nums.add_child(unit)
 	row.add_child(nums)
 	card.add_child(row)
-	var line := UI.label(short_line(state, key), 18, UI.INK, true)
-	line.name = "Line"
-	line.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_child(line)
+	var changes := spell_changes(state, key)
+	if changes.is_empty():
+		var line := UI.label(short_line(state, key), 18, UI.INK, true)
+		line.name = "Line"
+		line.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.add_child(line)
+	else:
+		var spells := spell_lines(changes)
+		spells.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.add_child(spells)
 	var town := town_line(state, key)
 	if town != "":
 		var also := UI.label(town, 16, UI.DIM, true)

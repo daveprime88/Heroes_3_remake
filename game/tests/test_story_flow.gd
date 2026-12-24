@@ -2489,3 +2489,120 @@ func test_a_journey_after_continue_names_the_button_it_shows() -> void:
 	eq(again._action_btn.text, "Walk on", "the button on a new day")
 	check(again._info.text.begins_with("Walk on to"), "the hint names the button: " + again._info.text)
 	_kill()
+
+# --- Level-up spell lines and the families' names ---------------------------
+
+## The level-up page with one card that offers `want`, for a spellcaster with
+## 4 mana who learnt Mend at level 2. Returns the overlay, or null when no
+## seed offers it.
+func _levelup_offering(want: String) -> Control:
+	for seed_value in range(1, 300):
+		_new_save("spellcaster", seed_value)
+		game.state["hero"]["picks"] = [{"level": 2, "offers": ["spell:mend", "attack"], "pick": "spell:mend"}]
+		game.state["hero"]["xp"] = Progression.LEVEL_XP[2]
+		game.state["hero"]["mana"] = 4
+		if want in Progression.offers(game.state, 3):
+			break
+	if not want in Progression.offers(game.state, 3):
+		return null
+	game.save()
+	await _continue_game()
+	await _frames(3)
+	for c in main.get_children():
+		if c.has_meta("levelup") and not c.is_queued_for_deletion():
+			return c
+	return null
+
+## On a Power card each spell that Power makes stronger has its own line: a
+## small painting of the spell and its change on one unbroken line, such as
+## "Mend 29 → 36 health". The mana that the level-up gives now keeps its own
+## line, and every line stays inside the card at each screen size.
+func test_a_power_card_gives_each_spell_its_own_line() -> void:
+	var ov: Control = await _levelup_offering("power")
+	check(ov != null, "a level-up offers Power")
+	if ov == null:
+		return
+	var power := Progression.stats(game.state)["power"] as int
+	var want := {"ember": "Ember Bolt %d → %d damage" % [Creatures.spell_amount("ember", power), Creatures.spell_amount("ember", power + 1)],
+		"mend": "Mend %d → %d health" % [Creatures.spell_amount("mend", power), Creatures.spell_amount("mend", power + 1)]}
+	for width in [1600, 1560, 1280]:
+		main.size = Vector2(width, 720)
+		await _frames(3)
+		var spells: Control = ov.find_child("Spells", true, false)
+		check(spells != null, "width=%d: the Power card lists its spells" % width)
+		if spells == null:
+			continue
+		var card := spells.get_parent().get_parent() as Control
+		for sp in want:
+			var row: Control = spells.find_child("Spell_" + sp, false, false)
+			check(row != null, "width=%d: %s has its own line" % [width, sp])
+			if row == null:
+				continue
+			check(row.get_child(0).get_script() == load("res://ui/spell_picture.gd"), "width=%d: %s shows its painting" % [width, sp])
+			var l: Label = row.find_child("Change", false, false)
+			eq(l.text, want[sp], "width=%d: %s's change" % [width, sp])
+			eq(l.get_line_count(), 1, "width=%d: %s's change stays on one line" % [width, sp])
+			check(card.get_global_rect().encloses(l.get_global_rect()), "width=%d: %s's line is inside the card" % [width, sp])
+		var choose: Button = card.find_children("*", "Button", true, false)[0]
+		var mana: Control = card.find_child("Mana", true, false)
+		check(mana != null and mana.get_global_rect().position.y >= spells.get_global_rect().end.y, "width=%d: +mana now has its own line under the spells" % width)
+		check(choose.get_global_rect().position.y >= spells.get_global_rect().end.y, "width=%d: Choose stays under the spells" % width)
+		check(Rect2(Vector2.ZERO, Vector2(width, 720)).encloses(card.get_global_rect()), "width=%d: the card fits the screen" % width)
+	_kill()
+
+## A Knowledge card names its figure "Maximum mana", so it never reads as the
+## mana that the level-up gives now, which keeps its own line.
+func test_a_knowledge_card_says_maximum_mana() -> void:
+	var ov: Control = await _levelup_offering("knowledge")
+	check(ov != null, "a level-up offers Knowledge")
+	if ov == null:
+		return
+	var unit: Label = null
+	for l in ov.find_children("Unit", "Label", true, false):
+		if l.text.contains("mana"):
+			unit = l
+	check(unit != null and unit.text == "Maximum mana", "the Knowledge figure says Maximum mana: %s" % (unit.text if unit else "none"))
+	var lines := ov.find_children("Mana", "", true, false)
+	check(not lines.is_empty() and lines[0].get_child(1).text.ends_with(" mana now"), "+mana now keeps its own line")
+	_kill()
+
+## The families' page names each family in large type beside its two marks,
+## and leaves more room between the families, at each screen size.
+func test_the_families_page_names_each_family() -> void:
+	_new_save("guardian", 23)
+	for f in ["moth", "lantern1", "lantern2", "lantern3", "ferryman", "memory_candle_pell", "memory_candle_quill"]:
+		game.set_flag(f)
+	game.state["lanterns"] = 3
+	game.state["companion"] = "bram"
+	game.state["ending"] = "beacon"
+	game.state["homes"] = {"candle_steps": true}
+	game.state["pending_story"] = "ending"
+	game.save()
+	await _continue_game()
+	var d := _dialogue()
+	check(d != null, "the homecoming shows")
+	if d == null:
+		return
+	for i in d.pages.size():
+		if d.pages[i].has("families"):
+			d.index = i
+	d._show()
+	for width in [1600, 1560, 1280]:
+		main.size = Vector2(width, 720)
+		await _frames(3)
+		var rows: Array = d.find_children("Family_*", "HBoxContainer", true, false)
+		eq(rows.size(), 4, "width=%d: four rows" % width)
+		for i in rows.size():
+			var id := String(rows[i].name).trim_prefix("Family_")
+			var name: Label = rows[i].find_child("Name", false, false)
+			check(name != null, "width=%d: %s has a name" % [width, id])
+			if name == null:
+				continue
+			eq(name.text, World.FAMILIES[id]["house"], "width=%d: the name" % width)
+			var line: Label = rows[i].find_child("Line", false, false)
+			check(name.get_theme_font_size("font_size") >= line.get_theme_font_size("font_size") + 3, "width=%d: %s's name is larger than its line" % [width, id])
+			check(name.get_global_rect().end.x + 8.0 <= line.get_global_rect().position.x, "width=%d: %s's name stands clear of its line" % [width, id])
+			if i > 0:
+				var gap: float = (rows[i] as Control).get_global_rect().position.y - (rows[i - 1] as Control).get_global_rect().end.y
+				check(gap >= 12.0, "width=%d: %.0f px between two families" % [width, gap])
+	_kill()

@@ -754,7 +754,7 @@ func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
 		s["town"]["garrison"] = {"quay_guard": 8}
 		s["town"]["keep"] = "quarter")
 	var before := _town(game.state)
-	var help: Button = _find(bs._result_panel, "Button", "Get help")
+	var help: Button = _find(bs._result_panel, "Button", "Review help · 6 Quay Guards")
 	check(help != null, "the defeat panel offers help")
 	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry stays")
 	check(_find(bs._result_panel, "Button", "Back to the map") != null, "the map stays")
@@ -784,7 +784,7 @@ func test_defeat_offers_ready_troops_and_every_decline_is_safe() -> void:
 	eq(_town(game.state), after, "a second acceptance does nothing")
 	check(bs._help_panel == null, "help is offered once per defeat")
 	check("6 Quay Guards joined your army." in _texts(bs._result_panel), "the panel says who joined")
-	check(_find(bs._result_panel, "Button", "Get help") == null, "the help button is gone")
+	check(bs._result_panel.find_child("Help", true, false) == null, "the help button is gone")
 	var emitted := []
 	bs.done.connect(func(r): emitted.append(r))
 	(_find(bs._result_panel, "Button", "Try again") as Button).pressed.emit()
@@ -841,12 +841,97 @@ func test_defeat_can_hire_help_above_the_reserve_and_saves() -> void:
 	eq(_town(game.state), after, "a second acceptance charges nothing")
 	_close(bs)
 
+## The help button says what the offer brings, from the offer itself: the
+## troops that would join, by name for one kind and as a number of troops for
+## several. The three buttons fit a 1280-wide screen.
+func test_the_help_button_names_what_the_offer_brings() -> void:
+	var cases := [
+		[{"garrison": {"quay_guard": 8}, "keep": "quarter"}, "Review help · 6 Quay Guards"],
+		[{"garrison": {}, "pool": {"quay_guard": 8}}, "Review help · 8 Quay Guards"],
+		[{"garrison": {"quay_guard": 8, "briar_scout": 4}, "keep": "none"}, "Review help · 12 troops"],
+	]
+	for c in cases:
+		var town: Dictionary = c[0]
+		var bs := _lost_screen(func(s):
+			for k in town:
+				s["town"][k] = town[k].duplicate() if town[k] is Dictionary else town[k])
+		var offer := Town.help_offer(game.state)
+		var help: Button = bs._result_panel.find_child("Help", true, false)
+		check(help != null, "%s: a help button" % c[1])
+		if help != null:
+			eq(help.text, c[1], "the help button")
+			var n := 0
+			for t in offer["join"]:
+				n += int(offer["join"][t])
+			check(help.text.contains(str(n)), "%s: the number comes from the offer, %d" % [help.text, n])
+			var panel := help.get_parent().get_parent().get_parent() as Control
+			panel.reset_size()
+			check(panel.get_combined_minimum_size().x <= 1280.0 - 40.0, "%s: the panel fits 1280 px: %.0f" % [help.text, panel.get_combined_minimum_size().x])
+			check(help.custom_minimum_size.y >= 56.0, "the help button is a full touch target")
+		_close(bs)
+
+## Android Back on a defeat takes no decision: it lights Try again and Back to
+## the map for a moment and leaves the panel, the game and the help as they
+## were. After a win Back lights nothing.
+func test_back_on_a_defeat_lights_both_ways_on() -> void:
+	var bs := _lost_screen(func(s): s["town"]["garrison"] = {"quay_guard": 8})
+	var before := _town(game.state)
+	var emitted := []
+	bs.done.connect(func(r): emitted.append(r))
+	var retry: Button = _find(bs._result_panel, "Button", "Try again")
+	var leave: Button = _find(bs._result_panel, "Button", "Back to the map")
+	var help: Button = bs._result_panel.find_child("Help", true, false)
+	eq(retry.modulate, Color.WHITE, "Try again is plain before Back")
+	check(bs.handle_back(), "Back on the defeat panel is handled")
+	check(retry.modulate.r > 1.2 and retry.modulate.g > 1.2, "Back lights Try again: %s" % retry.modulate)
+	check(leave.modulate.r > 1.2 and leave.modulate.g > 1.2, "Back lights Back to the map: %s" % leave.modulate)
+	check(help != null and help.modulate == Color.WHITE, "Back leaves the help button plain")
+	eq(emitted, [], "Back takes no decision")
+	check(bs._result_panel != null and bs._help_panel == null, "the defeat panel stays and the help stays closed")
+	check(not retry.disabled and not leave.disabled, "both ways on still take a tap")
+	eq(_town(game.state), before, "Back changes nothing in the game")
+	_close(bs)
+	# After a win there is one way on, and Back lights nothing.
+	bs = _lost_screen(func(_s): pass)
+	bs.battle.outcome = "win"
+	bs._res = {"outcome": "win", "lost": {}, "killed": {}, "xp": 0, "story": ""}
+	bs._build_result()
+	var go: Button = _find(bs._result_panel, "Button", "Continue")
+	bs.handle_back()
+	eq(go.modulate, Color.WHITE, "after a win Back lights nothing")
+	_close(bs)
+
+## Steps every running tween in the tree by `sec`, as frames would.
+func _step_tweens(sec: float) -> void:
+	for tw in game.get_tree().get_processed_tweens():
+		if tw.is_valid() and tw.is_running():
+			tw.custom_step(sec)
+
+## A second Back while the two ways on still fade lights them again at once.
+## The fade of the first Back stops, so it cannot pull the light back down,
+## and the buttons end plain.
+func test_a_second_back_lights_both_ways_on_again() -> void:
+	var bs := _lost_screen(func(s): s["town"]["garrison"] = {"quay_guard": 8})
+	var retry: Button = _find(bs._result_panel, "Button", "Try again")
+	var leave: Button = _find(bs._result_panel, "Button", "Back to the map")
+	bs.handle_back()
+	_step_tweens(0.75)
+	check(retry.modulate.r < BattleScreen.LIT.r - 0.2, "the first light fades: %s" % retry.modulate)
+	bs.handle_back()
+	_step_tweens(0.05)
+	eq(retry.modulate, BattleScreen.LIT, "a second Back lights Try again again")
+	eq(leave.modulate, BattleScreen.LIT, "a second Back lights Back to the map again")
+	_step_tweens(2.0)
+	eq(retry.modulate, Color.WHITE, "Try again ends plain")
+	eq(leave.modulate, Color.WHITE, "Back to the map ends plain")
+	_close(bs)
+
 ## Without ready troops or spare gold the panel keeps its plain choices.
 func test_defeat_without_possible_help_has_no_help_button() -> void:
 	var bs := _lost_screen(func(s):
 		s["gold"] = 520
 		s["town"]["garrison"] = {})
-	check(_find(bs._result_panel, "Button", "Get help") == null, "no help button")
+	check(bs._result_panel.find_child("Help", true, false) == null, "no help button")
 	check(_find(bs._result_panel, "Button", "Try again") != null, "plain retry")
 	check(_find(bs._result_panel, "Button", "Back to the map") != null, "back to the map")
 	_close(bs)
@@ -1448,7 +1533,7 @@ func test_an_old_saved_battle_ends_with_a_result_in_pictures() -> void:
 # --- The mill's battlefield and crowded count plates -----------------------
 
 ## The mill road and the mill lantern have their own field: not the glade's
-## painting, with the mill on the far bank and a well among the obstacles.
+## painting, with a windmill in it and a well among the obstacles.
 func test_the_mill_battles_have_their_own_field() -> void:
 	var expect := {"glade_wisps": "glade", "mill_drakes": "mill", "lantern_mill": "mill",
 		"bridge_sentries": "meadow", "moth_guard": "meadow", "lantern_market": "market",
@@ -1461,7 +1546,9 @@ func test_the_mill_battles_have_their_own_field() -> void:
 	check(BattleScreen.OBSTACLE_ART.has("mill"), "the mill has its own obstacles")
 	check("well" in BattleScreen.OBSTACLE_ART["mill"], "a well stands on the mill road")
 	check(BattleScreen.OBSTACLE_ART["mill"] != BattleScreen.OBSTACLE_ART["glade"], "not the glade's obstacles")
-	check(load("res://assets/art/art.gd").scenery("mill") != null, "the mill picture is there to paint on the far bank")
+	var Art: Script = load("res://assets/art/art.gd")
+	check((Art.battlefield("mill") as AtlasTexture).atlas != (Art.battlefield("glade") as AtlasTexture).atlas,
+		"the mill has its own painting, not the glade's")
 
 ## Two stacks that stand face to face in one row keep their count plates
 ## apart. A stack alone, or with stacks on both sides, keeps its plate at its
@@ -1555,3 +1642,217 @@ func test_a_battle_at_rest_keeps_its_pace_when_frame_times_jitter() -> void:
 	check(asked >= 29 and asked <= 31, "60 frames of about 1/60 s: %d redraws" % asked)
 	Calm.touched()
 	_close(bs)
+
+# --- The mill's windmill and forecasts in a crowd --------------------------
+
+## The windmill in the mill painting stands beside the field at the three
+## screen sizes, clear of every hex, so no stack, count plate or obstacle can
+## stand on it. The painting still covers the screen, and some of the
+## windmill shows.
+func test_the_mill_windmill_stands_clear_of_the_field() -> void:
+	var data := _data([{"type": "quay_guard", "count": 12}], [{"type": "reed_drake", "count": 4}])
+	for w in [1600, 1560, 1280]:
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs.setup(bs.battle, "mill_drakes")
+		bs._layout()
+		if not bs.has_method("_windmill_rect"):
+			check(false, "%d: the screen knows where the windmill is" % w)
+			_close_sized(bs)
+			continue
+		var bg: Rect2 = bs._bg_rect()
+		check(bg.position.x <= 0.0 and bg.end.x >= w and bg.position.y <= 0.0 and bg.end.y >= 720.0, "%d: the painting covers the screen: %s" % [w, bg])
+		var mill: Rect2 = bs._windmill_rect()
+		check(mill.position.x < w - 100.0, "%d: at least 100 px of the windmill shows: %s" % [w, mill])
+		check(mill.size.y > 300.0, "%d: the windmill keeps its painted size: %s" % [w, mill])
+		var hex_right: float = bs._px(Vector2i(Hex.COLS - 1, 1)).x + sqrt(3.0) * bs.R / 2.0
+		check(mill.position.x >= hex_right, "%d: the windmill starts at %.0f, right of the field at %.0f" % [w, mill.position.x, hex_right])
+		for x in Hex.COLS:
+			for y in Hex.ROWS:
+				var c: Vector2 = bs._px(Vector2i(x, y))
+				for face in [-1.0, 1.0]:
+					check(not bs._figure_rect("storm_spirit", c, face).intersects(mill), "%d: a stack on %d,%d stands clear of the windmill" % [w, x, y])
+		_close_sized(bs)
+
+## Everything that a forecast pill must never cover, worked out from the
+## figures as drawn: the upper part of every figure with its face, every count
+## plate and the gold shield of the stack to protect.
+func _faces_plates_shields(bs: Control) -> Array:
+	var out := []
+	for s in bs.battle.stacks:
+		if not bs.battle.alive(s):
+			continue
+		var c: Vector2 = bs.disp[s["id"]]["pos"]
+		var sz: Vector2 = bs._sprite_size(s["type"])
+		var feet := c + Vector2(0, bs.R * 0.42)
+		out.append(Rect2(feet.x - sz.x / 2.0, feet.y - sz.y, sz.x, sz.y * 0.6))
+		var side: float = bs._plate_side(s)
+		var plate: Rect2 = bs._plate_rect(c, side)
+		out.append(plate)
+		if bs._protected(s):
+			var at := plate.position.x - 14.0 if side > 0 else plate.end.x + 14.0
+			out.append(Rect2(at - 15.0, plate.get_center().y - 15.0, 30.0, 30.0))
+	return out
+
+## Checks the pills of the current forecast at width `w`: `want` pills, each
+## inside the field's band, none over another or over a face, a count plate
+## or a shield. A pill takes no tap, so the hex under it answers as before.
+func _check_pills(bs: Control, w: int, what: String, want: int) -> void:
+	if not bs.has_method("_forecast_layout"):
+		check(false, "%d %s: the screen plans its forecast pills" % [w, what])
+		return
+	var pills: Array = bs._forecast_layout()
+	eq(pills.size(), want, "%d %s: pills" % [w, what])
+	var keep := _faces_plates_shields(bs)
+	for i in pills.size():
+		var r: Rect2 = pills[i]["rect"]
+		check(r.position.y >= 84.0 and r.end.y <= 720.0 - 112.0 and r.position.x >= 0.0 and r.end.x <= w,
+			"%d %s: %s stays in the field" % [w, what, pills[i]["text"]])
+		for k: Rect2 in keep:
+			check(not r.intersects(k), "%d %s: %s at %s covers nothing at %s" % [w, what, pills[i]["text"], r, k])
+		for j in i:
+			check(not r.intersects(pills[j]["rect"]), "%d %s: %s and %s apart" % [w, what, pills[i]["text"], pills[j]["text"]])
+		var under := Vector2i(bs._cell_at(r.get_center()))
+		var pv: Dictionary = bs._pv
+		bs._pv = {}
+		eq(Vector2i(bs._cell_at(r.get_center())), under, "%d %s: the hex under %s takes the tap" % [w, what, pills[i]["text"]])
+		bs._pv = pv
+
+## A forecast never covers a face, a count plate or the gold shield: the
+## four Starfall pills over a column of stacks and over a crowd of four in
+## the top rows, Starfall and an attack beside the moths with their shield,
+## and an attack on a stack in a crowded top row.
+func test_forecasts_never_cover_a_face_a_plate_or_a_shield() -> void:
+	for w in [1600, 1560, 1280]:
+		var data := _data([{"type": "quay_guard", "count": 18}, {"type": "briar_scout", "count": 2}, {"type": "moth_swarm", "count": 20}],
+			[{"type": "storm_spirit", "count": 3}, {"type": "coal_sprite", "count": 10}, {"type": "dusk_moth", "count": 6}, {"type": "fog_wisp", "count": 12}])
+		data["protect"] = "moth_swarm"
+		var bs := _screen_sized(data, Vector2(w, 720))
+		bs._layout()
+		var place := func(cells: Dictionary) -> void:
+			for id in cells:
+				bs.battle.stacks[id]["pos"] = cells[id]
+			bs._sync_all()
+		place.call({3: Vector2i(10, 0), 4: Vector2i(10, 2), 5: Vector2i(10, 4), 6: Vector2i(10, 6)})
+		bs.battle.active_id = 0
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall over a column", 4)
+		bs.handle_back()
+		place.call({3: Vector2i(6, 0), 4: Vector2i(7, 0), 5: Vector2i(6, 1), 6: Vector2i(7, 1)})
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall over a crowd in the top rows", 4)
+		bs.handle_back()
+		place.call({2: Vector2i(7, 3), 3: Vector2i(8, 3), 4: Vector2i(7, 4), 5: Vector2i(8, 2), 6: Vector2i(7, 2)})
+		bs._pick_spell("starfall")
+		_check_pills(bs, w, "Starfall beside the shield", 4)
+		bs.handle_back()
+		bs.battle.active_id = 2
+		_tap(bs, bs._px(Vector2i(7, 4)))
+		eq(bs.sel_target, 4, "%d: the moths aim at the sprites" % w)
+		_check_pills(bs, w, "an attack beside the shield", 2)
+		bs.handle_back()
+		place.call({0: Vector2i(5, 1), 2: Vector2i(1, 5), 3: Vector2i(6, 0), 4: Vector2i(7, 0), 5: Vector2i(6, 1), 6: Vector2i(7, 1)})
+		bs.battle.active_id = 0
+		_tap(bs, bs._px(Vector2i(6, 0)))
+		eq(bs.sel_target, 3, "%d: the guards aim at the storm spirits" % w)
+		_check_pills(bs, w, "an attack on the top row in a crowd", 2)
+		_close_sized(bs)
+
+## True when the pills `group` of one forecast could stand somewhere within
+## 120 px of the middle of their stack's figure, one under the other, inside
+## the screen and the field's band, without covering anything in `keep`.
+func _clear_spot_near(bs: Control, w: int, c: Vector2, group: Array, keep: Array) -> bool:
+	for dx in range(-120, 121, 8):
+		for dy in range(-120, 121, 8):
+			var ok := true
+			for i in group.size():
+				var q: Rect2 = group[i]["rect"]
+				q.position = Vector2(c.x + dx, c.y - 40.0 + dy + 32.0 * i) - q.size / 2.0
+				if q.position.x < 0.0 or q.end.x > w or q.position.y < 84.0 or q.end.y > 720.0 - 112.0:
+					ok = false
+				for k: Rect2 in keep:
+					ok = ok and not q.intersects(k)
+				if not ok:
+					break
+			if ok:
+				return true
+	return false
+
+## Two armies of seven kinds, crowded into the upper rows, with large counts.
+## Each Starfall pill and each shot or attack forecast stands clear of every
+## face, count plate and shield, unless no place near its stack is clear of
+## them, of the ghost of the acting stack and of the other pills.
+func test_a_crowd_of_fourteen_stacks_keeps_its_faces_clear() -> void:
+	var kinds := ["quay_guard", "briar_scout", "hillrunner", "bell_warden", "moth_swarm", "fog_wisp", "coal_sprite"]
+	var foes := ["storm_spirit", "coal_sprite", "dusk_moth", "fog_wisp", "reed_drake", "moth_swarm", "bell_warden"]
+	var rng := RandomNumberGenerator.new()
+	var avoidable := 0
+	var pills := 0
+	for w in [1600, 1560, 1280]:
+		for trial in 6:
+			rng.seed = trial * 977 + w
+			var player := []
+			var enemy := []
+			for i in 7:
+				player.append({"type": kinds[i], "count": rng.randi_range(1, 999)})
+				enemy.append({"type": foes[i], "count": rng.randi_range(1, 999)})
+			var data := _data(player, enemy)
+			data["protect"] = "moth_swarm"
+			data["hero"]["mana"] = 99
+			var bs := _screen_sized(data, Vector2(w, 720))
+			bs._layout()
+			var cells := []
+			for x in range(3, 10):
+				for y in 4:
+					cells.append(Vector2i(x, y))
+			for i in range(cells.size() - 1, 0, -1):
+				var j := rng.randi_range(0, i)
+				var t: Vector2i = cells[i]
+				cells[i] = cells[j]
+				cells[j] = t
+			for id in bs.battle.stacks.size():
+				bs.battle.stacks[id]["pos"] = cells[id]
+			bs._sync_all()
+			var keep := _faces_plates_shields(bs)
+			bs.battle.active_id = 1
+			bs._pick_spell("starfall")
+			var layout: Array = bs._forecast_layout()
+			for i in layout.size():
+				pills += 1
+				var others := keep.duplicate()
+				for j in layout.size():
+					if j != i:
+						others.append(layout[j]["rect"])
+				if _covers(layout[i]["rect"], others):
+					var owner: int = layout[i].get("target", bs._pv["multi"].filter(func(m): return m["text"] == layout[i]["text"])[0]["target"])
+					var strict: Array = bs._keep_clear()
+					for j in layout.size():
+						if j != i:
+							strict.append(layout[j]["rect"])
+					if _clear_spot_near(bs, w, bs.disp[owner]["pos"], [layout[i]], strict):
+						avoidable += 1
+						check(false, "%d crowd %d: Starfall's %s covers a face, a plate, a shield or a pill" % [w, trial, layout[i]["text"]])
+			bs.handle_back()
+			for e in range(7, 14):
+				bs.battle.active_id = 1
+				_tap(bs, bs._px(bs.battle.stacks[e]["pos"]))
+				if bs._pv.is_empty():
+					bs.handle_back()
+					continue
+				layout = bs._forecast_layout()
+				var hit := false
+				for p in layout:
+					pills += 1
+					hit = hit or _covers(p["rect"], keep)
+				if hit and _clear_spot_near(bs, w, bs.disp[bs._pv["target"]]["pos"], layout, bs._keep_clear()):
+					avoidable += 1
+					check(false, "%d crowd %d: the forecast on stack %d covers a face, a plate or a shield" % [w, trial, e])
+				bs.handle_back()
+			_close_sized(bs)
+	check(pills > 300, "the crowds show many forecasts: %d" % pills)
+	eq(avoidable, 0, "forecasts that cover a face, a plate or a shield where a clear place was near")
+
+func _covers(r: Rect2, keep: Array) -> bool:
+	for k: Rect2 in keep:
+		if r.intersects(k):
+			return true
+	return false

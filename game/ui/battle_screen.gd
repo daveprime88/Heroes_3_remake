@@ -458,12 +458,38 @@ func _hero_hand() -> Vector2:
 		return Vector2(field_origin.x - R, field_origin.y - R * 1.5)
 	return r.position + Vector2(r.size.x * 0.8, r.size.y * 0.08)
 
+## The windmill in the mill painting, sails and garden wall included, in
+## painting pixels.
+const WINDMILL := Rect2(899, 2, 227, 220)
+## Space between the field's right edge and the windmill's left sail.
+const WINDMILL_GAP := 12.0
+
+## Where the painted battlefield goes: scaled to cover the screen and centred.
+## The windmill of the mill painting stands in the meadow, as tall as half the
+## field. Centred, its sails would stand behind the hexes at the right, where
+## enemy stacks stand. So the mill painting moves right until the windmill
+## clears the field, as far as the painting still covers the screen. On a
+## narrow screen part of the windmill is then past the right edge.
 func _bg_rect() -> Rect2:
 	var tex: Texture2D = UIArt.battlefield(terrain)
 	var sz := tex.get_size()
 	var k := maxf(size.x / sz.x, size.y / sz.y)
 	var s := sz * k
-	return Rect2((size - s) / 2.0, s)
+	var r := Rect2((size - s) / 2.0, s)
+	if terrain == "mill":
+		var want := _field_right() + WINDMILL_GAP - WINDMILL.position.x * k
+		r.position.x = clampf(want, size.x - s.x, 0.0)
+	return r
+
+## The right edge of the hex field: the far corner of the last hex in an odd row.
+func _field_right() -> float:
+	return field_origin.x - sqrt(3.0) * R / 2.0 + sqrt(3.0) * R * (Hex.COLS + 0.5)
+
+## Where the windmill of the mill painting is on the screen.
+func _windmill_rect() -> Rect2:
+	var bg := _bg_rect()
+	var k := bg.size.y / UIArt.battlefield(terrain).get_size().y
+	return Rect2(bg.position + WINDMILL.position * k, WINDMILL.size * k)
 
 # --- Event playback ------------------------------------------------------
 
@@ -1373,13 +1399,15 @@ func _tap_spell(st: Dictionary) -> void:
 
 ## Android Back. Closes the spellbook or the log, or cancels a chosen target, a
 ## spell forecast or an armed Quick combat. After the battle it declines a help
-## offer and otherwise leaves the result open. It never gives an order. Returns
-## false when there is nothing to close.
+## offer and otherwise leaves the result open. On a defeat it lights Retry and
+## Back to the map. It never gives an order. Returns false when there is
+## nothing to close.
 func handle_back() -> bool:
 	if _help_panel:
 		_close_help()
 		return true
 	if _result_panel:
+		_light_result_choices()
 		return true
 	if _spell_popup:
 		_close_spells()
@@ -1532,6 +1560,8 @@ func _draw() -> void:
 	var reach := {}
 	if can:
 		reach = battle.reach(act)
+	# The forecast's place is set before the figures draw. See _forecast_layout().
+	var pills := _forecast_layout() if can else []
 	_draw_backdrop()
 	# The bands sit under the stacks: they darken the art behind the bars, never a creature.
 	_draw_hud_backing()
@@ -1577,7 +1607,7 @@ func _draw() -> void:
 	_draw_projectile()
 	fx.draw(self, FX.AIR)
 	if can:
-		_draw_preview_labels(act)
+		_draw_preview_labels(pills)
 	fx.draw_ambient_air(self, size, _bg_rect(), LIGHTS.get(terrain, []), reduced)
 	draw_set_transform(Vector2.ZERO)
 	var font := get_theme_default_font()
@@ -1598,10 +1628,7 @@ func _draw() -> void:
 ## The painted battlefield, scaled to cover the screen, with a gentle vignette.
 func _draw_backdrop() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.08, 0.1))
-	if terrain == "mill":
-		_draw_mill_backdrop()
-	else:
-		draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
+	draw_texture_rect(UIArt.battlefield(terrain), _bg_rect(), false)
 	if terrain == "glade":
 		# The glade shares the meadow painting, cooled towards evening.
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.12, 0.2, 0.2))
@@ -1612,29 +1639,6 @@ func _draw_backdrop() -> void:
 		PackedColorArray([dark, clear, clear, dark]))
 	draw_polygon(PackedVector2Array([Vector2(size.x - edge, 0), Vector2(size.x, 0), Vector2(size.x, size.y), Vector2(size.x - edge, size.y)]),
 		PackedColorArray([clear, dark, dark, clear]))
-
-## Where the mill stands on the mirrored meadow painting: the middle of its
-## base and its height, in backdrop pixels.
-const MILL_FOOT := Vector2(700, 96)
-const MILL_HEIGHT := 84.0
-
-## The mill road shares the meadow painting, mirrored so the old oak stands
-## on the enemy's side, with the mill from the map on the far bank and the
-## gold of late afternoon over it.
-func _draw_mill_backdrop() -> void:
-	var bg := _bg_rect()
-	draw_set_transform(Vector2(size.x, 0), 0.0, Vector2(-1, 1))
-	draw_texture_rect(UIArt.battlefield(terrain), bg, false)
-	draw_set_transform(Vector2.ZERO)
-	var mill: Texture2D = UIArt.scenery("mill")
-	if mill:
-		var k := bg.size.x / 1254.0
-		var h := MILL_HEIGHT * k
-		var w := h * mill.get_width() / mill.get_height()
-		var foot := bg.position + MILL_FOOT * k
-		# Distance pales the mill towards the colour of the far hills.
-		draw_texture_rect(mill, Rect2(foot - Vector2(w / 2.0, h), Vector2(w, h)), false, Color(0.86, 0.84, 0.8))
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.36, 0.08, 0.16))
 
 ## Dark bands behind the top and bottom bars, so text stays readable over art.
 func _draw_hud_backing() -> void:
@@ -1941,69 +1945,202 @@ func _stack_beside(s: Dictionary, c: Vector2, side: float) -> bool:
 	return false
 
 ## Expected results on the field, stacked over the target so the kills and the
-## counter-strike read together. Near the top bar they move under its feet.
-func _draw_preview_labels(_act: Dictionary) -> void:
-	if _pv.is_empty():
-		return
+## counter-strike read together. See _forecast_layout().
+func _draw_preview_labels(pills: Array) -> void:
 	var font := get_theme_default_font()
-	if _pv.has("multi"):
-		# One smaller label per stack. A label near the top bar stays just under
-		# the bar: below the feet it would cover the label of the stack beneath.
-		for m in _pv["multi"]:
-			_labels_over(font, m["target"], [[m["text"], m["color"], 18]], true)
-		return
-	var lines := [[_pv["text"], _pv["color"], 22]]
-	var react: String = _pv.get("react", "")
-	if react != "":
-		lines.append([react, Color(1.0, 0.7, 0.4), 17])
-	_labels_over(font, _pv["target"], lines)
-
-## Draws `lines` of [text, colour, size] over a stack. See _pill_layout().
-func _labels_over(font: Font, id: int, lines: Array, clamp_top := false) -> void:
-	for p in _pill_layout(font, id, lines, clamp_top):
+	for p in pills:
 		_pill(font, p)
 
+## Where every forecast pill of the current preview goes, as {rect, text,
+## color, size}. _draw() asks for it before it draws the figures, so the space
+## for the pills is set aside first. A Starfall forecast has one smaller pill
+## for each enemy stack. They are placed from the top row down, and a pill
+## never covers a pill placed before it.
+func _forecast_layout() -> Array:
+	if _pv.is_empty():
+		return []
+	# The battle redraws often at rest, and a crowd can need a long search, so
+	# the layout is kept until the forecast, the screen or a stack changes.
+	var key := [_pv, size, battle.active_id, sel_kind, sel_cell, spell_mode]
+	for s in battle.stacks:
+		key.append([s["id"], battle.alive(s), disp[s["id"]]["pos"] if disp.has(s["id"]) else null, s["defending"]])
+	var h := key.hash()
+	if h == _layout_hash:
+		return _layout_pills
+	_layout_pills = _forecast_layout_now()
+	_layout_hash = h
+	return _layout_pills
+
+## The last result of _forecast_layout() and the hash of what it depends on.
+var _layout_pills: Array = []
+var _layout_hash := 0
+
+func _forecast_layout_now() -> Array:
+	var font := get_theme_default_font()
+	if not _pv.has("multi"):
+		var lines := [[_pv["text"], _pv["color"], 22]]
+		var react: String = _pv.get("react", "")
+		if react != "":
+			lines.append([react, Color(1.0, 0.7, 0.4), 17])
+		return _pill_layout(font, _pv["target"], lines)
+	var multi: Array = _pv["multi"].filter(func(m): return disp.has(m["target"]))
+	multi.sort_custom(func(a, b): return disp[a["target"]]["pos"].y < disp[b["target"]]["pos"].y)
+	var placed := []
+	for m in multi:
+		for p in _pill_layout(font, m["target"], [[m["text"], m["color"], 18]], placed):
+			p["target"] = m["target"]
+			placed.append(p)
+	return placed
+
 ## Where the pills for `lines` over stack `id` go, as {rect, text, color, size}.
-## They go above the stack's head, under its feet, beside it on the left or the
-## right, or over its head just below the top bar. A place must stay between
-## the top bar and the log line. Of the places that fit, the one that covers
-## the least of the other figures and of the stack's own count wins, in that
-## order on a tie. With `clamp_top` they stay above the head, just below the bar.
-func _pill_layout(font: Font, id: int, lines: Array, clamp_top := false) -> Array:
+## The places to try are above the stack's head, under its feet, beside it on
+## the left or the right, low beside it, over its head just below the top bar,
+## and beside it one hex further out. A place must stay between the top bar and the log line. A pill never
+## covers a face, a count plate, a shield or a pill in `taken` where a place
+## that fits avoids them all. Of those places, the one that covers the least of
+## the figures wins, and on a tie the first in the order above. When none of
+## them is clear, the nearest clear place around the figure wins. See
+## _clear_place_near().
+func _pill_layout(font: Font, id: int, lines: Array, taken: Array = []) -> Array:
 	var t := battle.stack_by_id(id)
 	if t.is_empty() or not battle.alive(t):
 		return []
+	var sz := _sprite_size(t["type"])
 	var feet := _feet(t["id"])
-	var head := feet.y - _sprite_size(t["type"]).y - 16.0
-	if clamp_top:
-		return _pills_at(font, feet.x, maxf(head, 84.0), -32.0, lines)
+	var head := feet.y - sz.y - 16.0 - (9.0 if _hovers(t["type"]) else 0.0)
 	var above := _pills_at(font, feet.x, head, -32.0, lines)
 	var top := INF
 	for p in above:
 		top = minf(top, (p["rect"] as Rect2).position.y)
 	# Beside the figure the pills run down from its shoulders, inside the field.
-	var half := _sprite_size(t["type"]).x / 2.0 + 8.0
-	var side := clampf(feet.y - _sprite_size(t["type"]).y * 0.7, 101.0, size.y - 112.0 - 32.0 * lines.size())
+	var half := sz.x / 2.0 + 8.0
+	var band_end := size.y - 112.0 - 32.0 * lines.size()
+	var side := clampf(feet.y - sz.y * 0.7, 101.0, band_end)
+	var low := clampf(feet.y - 4.0, 101.0, band_end)
 	var places := [above, _pills_at(font, feet.x, feet.y + 40.0, 32.0, lines),
 		_pills_at(font, feet.x - half, side, 32.0, lines, -1.0), _pills_at(font, feet.x + half, side, 32.0, lines, 1.0),
+		_pills_at(font, feet.x - half, low, 32.0, lines, -1.0), _pills_at(font, feet.x + half, low, 32.0, lines, 1.0),
 		_pills_at(font, feet.x, head + maxf(0.0, 84.0 - top), -32.0, lines)]
-	var figures := _figure_rects(id)
-	figures.append(_plate_rect(disp[id]["pos"], _plate_side(t)))
+	# In a crowd the next hex out on either side is often free.
+	var far := half + sqrt(3.0) * R / 2.0
+	for y in [side, low]:
+		places.append(_pills_at(font, feet.x - far, y, 32.0, lines, -1.0))
+		places.append(_pills_at(font, feet.x + far, y, 32.0, lines, 1.0))
+	var keep_clear := _keep_clear()
+	for p in taken:
+		keep_clear.append(p["rect"])
+	var bodies := _figure_rects(-1)
 	var best: Array = []
-	var best_cover := INF
+	var best_cost := INF
 	for place in places:
 		var fits := true
-		var cover := 0.0
+		var cost := 0.0
 		for p in place:
 			var r: Rect2 = p["rect"]
 			fits = fits and r.position.y >= 84.0 and r.end.y <= size.y - 112.0
-			for f: Rect2 in figures:
-				cover += r.intersection(f).get_area()
-		if fits and cover < best_cover:
+			for k: Rect2 in keep_clear:
+				cost += 1000.0 * r.intersection(k).get_area()
+			for f: Rect2 in bodies:
+				cost += r.intersection(f).get_area()
+		if fits and cost < best_cost:
 			best = place
-			best_cover = cover
-	# A field too short for either place keeps the pills under the feet.
+			best_cost = cost
+	# In a crowd every place above can touch a face. Then the nearest clear
+	# place around the figure wins.
+	if best_cost >= 1000.0:
+		var near := _clear_place_near(font, Vector2(feet.x, feet.y - sz.y / 2.0), lines, keep_clear, bodies)
+		if not near.is_empty():
+			best = near
+	# A field too short for every place keeps the pills under the feet.
 	return best if not best.is_empty() else places[1]
+
+## How far from the middle of a figure its forecast may stand, and the step
+## of the search for a clear place.
+const NEAR_REACH := 150.0
+const NEAR_STEP := 6.0
+## The offsets that _clear_place_near() tries, nearest first.
+static var _near_offsets: Array = []
+
+## The pills for `lines` at the place nearest to `mid` that covers nothing in
+## `keep_clear` and stays inside the screen and the field's band. Covering a
+## body costs a little distance. Empty when no such place is within NEAR_REACH.
+func _clear_place_near(font: Font, mid: Vector2, lines: Array, keep_clear: Array, bodies: Array) -> Array:
+	if _near_offsets.is_empty():
+		var n := int(NEAR_REACH / NEAR_STEP)
+		for i in range(-n, n + 1):
+			for j in range(-n, n + 1):
+				var o := Vector2(i, j) * NEAR_STEP
+				if o.length() <= NEAR_REACH:
+					_near_offsets.append(o)
+		_near_offsets.sort_custom(func(a: Vector2, b: Vector2): return a.length() < b.length())
+	# The pills keep their sizes and their order down the column, so they are
+	# measured once and moved.
+	var at := _pills_at(font, 0.0, 0.0, 32.0, lines)
+	for p in at:
+		var r: Rect2 = p["rect"]
+		r.position.x = -r.size.x / 2.0
+		p["rect"] = r
+	var best: Array = []
+	var best_score := INF
+	for o: Vector2 in _near_offsets:
+		var d := o.length()
+		if d >= best_score:
+			break
+		var c := mid + o
+		var score := d
+		var ok := true
+		for p in at:
+			var r: Rect2 = p["rect"]
+			r.position += c
+			if r.position.x < 0.0 or r.end.x > size.x or r.position.y < 84.0 or r.end.y > size.y - 112.0:
+				ok = false
+				break
+			for k: Rect2 in keep_clear:
+				if r.intersects(k):
+					ok = false
+					break
+			if not ok:
+				break
+			for f: Rect2 in bodies:
+				score += r.intersection(f).get_area() * 0.02
+		if ok and score < best_score:
+			best_score = score
+			best = []
+			for p in at:
+				var q: Dictionary = p.duplicate()
+				q["rect"] = Rect2((p["rect"] as Rect2).position + c, (p["rect"] as Rect2).size)
+				best.append(q)
+	return best
+
+## What a forecast pill must never cover: the face of every living stack and
+## of the ghost of the acting stack, every count plate and every shield. A
+## face is the upper two thirds of the figure, with room for a hovering
+## spirit to rise.
+func _keep_clear() -> Array:
+	var out := []
+	var figures := []
+	for s in battle.stacks:
+		if battle.alive(s) and disp.has(s["id"]):
+			figures.append([s["type"], disp[s["id"]]["pos"]])
+			var plate := _plate_rect(disp[s["id"]]["pos"], _plate_side(s))
+			# A count of three figures makes the plate a little wider.
+			out.append(plate.grow(3.0))
+			if _protected(s):
+				var at := plate.position.x - 14.0 if _plate_side(s) > 0 else plate.end.x + 14.0
+				out.append(Rect2(at - 16.0, plate.get_center().y - 18.0, 32.0, 36.0))
+			if s["defending"]:
+				var b: Vector2 = disp[s["id"]]["pos"] + Vector2(0, R * 0.42) + Vector2(-R * 0.55 * _rest_face(s), -R * 0.95)
+				out.append(Rect2(b - Vector2(12, 13), Vector2(24, 27)))
+	var act := battle.active()
+	var ghost := _ghost_cell(act) if not act.is_empty() else Vector2i(-1, -1)
+	if ghost.x >= 0:
+		figures.append([act["type"], _px(ghost)])
+	for f in figures:
+		var sz := _sprite_size(f[0])
+		var feet: Vector2 = f[1] + Vector2(0, R * 0.42)
+		var rise := 9.0 if _hovers(f[0]) else 0.0
+		out.append(Rect2(feet.x - sz.x / 2.0, feet.y - sz.y - rise, sz.x, sz.y * 0.67 + rise))
+	return out
 
 ## Pills for `lines` at `x`, the first at `y` and each next one `step` further.
 ## With `side` 0 each pill is centred on `x`. With -1 it ends at `x`, and with
@@ -2019,8 +2156,9 @@ func _pills_at(font: Font, x: float, y: float, step: float, lines: Array, side :
 		y += step
 	return out
 
-## The figures and count plates of every other living stack, and the ghost of
-## the acting stack at its chosen hex, that a pill over stack `id` could hide.
+## The figures and count plates of every living stack other than `id`, and the
+## ghost of the acting stack at its chosen hex, that a pill over stack `id`
+## could hide. With `id` -1 they include every living stack.
 func _figure_rects(id: int) -> Array:
 	var out := []
 	for s in battle.stacks:
@@ -2171,18 +2309,63 @@ func _build_result() -> void:
 		if not _helped.is_empty():
 			col.add_child(UI.label(_losses_text(_helped) + " joined your army.", 19, UI.GREEN, true))
 	var row := UI.hbox(12)
+	_lit_buttons = []
 	if not win:
-		row.add_child(UI.button("Try again", func(): done.emit({"retry": object_id}), 200))
-		if _helped.is_empty() and not Town.help_offer(Game.state).is_empty():
-			row.add_child(UI.button("Get help", _open_help, 180))
+		var retry := UI.button("Try again", func(): done.emit({"retry": object_id}), 200)
+		retry.name = "Retry"
+		row.add_child(retry)
+		_lit_buttons.append(retry)
+		var offer := Town.help_offer(Game.state) if _helped.is_empty() else {}
+		if not offer.is_empty():
+			var help := UI.button(_help_button_text(offer), _open_help, 180)
+			help.name = "Help"
+			row.add_child(help)
 	# Lambdas capture a local by value when they are made, so the callback
 	# reads the button through this dictionary, which is filled in afterwards.
 	var h := {}
 	h["leave"] = UI.button("Continue" if win else "Back to the map", func(): _leave(h["leave"], res), 220)
+	h["leave"].name = "Leave"
 	row.add_child(h["leave"])
+	if not win:
+		_lit_buttons.append(h["leave"])
 	col.add_child(row)
 	_result_panel = UI.overlay(UI.panel(col), 0.55)
 	add_child(_result_panel)
+
+## The help button names what the offer brings, such as "Review help · 8 Quay
+## Guards", or the number of troops when several kinds would join.
+func _help_button_text(offer: Dictionary) -> String:
+	var join: Dictionary = offer["join"]
+	if join.size() == 1:
+		var t: String = join.keys()[0]
+		return "Review help · " + Creatures.group_text(t, int(join[t]))
+	var n := 0
+	for t in join:
+		n += int(join[t])
+	return "Review help · %d troops" % n
+
+## The colour that Retry and Back to the map light up in after Android Back on
+## a defeat, and how long they take to fade back.
+const LIT := Color(1.6, 1.4, 0.8)
+const LIT_TIME := 0.9
+## Retry and Back to the map on a defeat. Empty after a win.
+var _lit_buttons: Array = []
+## The fade of the last light. A new Back stops it, so that two fades never
+## set the same buttons.
+var _lit_tween: Tween
+
+## Android Back on a defeat takes no decision. It lights Retry and Back to the
+## map for a moment, so the player sees the two ways on.
+func _light_result_choices() -> void:
+	var lit := _lit_buttons.filter(func(b): return is_instance_valid(b) and not b.disabled)
+	if lit.is_empty():
+		return
+	if _lit_tween and _lit_tween.is_valid():
+		_lit_tween.kill()
+	_lit_tween = create_tween().set_parallel(true)
+	for b: Button in lit:
+		b.modulate = LIT
+		_lit_tween.tween_property(b, "modulate", Color.WHITE, LIT_TIME).set_delay(0.3)
 
 ## The advice after a lost battle with a stack to protect, beside its picture.
 ## Renewing the shield is advice only when the hero knows Lantern Ward and the

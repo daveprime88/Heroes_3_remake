@@ -408,6 +408,47 @@ func test_a_page_that_reaches_a_level_says_so_before_the_level_up() -> void:
 	check(adv._toast_t > Main.CLUE_SECONDS - 0.5, "the clue stays as long as a clue without a level-up: %.1f s" % adv._toast_t)
 	_kill()
 
+## A tap in the pause before a log page's level-up can open the menu, the
+## hero sheet or the change of day, or leave for the title. The level-up
+## then waits until the map is clear, and it never opens over the title.
+func test_the_level_up_after_a_page_waits_until_the_map_is_clear() -> void:
+	var page := World.object_by_id("page_glade")
+	for way in ["menu", "sheet", "end day", "title"]:
+		_new_save("guardian", 97)
+		game.state["hero"]["xp"] = 45
+		game.state["hero"]["mp"] = 0
+		game.save()
+		await _continue_game()
+		await _frames()
+		main._on_reached(game.interact(page), page)
+		var cover: Control = null
+		match way:
+			"menu":
+				main._on_back()
+				cover = main.get_child(-1)
+			"sheet":
+				cover = main.adventure.open_sheet(-1)
+			"end day":
+				main.adventure.day_change_scale = 10.0
+				main.adventure._end_day()
+				check(main.adventure.day_changing(), "end day: the day changes")
+			"title":
+				main.show_title()
+		await _wait(Main.LEVEL_PAUSE_MS / 1000.0 + 0.3)
+		check(_levelup() == null, "%s: the level-up waits after the pause" % way)
+		if way == "title":
+			check(main.screen.has_meta("title"), "title: the title stays clear")
+			_kill()
+			continue
+		if way == "end day":
+			main.adventure._day_change.finish()
+		else:
+			check(cover != null and cover != main.adventure, "%s: something covers the map" % way)
+			cover.queue_free()
+		await _wait(0.6)
+		check(_levelup() != null, "%s: the level-up opens once the map is clear" % way)
+		_kill()
+
 ## The chest's experience rises from the hero with what is left to the next
 ## level.
 func test_the_chest_shows_its_experience_at_the_hero() -> void:

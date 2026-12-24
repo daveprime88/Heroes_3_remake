@@ -782,12 +782,26 @@ func _xp_found(gained: int, clue: String, icon: Texture2D) -> bool:
 	return true
 
 ## Opens the level-up after the pause of an experience find. If the player
-## opened the town in the pause, the level-up waits until the town closes.
+## opened the town, the menu or the hero sheet in the pause, the level-up
+## waits until it closes. It also waits for the end of a change of day. If
+## the player left the map, the next map checks the level when it opens.
 func _level_after_pause() -> void:
-	for c in get_children():
-		if c.has_meta("town") and not c.is_queued_for_deletion():
-			c.tree_exited.connect(func(): _check_level.call_deferred(), CONNECT_ONE_SHOT)
+	if adventure == null or not is_instance_valid(adventure) or screen != adventure:
+		return
+	for i in range(get_child_count() - 1, -1, -1):
+		var c := get_child(i)
+		if c == adventure:
+			break
+		if not c is Control or c.is_queued_for_deletion():
+			continue
+		# A scene, a level-up or a lantern moment checks the level when it ends.
+		if c is Dialogue or c.has_meta("levelup") or c.has_meta("lantern_moment") or c.has_meta("companions"):
 			return
+		c.tree_exited.connect(func(): _level_after_pause.call_deferred(), CONNECT_ONE_SHOT)
+		return
+	if adventure.day_changing():
+		get_tree().create_timer(0.25).timeout.connect(_level_after_pause)
+		return
 	_check_level()
 
 ## The experience line of a find that took the hero from `before` to

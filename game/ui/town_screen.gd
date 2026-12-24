@@ -79,10 +79,11 @@ var picker_count := 0
 var _armed: Button = null
 var _armed_text := ""
 var _armed_at := 0
-# The order of the building cards while the Buildings page stays open. A
-# build keeps every card in its place, so the built card shows that it is
-# built where the player tapped it.
-var _building_rows: Array = []
+# The groups of building cards while the Buildings page stays open, as
+# `_building_groups_now` returns them. A build keeps every card in its group
+# and its place, so the built card shows that it is built where the player
+# tapped it. A card that the build unlocked moves up to the ready group.
+var _building_groups: Dictionary = {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -256,7 +257,7 @@ func show_page(key: String) -> void:
 	page = key
 	_last_hire = {}
 	_last_sent = {}
-	_building_rows = []
+	_building_groups = {}
 	_refresh()
 	if key != "buildings":
 		_set_focus("")
@@ -994,9 +995,11 @@ func _card_width() -> float:
 ## every card where it was.
 func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 	_cards_width = _card_width()
-	if _building_rows.is_empty():
-		_building_rows = _building_order(town)
-	for row in _building_rows:
+	if _building_groups.is_empty():
+		_building_groups = _building_groups_now(town)
+	else:
+		_unlock_waiting(town)
+	for row in _building_order(_building_groups):
 		match row[0]:
 			"next": _add_card(v, row[1], _wide_card(row[1], town, Town.next_building(town).get("key", "") == row[1]))
 			"hint": v.add_child(_text("Tap a picture to look closer.", 16, UI.DIM))
@@ -1009,16 +1012,16 @@ func _fill_buildings(v: VBoxContainer, town: Dictionary) -> void:
 					_add_card(grid, k, _building_card(k, town))
 				v.add_child(grid)
 
-## The rows of the Buildings page, in order: ["next", key], ["hint"],
-## ["caption", text], ["pairs", keys], ["wide", key] and ["built", keys].
-func _building_order(town: Dictionary) -> Array:
-	var rows := []
+## The buildings in the groups of the Buildings page, each group in the
+## plan's order: {next: the plan's next key or "", ready: [...],
+## waiting: [...], story: [...], built: [...]}.
+func _building_groups_now(town: Dictionary) -> Dictionary:
 	var plan: Dictionary = Town.PLANS[town["plan"]]
 	var nb := Town.next_building(town)
-	var groups := {"ready": [], "waiting": [], "story": [], "built": []}
+	var groups := {"next": nb.get("key", ""), "ready": [], "waiting": [], "story": [], "built": []}
 	for k in Town.BUILDINGS:
 		var b: Dictionary = Town.BUILDINGS[k]
-		if not nb.is_empty() and nb["key"] == k:
+		if k == groups["next"]:
 			continue
 		if town["built"].has(k):
 			groups["built"].append(k)
@@ -1028,18 +1031,37 @@ func _building_order(town: Dictionary) -> Array:
 			groups["ready"].append(k)
 		else:
 			groups["waiting"].append(k)
-	if not nb.is_empty():
-		rows.append(["next", nb["key"]])
+	var order: Array = plan["order"]
+	for g in ["ready", "waiting", "story", "built"]:
+		groups[g].sort_custom(func(a, b): return order.find(a) < order.find(b))
+	return groups
+
+## Moves each waiting building that can be built now to the end of the ready
+## group. The other cards keep their places.
+func _unlock_waiting(town: Dictionary) -> void:
+	var still := []
+	for k in _building_groups["waiting"]:
+		if Town.can_build(town, k):
+			_building_groups["ready"].append(k)
+		else:
+			still.append(k)
+	_building_groups["waiting"] = still
+
+## The rows of the Buildings page, in order: ["next", key], ["hint"],
+## ["caption", text], ["pairs", keys], ["wide", key] and ["built", keys].
+func _building_order(groups: Dictionary) -> Array:
+	var rows := []
+	var next: String = groups["next"]
+	if next != "":
+		rows.append(["next", next])
 	rows.append(["hint"])
 	var titles := {"ready": "Also ready to build", "waiting": "Needs another building first", "story": "Restored by the story", "built": "Built"}
-	if nb.is_empty():
+	if next == "":
 		titles["ready"] = "Ready to build"
-	var order: Array = plan["order"]
-	for g in groups:
+	for g in ["ready", "waiting", "story", "built"]:
 		var keys: Array = groups[g]
 		if keys.is_empty():
 			continue
-		keys.sort_custom(func(a, b): return order.find(a) < order.find(b))
 		rows.append(["caption", titles[g]])
 		if g == "built":
 			rows.append(["built", keys])

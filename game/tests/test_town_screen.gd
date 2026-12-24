@@ -3407,3 +3407,42 @@ func test_the_army_row_shows_gains_only_when_a_send_can_happen() -> void:
 			eq(news, 0, "%s: no new picture while the send cannot happen" % where)
 			eq(_tiles(army).size(), game.state["army"].size(), "%s: the army as it is" % where)
 		_close()
+
+## A build that unlocks another building moves that building's card up to
+## the ready group at once, at the end of the group, with its Build button.
+## The card the player built stays under the finger, so the list does not
+## jump. Library waits for the study, and stables wait for the briar range.
+func test_a_build_moves_the_buildings_it_unlocks_to_the_ready_group() -> void:
+	for w in [1280, 1600]:
+		for c in [["study", "library"], ["briar", "stables"]]:
+			_fresh(9000)
+			var ts := _screen(true, false, w, 720)
+			ts.show_page("buildings")
+			for i in range(4):
+				await game.get_tree().process_frame
+			var built: String = c[0]
+			var unlocked: String = c[1]
+			check(ts._building_groups["waiting"].has(unlocked), "%d: %s waits at first" % [w, unlocked])
+			var card: Control = ts._cards[built]
+			ts._scroll.ensure_control_visible(card)
+			for i in range(3):
+				await game.get_tree().process_frame
+			var y0: float = card.get_global_rect().position.y
+			ts._build(built)
+			for i in range(4):
+				await game.get_tree().process_frame
+			check(ts._building_groups["ready"].has(unlocked), "%d: %s is ready at once" % [w, unlocked])
+			check(not ts._building_groups["waiting"].has(unlocked), "%d: %s left the waiting group" % [w, unlocked])
+			var after: Control = ts._cards[built]
+			check(absf(after.get_global_rect().position.y - y0) <= 1.0, "%d: the %s card stays under the finger: %d then %d" % [w, built, int(y0), int(after.get_global_rect().position.y)])
+			check(after.find_child("JustBuilt", true, false) != null, "%d: the %s card says Built in place" % [w, built])
+			var b := _button(ts._cards[unlocked], "Build ·")
+			check(b != null and not b.disabled, "%d: %s has its Build button" % [w, unlocked])
+			# Its card sits above the caption of the waiting group, if that
+			# group still has a card.
+			var waiting_y := INF
+			for l in ts._scroll.find_children("*", "Label", true, false):
+				if (l as Label).text == "Needs another building first":
+					waiting_y = (l as Label).get_global_rect().position.y
+			check(ts._cards[unlocked].get_global_rect().position.y < waiting_y, "%d: %s is above the waiting group" % [w, unlocked])
+			_close()
